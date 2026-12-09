@@ -15,7 +15,7 @@ Starting with 23.40 (394), official `kia.app` releases use a private RSA 4096 ke
 Use Android Build Tools 37 to inspect a downloaded APK. Use the **current signer** shown by this command for a recipient allowlist.
 
 ```sh
-apksigner verify --verbose --print-certs kia_394_sunroof.apk
+apksigner verify --verbose --print-certs Kia_CANBUS_394.apk
 ```
 
 On Android 10 and later request `GET_SIGNING_CERTIFICATES` and compare the SHA-256 of the single `signingInfo.apkContentsSigners` certificate. The deprecated `GET_SIGNATURES` may return the legacy certificate for compatibility. Do not authorize a recipient using the signing history, the old public certificate or the SHA-256 of the APK file. The file hash changes with each release.
