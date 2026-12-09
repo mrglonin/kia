@@ -13,13 +13,20 @@
         android:theme="@android:style/Theme.Material.Light">
         <meta-data
             android:name="kia.app.integration.MVITE_SERVICE_VERSION"
-            android:value="1" />
+            android:value="2" />
         <activity android:name=".ServiceStatusActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider
+            android:name=".ServiceHealthProvider"
+            android:authorities="kia.app.mvite.service.status"
+            android:exported="true"
+            android:grantUriPermissions="false"
+            android:readPermission="kia.app.permission.RELAY_MVITE_TO_KIA"
+            android:writePermission="kia.app.permission.RELAY_MVITE_TO_KIA" />
         <receiver android:name=".PartnerEventReceiver" android:exported="true"
             android:permission="com.sorento.navi.permission.SEND_MVITE_RELAY" />
     </application>

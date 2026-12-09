@@ -23,6 +23,7 @@ public final class PartnerEventReceiver extends BroadcastReceiver {
             String payload = MviteTransport.navigationPayload(intent);
             if (payload != null) {
                 MviteTransport.send(context, MviteTransport.KIA_RECEIVER, MviteTransport.SERVICE_ACTION, payload);
+                ServiceHealthProvider.recordForward(context);
             }
         } catch (PackageManager.NameNotFoundException | SecurityException ignored) {
             // Package updates can race the system's delivery.
