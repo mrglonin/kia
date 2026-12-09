@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Сервис MVite для Kia</string>
+    <string name="description">Сервис передаёт принятые Kia Navi события маршрута в приложение Kia. Окно можно закрыть.</string>
+    <string name="partner_ready">Kia Navi сообщает о поддержке передачи событий.</string>
+    <string name="partner_missing">Для передачи событий нужна версия Kia Navi с интеграцией от автора.</string>
+    <string name="kia_ready">Приложение Kia готово принимать события сервиса. Для вывода маршрута выберите источник MVite в настройках Kia.</string>
+    <string name="kia_missing">Для приёма установите совместимую версию приложения Kia и откройте её.</string>
+</resources>

@@ -1,0 +1,19 @@
+plugins {
+    id "com.android.library"
+}
+
+android {
+    namespace "kia.integration.mvite"
+    compileSdk 36
+
+    defaultConfig {
+        minSdk 29
+    }
+
+    sourceSets.main.java.srcDir("src/contract/java")
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}

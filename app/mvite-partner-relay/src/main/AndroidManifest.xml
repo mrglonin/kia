@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission
+        android:name="com.sorento.navi.permission.SEND_MVITE_RELAY"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.sorento.navi.permission.SEND_MVITE_RELAY" />
+
+    <queries>
+        <package android:name="kia.app.mvite.service" />
+    </queries>
+
+    <application>
+        <meta-data
+            android:name="kia.app.integration.MVITE_RELAY_VERSION"
+            android:value="1" />
+    </application>
+</manifest>

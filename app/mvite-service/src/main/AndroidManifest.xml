@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="kia.app.permission.RELAY_MVITE_TO_KIA" />
+
+    <queries>
+        <package android:name="com.sorento.navi" />
+        <package android:name="kia.app" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:label="@string/app_name"
+        android:theme="@android:style/Theme.Material.Light">
+        <meta-data
+            android:name="kia.app.integration.MVITE_SERVICE_VERSION"
+            android:value="1" />
+        <activity android:name=".ServiceStatusActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <receiver android:name=".PartnerEventReceiver" android:exported="true"
+            android:permission="com.sorento.navi.permission.SEND_MVITE_RELAY" />
+    </application>
+</manifest>

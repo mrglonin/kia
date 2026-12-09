@@ -16,4 +16,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Kia"
-include ":app"
+include ":app", ":mvite-partner-relay", ":mvite-service"

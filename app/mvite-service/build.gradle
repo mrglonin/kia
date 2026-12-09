@@ -1,0 +1,41 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "kia.app.mvite.service"
+    compileSdk 36
+    buildToolsVersion "37.0.0"
+
+    defaultConfig {
+        applicationId "kia.app.mvite.service"
+        minSdk 29
+        targetSdk 36
+        versionCode 1
+        versionName "1.0"
+    }
+
+    signingConfigs {
+        release {
+            storeFile rootProject.file("../signing/kia-debug-release.keystore")
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
+    }
+
+    buildTypes.release.signingConfig = signingConfigs.release
+    sourceSets.main.java.srcDir("../mvite-partner-relay/src/contract/java")
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    applicationVariants.configureEach { variant ->
+        if (variant.buildType.name == "release") {
+            variant.outputs.configureEach { output ->
+                outputFileName = "kia-mvite-service-1.apk"
+            }
+        }
+    }
+}
