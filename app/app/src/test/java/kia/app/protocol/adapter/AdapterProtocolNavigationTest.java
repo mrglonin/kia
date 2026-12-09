@@ -8,23 +8,22 @@ import org.junit.Test;
 
 public final class AdapterProtocolNavigationTest {
     @Test
-    public void compassKeepsLegacyFrameAndUsesKiaNaviWireFormatWhenSelected() {
-        assertEquals("BB 41 A1 0E 45 08 00 00 1B 00 78 00 A0 2B",
-                AdapterProtocol.hex(AdapterProtocol.compassStep(9, false)));
-        assertArrayEquals(AdapterProtocol.compassStep(9), AdapterProtocol.compassStep(9, false));
+    public void compassUsesKiaNaviFramesForAllSixteenSectors() {
         assertEquals("BB 41 A1 0E 45 08 00 00 00 00 00 00 00 F8",
-                AdapterProtocol.hex(AdapterProtocol.compassStep(0, true)));
+                AdapterProtocol.hex(AdapterProtocol.compassStep(0)));
         assertEquals("BB 41 A1 0E 45 08 00 00 24 00 00 00 00 1C",
-                AdapterProtocol.hex(AdapterProtocol.compassStep(12, true)));
+                AdapterProtocol.hex(AdapterProtocol.compassStep(12)));
         assertEquals("BB 41 A1 0E 45 08 00 00 18 00 00 00 00 10",
-                AdapterProtocol.hex(AdapterProtocol.compassStep(24, true)));
+                AdapterProtocol.hex(AdapterProtocol.compassStep(24)));
         assertEquals("BB 41 A1 0E 45 08 00 00 0C 00 00 00 00 04",
-                AdapterProtocol.hex(AdapterProtocol.compassStep(36, true)));
+                AdapterProtocol.hex(AdapterProtocol.compassStep(36)));
 
         int[] expectedDirections = {0, 45, 42, 39, 36, 33, 30, 27, 24, 21, 18, 15, 12, 9, 6, 3};
         for (int sector = 0; sector < expectedDirections.length; sector++) {
-            byte[] frame = AdapterProtocol.compassStep(sector * 3, true);
+            byte[] frame = AdapterProtocol.compassStep(sector * 3);
             assertEquals(expectedDirections[sector], frame[8] & 0xff);
+            assertEquals(0, frame[10]);
+            assertEquals(0, frame[12]);
             assertTrue(AdapterProtocol.validChecksum(frame));
         }
     }

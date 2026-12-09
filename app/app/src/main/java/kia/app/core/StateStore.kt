@@ -189,6 +189,12 @@ object StateStore {
             return
         }
         val p = context.getSharedPreferences(StateStore.PREFS, Context.MODE_PRIVATE)
+        // This producer is authorized by a live adapter reply. A route saved in a previous
+        // process has no matching USB session. Keep any live, in-process navigation intact.
+        if (p.getString(StateStore.NAV_PREFIX + "source", "") == NavigationState.MVITE_SOURCE) {
+            if (navigation.source != NavigationState.MVITE_SOURCE) persistNavigation(context, navigation)
+            return
+        }
         var restored: NavigationState =
             NavigationState(
                 p!!.getBoolean(StateStore.NAV_PREFIX + "active", false),

@@ -1,11 +1,11 @@
 {
   "app": {
-    "version_name": "23.35-sunroof",
-    "version_code": 389,
-    "asset_name": "kia_389_sunroof.apk",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.35-389/kia_389_sunroof.apk",
-    "sha256": "46bdb50797ea16522a64b146ae6205ce82f91108f847572b8601484096af284f",
-    "size": 8662524
+    "version_name": "23.39-sunroof",
+    "version_code": 393,
+    "asset_name": "kia_393_sunroof.apk",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.39-393/kia_393_sunroof.apk",
+    "sha256": "90f6cef2b8f18b33753a32c4daf98599008bb150b6abd24fb3af6a0af3a825af",
+    "size": 8740596
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "status": "awaiting_publisher",
+  "package": "com.sorento.navi",
+  "certificate_sha256": "6c13e4b9cd1a857092d876a14b30d614a62e0e73ed51cc3d75afe8f3014233e5",
+  "marker": "kia.app.integration.MVITE_SERVICE_VERSION",
+  "marker_min": 2
+}

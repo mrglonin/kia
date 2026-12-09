@@ -13,7 +13,7 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 
 public final class SettingsTransferTest {
-    private static final int CURRENT_SCHEMA = 54;
+    private static final int CURRENT_SCHEMA = 55;
 
     @Test
     public void speedLimitModeTransfersBothChoicesAndRequiresBoolean() {

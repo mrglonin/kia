@@ -1,5 +1,6 @@
 package kia.app.transport.usb
 
+import kia.app.diagnostics.SupportEvents
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -72,6 +73,9 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
     fun connectionEpoch(): Long {
         return connectionEpoch
     }
+
+    @kotlin.jvm.Synchronized
+    fun readyEpoch(): Long = if (port != null && readRunning) connectionEpoch else 0L
 
     @kotlin.jvm.Synchronized
     fun connectedAtElapsedRealtime(): Long {
@@ -201,6 +205,10 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
         return writeOrQueue(copy, quiet)
     }
 
+    /** Session-specific diagnostic reads must never queue, request a connection or reach a new port. */
+    fun writeQuietIfConnected(frame: ByteArray, epoch: Long): AdapterTxOutcome? =
+        writeOrder.run { writeSerialized(frame, true, epoch).outcome }
+
     /** Called while [.writeOrder] is held, before any live writer can use the new port. */
     private fun installAndFlushSerialized(candidate: UsbSerialPort, device: UsbDevice): Boolean {
         var generation: Long = -1L
@@ -280,7 +288,7 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
     }
 
     /** Runs under the shared publication/flush/live-write barrier. */
-    private fun writeSerialized(frame: ByteArray?, quiet: Boolean): WriteAttempt {
+    private fun writeSerialized(frame: ByteArray?, quiet: Boolean, requiredEpoch: Long? = null): WriteAttempt {
         val active: UsbSerialPort?
         val generation: Long
         var requestConnect: Boolean = false
@@ -288,6 +296,9 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
         synchronized(this) {
             active = port
             generation = readerGeneration
+            if (requiredEpoch != null && (active == null || !readRunning || connectionEpoch != requiredEpoch)) {
+                return WriteAttempt(AdapterTxOutcome.BLOCKED, false)
+            }
             if (PendingFrameQueue.isNavigationOff(frame!!) && active != null) {
                 pending.invalidateNavigation()
             }
@@ -552,6 +563,7 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
     }
 
     private fun setUsb(connected: Boolean, text: String?) {
+        SupportEvents.usbStatus(connected, text)
         if (!connected) {
             // A roof sample belongs to a USB session; temperatures must not make it current.
             StateStore.setVehicle(app, StateStore.vehicle()!!.withoutSunroof())

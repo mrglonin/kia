@@ -1,9 +1,12 @@
 package kia.app.protocol.adapter
 
+import kia.app.diagnostics.SupportEvents
 import android.content.Context
+import android.os.SystemClock
 import java.util.Locale
 import kia.app.core.AppLog
 import kia.app.core.StateStore
+import kia.app.core.settings.AppSettings
 import kia.app.transport.usb.UsbTransport
 
 class AdapterGateway private constructor(context: Context) {
@@ -11,6 +14,7 @@ class AdapterGateway private constructor(context: Context) {
     private val transport: UsbTransport
     private val router: FrameRouter
     private val infoDiscovery: AdapterInfoDiscoveryPolicy = AdapterInfoDiscoveryPolicy()
+    private val mviteSubscription = MviteSubscriptionProbe()
     @kotlin.concurrent.Volatile private var exclusiveUpdateMode: Boolean = false
 
     init {
@@ -24,6 +28,11 @@ class AdapterGateway private constructor(context: Context) {
                     epoch: Long,
                     receivedElapsed: Long ->
                     infoDiscovery.observeReply(frame, epoch)
+                    if (frame != null && frame.size > 4 && frame[4].toInt() == AdapterProtocol.CMD_MVITE_SUBSCRIPTION) {
+                        if (!exclusiveUpdateMode) {
+                            mviteSubscription.observe(frame, epoch, receivedElapsed)
+                        }
+                    }
                     router.onFrame(frame, epoch, receivedElapsed)
                 },
             )
@@ -35,6 +44,12 @@ class AdapterGateway private constructor(context: Context) {
 
     fun stop() {
         transport.close()
+    }
+
+    // Snapshot port readiness and the session that supplied the replies at a single point in time.
+    private fun sessionInfo(): AdapterSessionInfo = synchronized(transport) {
+        val epoch = transport.readyEpoch()
+        if (exclusiveUpdateMode) AdapterSessionInfo(epoch > 0L) else infoDiscovery.snapshot(epoch)
     }
 
     fun usbReady(): Boolean {
@@ -64,9 +79,11 @@ class AdapterGateway private constructor(context: Context) {
             if (!command.quiet || importantMedia) {
                 AppLog.line(app, "Adapter: blocked during firmware update " + command.label)
             }
+            supportTx(command, AdapterTxOutcome.BLOCKED)
             return AdapterTxOutcome.BLOCKED
         }
         val outcome: AdapterTxOutcome? = transport.write(command.frame, command.quiet)
+        supportTx(command, outcome)
         if (
             command.label.startsWith("call ") ||
                 importantMedia ||
@@ -85,6 +102,11 @@ class AdapterGateway private constructor(context: Context) {
         return outcome
     }
 
+    private fun supportTx(command: AdapterCommand, outcome: AdapterTxOutcome?) {
+        val id = command.frame?.getOrNull(4)?.toInt()?.and(0xff) ?: return
+        SupportEvents.tx(command.label, id, outcome)
+    }
+
     fun send(frame: ByteArray?, quiet: Boolean): AdapterTxOutcome? {
         if (
             exclusiveUpdateMode &&
@@ -100,6 +122,7 @@ class AdapterGateway private constructor(context: Context) {
 
     fun beginExclusiveUpdate() {
         exclusiveUpdateMode = true
+        mviteSubscription.clear()
         StateStore.updateUpdates(app) { current -> requireNotNull(current).withExclusiveUsbMode(true) }
         AppLog.line(app, "Adapter: exclusive firmware update mode on")
     }
@@ -123,6 +146,74 @@ class AdapterGateway private constructor(context: Context) {
     fun requestAdapterInfoQuiet() {
         requestAdapterInfo(true)
     }
+
+    fun mviteSubscriptionStatus(): Boolean? =
+        if (mviteSelected() && !exclusiveUpdateMode) mviteSubscription.status(transport.readyEpoch()) else null
+
+    fun mviteSubscriptionStatusText(): String {
+        return when (mviteSubscriptionStatus()) {
+            true -> "активна"
+            false -> "неактивна"
+            null -> "неизвестно"
+        }
+    }
+
+    fun mviteSubscriptionGrant(): MviteSubscriptionGrant? =
+        if (!exclusiveUpdateMode && mviteSelected()) mviteSubscription.grant(transport.readyEpoch()) else null
+
+    internal fun sendMviteNavigation(command: AdapterCommand, grant: MviteSubscriptionGrant): AdapterTxOutcome? {
+        val frame = command.frame ?: return AdapterTxOutcome.BLOCKED
+        return mviteSubscription.withGrant(grant) {
+            if (exclusiveUpdateMode || !mviteSelected()) AdapterTxOutcome.BLOCKED
+            else transport.writeQuietIfConnected(frame, grant.usbEpoch)
+        }.also { supportTx(command, it) }
+    }
+
+    internal fun clearMviteNavigation(grant: MviteSubscriptionGrant) {
+        if (!exclusiveUpdateMode) transport.writeQuietIfConnected(AdapterProtocol.navOn(false)!!, grant.usbEpoch)
+    }
+
+    fun invalidateMviteSubscription() = mviteSubscription.clear()
+
+    /** Read the current hardware state through Kia's existing USB owner, without acquiring another port. */
+    internal fun readMviteAdapter(attached: Boolean?): MviteAdapterReading {
+        val epoch = transport.readyEpoch()
+        if (epoch <= 0) return MviteAdapterReading(when (attached) {
+            true -> "waiting_usb"
+            false -> "disconnected"
+            null -> "usb_unknown"
+        })
+        if (exclusiveUpdateMode) return MviteAdapterReading("firmware_update")
+        pollMviteSubscription(forStatusScreen = true)
+        val identity = infoDiscovery.snapshot(epoch)
+        val status = mviteSubscription.status(epoch)
+        val state = when (status) {
+            true -> "licensed"
+            false -> "unlicensed"
+            null -> if (mviteSubscription.readTimedOut(epoch, SystemClock.elapsedRealtime())) "no_reply" else "checking"
+        }
+        if (exclusiveUpdateMode || transport.readyEpoch() != epoch) return MviteAdapterReading("changing")
+        return MviteAdapterReading(state, identity.uid)
+    }
+
+    fun pollMviteSubscription() = pollMviteSubscription(forStatusScreen = false)
+
+    private fun pollMviteSubscription(forStatusScreen: Boolean) {
+        val epoch = transport.readyEpoch()
+        val now = SystemClock.elapsedRealtime()
+        if (exclusiveUpdateMode) return
+        val selected = mviteSelected()
+        val send = if (forStatusScreen && !selected) mviteSubscription.inspect(epoch, now)
+            else mviteSubscription.begin(epoch, selected, now)
+        if (!send) return
+        val query = AdapterProtocol.frame(AdapterProtocol.CMD_MVITE_SUBSCRIPTION, 0)!!
+        if (exclusiveUpdateMode || transport.writeQuietIfConnected(query, epoch) != AdapterTxOutcome.WRITTEN) {
+            mviteSubscription.writeFailed(epoch, now)
+        }
+    }
+
+    private fun mviteSelected(): Boolean =
+        AppSettings.navSourceMode(app!!) == AppSettings.NAV_SOURCE_MVITE && AppSettings.navigationEnabled(app)
 
     /** Periodic liveness probe; identity is retried only until received on this USB session. */
     fun requestHealthQuiet() {
@@ -170,6 +261,10 @@ class AdapterGateway private constructor(context: Context) {
             return AdapterGateway.instance!!
         }
 
+        @Synchronized
+        internal fun currentSessionInfo(): AdapterSessionInfo =
+            instance?.sessionInfo() ?: AdapterSessionInfo(false)
+
         private fun command(label: String?, frame: ByteArray?, quiet: Boolean): AdapterCommand {
             return if (quiet) AdapterCommand.quiet(label, frame)
             else AdapterCommand.loud(label, frame)
@@ -191,3 +286,5 @@ class AdapterGateway private constructor(context: Context) {
         }
     }
 }
+
+internal data class MviteAdapterReading(val state: String, val uid: String? = null)

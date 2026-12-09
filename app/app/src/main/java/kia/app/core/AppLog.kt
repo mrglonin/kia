@@ -1,5 +1,6 @@
 package kia.app.core
 
+import kia.app.diagnostics.SupportEvents
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -30,6 +31,7 @@ object AppLog {
     @JvmStatic
     @kotlin.jvm.Synchronized
     fun line(context: Context?, value: String?) {
+        if (value != null) SupportEvents.appLog(value)
         AppLog.addLine(
             context,
             AppLog.stamp().toString() + " " + (if (value == null) "" else value),
@@ -46,6 +48,7 @@ object AppLog {
     @kotlin.jvm.Synchronized
     fun navigation(context: Context?, value: String?) {
         val message: String = if (value == null) "" else value
+        SupportEvents.appLog(message)
         AppLog.addLine(context, AppLog.stamp().toString() + " " + message)
         if (context == null) return
         var app: Context? = context.getApplicationContext()

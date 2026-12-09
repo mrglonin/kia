@@ -1,5 +1,6 @@
 package kia.app.navigation.capture
 
+import java.math.BigDecimal
 import java.util.Locale
 import java.util.regex.Pattern
 import org.json.JSONException
@@ -34,7 +35,7 @@ data class MviteNavigationMessage(
         private const val MAX_PAYLOAD_CHARS: Int = 4096
         private const val MAX_JSON_DEPTH: Int = 8
         private const val MAX_ROAD_CODE_POINTS: Int = 160
-        private const val MAX_DISTANCE_METERS: Double = 100000000.0
+        private const val MAX_DISTANCE_METERS: Long = 100_000_000L
         private val MANEUVER_PREFIX: String = "context_ra_"
         private val ROAD_CONTROLS: Pattern? = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+")
         private val CAMERA_DISTANCE: Pattern? =
@@ -133,7 +134,15 @@ data class MviteNavigationMessage(
         }
 
         private fun booleanEvent(kind: Kind?, event: JSONObject): MviteNavigationMessage? {
-            val active = event.opt("value") as? Boolean ?: return null
+            val active = when (val raw = event.opt("value")) {
+                is Boolean -> raw
+                is String -> when {
+                    raw.equals("true", ignoreCase = true) -> true
+                    raw.equals("false", ignoreCase = true) -> false
+                    else -> return null
+                }
+                else -> return null
+            }
             return MviteNavigationMessage(kind, "", 0.0, "", 0, active)
         }
 
@@ -184,32 +193,32 @@ data class MviteNavigationMessage(
             )
         }
 
+        private fun decimalValue(raw: Any?): BigDecimal? = when (raw) {
+            is Number -> raw.toString().toBigDecimalOrNull()
+            is String -> raw.trim().toBigDecimalOrNull()
+            else -> null
+        }
+
         private fun integerInRange(raw: Any?, min: Int, max: Int): Int? {
-            if (raw !is Number) return null
-            val value: Double = raw.toDouble()
-            if (
-                !java.lang.Double.isFinite(value) ||
-                    value < min ||
-                    value > max ||
-                    value != Math.rint(value)
-            )
+            val decimal = decimalValue(raw) ?: return null
+            val value = try {
+                decimal.intValueExact()
+            } catch (ignored: ArithmeticException) {
                 return null
-            return value.toInt()
+            }
+            return value.takeIf { it in min..max }
         }
 
         private fun distanceInMeters(raw: Any?, metric: Any?): Double {
-            if (raw !is Number || metric !is String) return Double.NaN
-            val distance: Double =
-                when (metric) {
-                    "m",
-                    "м" -> raw.toDouble()
-                    "km",
-                    "км" -> raw.toDouble() * 1000
-                    else -> Double.NaN
-                }
-            return if (distance >= 0 && distance <= MviteNavigationMessage.MAX_DISTANCE_METERS)
-                distance
-            else Double.NaN
+            val metersPerUnit = when (metric) {
+                "m", "м" -> 1
+                "km", "км" -> 1000
+                else -> return Double.NaN
+            }
+            val distance = decimalValue(raw) ?: return Double.NaN
+            val limit = BigDecimal.valueOf(MAX_DISTANCE_METERS / metersPerUnit)
+            if (distance.signum() < 0 || distance > limit) return Double.NaN
+            return distance.toDouble() * metersPerUnit
         }
 
         private fun roadText(raw: Any?): String {

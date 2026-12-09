@@ -15,7 +15,7 @@ Main packages:
 - `kia.app.protocol.adapter`: adapter packets, checksums, incoming frame routing.
 - `kia.app.media`: media/call capture and cluster output.
 - `kia.app.navigation` receives Yandex, MVite and 2GIS events and updates the overlay and cluster.
-- `kia.app.adas` connects to TEYES ADAS and records lane warnings.
+- `kia.app.adas` connects to TEYES ADAS when enabled in expert settings. Expert mode also allows a 10-second diagnostic without enabling the background connection.
 - `kia.app.sunroof` handles the sunroof overlay and audio.
 - `kia.app.tpms`: TPMS polling, dashboard, alert logic.
 - `kia.app.rcta`: RCTA protocol state, overlay, preview, sound.
@@ -44,6 +44,10 @@ Release signing uses `../signing/kia-debug-release.keystore`.
 
 Navigation decisions and adapter TX outcomes are written to the bounded rotating log at
 `/sdcard/Android/data/kia.app/files/navigation-logs/navigation.log`.
+
+## mVite integration in Kia 393
+
+Kia owns the USB connection. The publisher-signed Kia service can query the current adapter ID and license state through a read-only provider. Received route messages stay in memory. The Android package, caller UID and publisher certificate are checked at the integration boundary. The settings dialog manages the separate service. Navigator versions and installation are managed inside that service. See the [publisher release catalog](../docs/mvite-publisher-release.md).
 
 ## Quick QA broadcast
 

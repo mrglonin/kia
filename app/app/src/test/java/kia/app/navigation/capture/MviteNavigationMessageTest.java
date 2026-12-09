@@ -28,7 +28,10 @@ public class MviteNavigationMessageTest {
         assertTrue(parse("{\"event\":\"SpeedLimit.Alarm\",\"value\":true}").active());
         assertFalse(parse("{\"event\":\"SpeedLimit.Alarm\",\"value\":false}").active());
         assertNull(parse("{\"event\":\"RouteActive\"}"));
-        assertNull(parse("{\"event\":\"RouteActive\",\"value\":\"false\"}"));
+        assertFalse(parse("{\"event\":\"RouteActive\",\"value\":\"false\"}").active());
+        assertTrue(parse("{\"event\":\"SpeedLimit.Alarm\",\"value\":\"TRUE\"}").active());
+        assertNull(parse("{\"event\":\"RouteActive\",\"value\":\"0\"}"));
+        assertNull(parse("{\"event\":\"SpeedLimit.Alarm\",\"value\":\"yes\"}"));
         assertNull(parse("{\"event\":\"SpeedLimit.Alarm\",\"value\":1}"));
     }
 
@@ -89,6 +92,56 @@ public class MviteNavigationMessageTest {
         assertEquals(540, arrival.value());
         assertNull(parse("{\"event\":\"Eta.ArrivalTime\",\"hour\":24,\"minute\":0}"));
         assertNull(parse("{\"event\":\"Eta.TimeLeft\",\"hour\":0,\"minute\":60}"));
+    }
+
+    @Test
+    public void parsesNumericStringsInManeuversSpeedAndEta() {
+        MviteNavigationMessage turn = parse("""
+                {"event":"Maneuver","sign":"turn_right","distance":"0.25","metric":"км","nextRoad":"Абая"}
+                """);
+        assertEquals("context_ra_turn_right", turn.maneuver());
+        assertEquals(250d, turn.distanceMeters(), 0.001);
+        assertEquals("Абая", turn.text());
+        assertEquals(1500d, parse("""
+                {"event":"Eta.DistanceLeft","value":"1.5","metric":"km"}
+                """).distanceMeters(), 0.001);
+        assertEquals(-1, parse("""
+                {"event":"Maneuver.ExitNumber","value":"-1"}
+                """).value());
+        assertEquals(60, parse("""
+                {"event":"SpeedLimit","value":"60"}
+                """).value());
+        assertEquals("26:05", parse("""
+                {"event":"Eta.TimeLeft","hour":"26","minute":"05"}
+                """).text());
+        assertEquals("09:00", parse("""
+                {"event":"Eta.ArrivalTime","hour":"09","minute":"00"}
+                """).text());
+    }
+
+    @Test
+    public void rejectsMalformedAndOutOfRangeNumericStrings() {
+        assertNull(parse("""
+                {"event":"Maneuver","sign":"turn_right","distance":"NaN","metric":"м"}
+                """));
+        assertNull(parse("""
+                {"event":"Eta.DistanceLeft","value":"1 km","metric":"km"}
+                """));
+        assertNull(parse("""
+                {"event":"Eta.DistanceLeft","value":"100000.000000000000001","metric":"km"}
+                """));
+        assertNull(parse("""
+                {"event":"SpeedLimit","value":"60.000000000000000001"}
+                """));
+        assertNull(parse("""
+                {"event":"Maneuver.ExitNumber","value":"-2"}
+                """));
+        assertNull(parse("""
+                {"event":"Eta.ArrivalTime","hour":"24","minute":"00"}
+                """));
+        assertNull(parse("""
+                {"event":"Eta.TimeLeft","hour":"0","minute":"60"}
+                """));
     }
 
     @Test

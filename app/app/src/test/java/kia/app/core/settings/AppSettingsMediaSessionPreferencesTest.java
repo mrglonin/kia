@@ -85,10 +85,10 @@ public final class AppSettingsMediaSessionPreferencesTest {
                 context, AppSettings.MEDIA_PROFILE_UART_REAL));
     }
 
-    private static final class TestContext extends ContextWrapper {
+    static final class TestContext extends ContextWrapper {
         private final Map<String, InMemoryPreferences> preferences = new HashMap<>();
 
-        private TestContext() {
+        TestContext() {
             super(null);
         }
 

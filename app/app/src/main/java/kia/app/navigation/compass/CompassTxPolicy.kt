@@ -46,55 +46,32 @@ internal object CompassTxPolicy {
             nowElapsedMs - lastAttemptElapsedMs >= retryIntervalMs
     }
 
+    private const val FULL_CIRCLE = 48
+    private const val SECTOR_STEP = 3
+
     @JvmStatic
-    fun headingStep(heading: Float, kiaNaviFormat: Boolean): Int {
-        var normalized: Float = heading % 360f
+    fun headingStep(heading: Float): Int {
+        var normalized = heading % 360f
         if (normalized < 0f) normalized += 360f
-        val degreesPerSector: Float = if (kiaNaviFormat) 22.5f else 30f
-        return CompassTxPolicy.normalizeStep(
-            Math.round(normalized / degreesPerSector) * 3,
-            kiaNaviFormat,
-        )
+        return (Math.round(normalized / 22.5f) * SECTOR_STEP) % FULL_CIRCLE
     }
 
     @JvmStatic
-    fun nextStep(current: Int, target: Int, kiaNaviFormat: Boolean): Int {
-        val fullCircle: Int = if (kiaNaviFormat) 48 else 36
-        val forward: Int = (target - current + fullCircle) % fullCircle
-        val backward: Int = (current - target + fullCircle) % fullCircle
+    fun nextStep(current: Int, target: Int): Int {
+        val forward = (target - current + FULL_CIRCLE) % FULL_CIRCLE
         if (forward == 0) return target
-        return CompassTxPolicy.normalizeStep(
-            current + (if (forward <= backward) 3 else -3),
-            kiaNaviFormat,
-        )
+        val increment = if (forward <= FULL_CIRCLE / 2) SECTOR_STEP else -SECTOR_STEP
+        return (current + increment + FULL_CIRCLE) % FULL_CIRCLE
     }
 
     @JvmStatic
-    fun storedStep(clusterTx: String?, kiaNaviFormat: Boolean): Int {
-        val text = if (clusterTx == null) "" else clusterTx.trim()
-        if (text.isEmpty()) return -1
-        val lines = java.util.regex.Pattern.compile("\\n").split(text)
-        for (i in lines.indices.reversed()) {
-            val line = if (lines.get(i) == null) "" else lines.get(i)!!.trim()
-            if (!line.startsWith("compass step=") || !line.endsWith(" outcome=WRITTEN")) continue
-            // Only the last delivered frame can describe the direction actually on the cluster.
-            if (line.contains(" format=kia-navi ") != kiaNaviFormat) return -1
-            val tail = line.substring("compass step=".length).trim()
-            val space: Int = tail.indexOf(' ')
-            val token = if (space >= 0) tail.substring(0, space).trim() else tail
-            try {
-                return CompassTxPolicy.normalizeStep(Integer.parseInt(token), kiaNaviFormat)
-            } catch (ignored: RuntimeException) {
-                return -1
-            }
-        }
-        return -1
-    }
-
-    private fun normalizeStep(step: Int, kiaNaviFormat: Boolean): Int {
-        val fullCircle: Int = if (kiaNaviFormat) 48 else 36
-        var out: Int = ((step % fullCircle) + fullCircle) % fullCircle
-        out = Math.round(out / 3f) * 3
-        return if (out == fullCircle) 0 else out
+    fun storedStep(clusterTx: String?): Int {
+        val line = clusterTx?.lines()?.lastOrNull {
+            it.startsWith("compass step=") && it.endsWith(" outcome=WRITTEN")
+        } ?: return -1
+        // An older 12-sector frame has no format marker and cannot be replayed on this scale.
+        if (!line.contains(" format=kia-navi ")) return -1
+        val step = line.substringAfter("compass step=").substringBefore(' ').toIntOrNull() ?: return -1
+        return if (step in 0 until FULL_CIRCLE && step % SECTOR_STEP == 0) step else -1
     }
 }

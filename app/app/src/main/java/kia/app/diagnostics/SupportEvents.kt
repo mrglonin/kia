@@ -1,0 +1,98 @@
+package kia.app.diagnostics
+
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.ArrayDeque
+import java.util.Locale
+import kia.app.protocol.adapter.AdapterTxOutcome
+import kia.app.protocol.adapter.MediaSourceKind
+
+/** In-memory projection of actual log entries. Only bounded codes, outcomes and timing are retained. */
+internal object SupportEvents {
+    private val clock = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT)
+    private val sources = MediaSourceKind.values().joinToString("|") { it.name }
+    private val schedule = Regex("^SCHEDULE source=($sources) delay=([0-9]{1,4})ms$")
+    private val sourceRx = Regex("^SOURCE_RX raw=0x[0-9A-F]{2} kind=($sources)(?: |$)")
+    private val recover = Regex("^SOURCE_RX same ($sources); recover current text once$")
+    private val mediaRx = Regex("^Media (RX(?: (?:source|radio search|idle))?(?: held by call)?|resend(?: held by call)?): Мультимедиа: (USB|BT|AM|TEYES|FM|OTHER) \\| ")
+    private val rings = mutableMapOf<String, ArrayDeque<Pair<Long, String>>>()
+    private var serial = 0L
+
+    // Examine a single original entry, never split raw text or interpret embedded newlines as events.
+    fun appLog(message: String) {
+        val entry = when {
+            message.startsWith("Media ") -> {
+                val match = mediaRx.find(message) ?: return
+                val mode = match.groupValues[1]
+                val action = when {
+                    mode.contains("held by call") -> "held"
+                    mode.startsWith("resend") -> "resend"
+                    mode.endsWith("idle") -> "idle"
+                    mode.endsWith("source") -> "source"
+                    mode.endsWith("radio search") -> "search"
+                    else -> "capture"
+                }
+                "media" to "media $action source=${match.groupValues[2]}"
+            }
+            message.startsWith("Navigation route changed: ") -> "nav" to "nav route changed"
+            message.startsWith("Navigation route rerouting hold: ") -> "nav" to "nav route rerouting"
+            message.startsWith("USB rx bad checksum: ") -> "usb" to "usb rx bad checksum"
+            message == "Health monitor: USB открыт, но RX устарел; переподключение" ->
+                "usb" to "usb reconnect stale rx"
+            else -> return
+        }
+        add(entry.first, entry.second)
+    }
+
+    fun mediaJournal(message: String) {
+        schedule.matchEntire(message)?.let {
+            add("media", "media schedule source=${it.groupValues[1]} delay=${it.groupValues[2]}ms")
+            return
+        }
+        sourceRx.find(message)?.let {
+            add("media", "media adapter source=${it.groupValues[1]}")
+            return
+        }
+        recover.matchEntire(message)?.let { add("media", "media recover source=${it.groupValues[1]}") }
+    }
+
+    fun usbStatus(connected: Boolean, message: String?) {
+        val status = when {
+            connected -> "connected"
+            message == null -> return
+            message.startsWith("USB: ждём разрешение ") -> "permission pending"
+            message.startsWith("USB: запрошено разрешение ") -> "permission requested"
+            message.startsWith("USB: не удалось открыть ") -> "open failed"
+            message.startsWith("USB: ошибка") -> "error"
+            message.startsWith("USB: переподключение ") -> "reconnecting"
+            message.startsWith("USB: запись остановлена ") -> "write stopped"
+            message.startsWith("USB: чтение остановлено ") -> "read stopped"
+            message == "USB: адаптер не найден" || message == "USB: подходящий адаптер не найден" -> "not found"
+            message == "USB: закрыто" -> "closed"
+            message == "USB: поток чтения завершился" -> "reader stopped"
+            else -> return
+        }
+        add("usb", "usb $status")
+    }
+
+    fun tx(label: String, command: Int, outcome: AdapterTxOutcome?) {
+        if (outcome == null) return
+        val domain = when {
+            label.startsWith("media ") && (command in 0x20..0x25 || command == 0x7a) -> "media"
+            label.startsWith("nav ") && command in setOf(0x44, 0x45, 0x47, 0x48, 0x49, 0x4a) -> "nav"
+            else -> return
+        }
+        val code = command.toString(16).uppercase(Locale.ROOT)
+        add(domain, "$domain tx cmd=0x$code outcome=${outcome.name}")
+    }
+
+    @Synchronized private fun add(domain: String, safeText: String) {
+        val bucket = rings.getOrPut(domain) { ArrayDeque() }
+        if (bucket.size == 150) bucket.removeFirst()
+        bucket.addLast(++serial to "${LocalTime.now().format(clock)} $safeText")
+    }
+
+    @Synchronized fun snapshot(topic: String): List<String> =
+        rings.filterKeys { topic == "general" || topic == it || it == "usb" }
+            .values.flatten().sortedBy { it.first }.takeLast(150).map { it.second }
+}

@@ -9,6 +9,7 @@ import kia.app.protocol.adapter.AdapterCommand
 import kia.app.protocol.adapter.AdapterGateway
 import kia.app.protocol.adapter.AdapterProtocol
 import kia.app.protocol.adapter.AdapterTxOutcome
+import kia.app.protocol.adapter.MviteSubscriptionGrant
 
 class NavigationClusterSender(context: Context) {
     private val app: Context?
@@ -20,6 +21,7 @@ class NavigationClusterSender(context: Context) {
     private var lastFinishDirectionFrameAt: Long = 0
     private var lastRouteManeuverId: String? = ""
     private var lastNavigationActive: Boolean? = null
+    internal var mviteGrant: MviteSubscriptionGrant? = null
 
     init {
         this.app = context.getApplicationContext()
@@ -31,8 +33,13 @@ class NavigationClusterSender(context: Context) {
         }
         lastNavigationActive = active
         val frame = AdapterProtocol.navOn(active)
-        return AdapterGateway.get(app!!)
-            .send(AdapterCommand.loud(if (active) "nav active on" else "nav active off", frame))
+        return sendRoute(AdapterCommand.loud(if (active) "nav active on" else "nav active off", frame))
+    }
+
+    private fun sendRoute(command: AdapterCommand): AdapterTxOutcome? {
+        val gateway = AdapterGateway.get(app!!)
+        val grant = mviteGrant
+        return if (grant == null) gateway.send(command) else gateway.sendMviteNavigation(command, grant)
     }
 
     fun sendManeuver(imageId: String?, distance: Float, km: Boolean) {
@@ -49,7 +56,7 @@ class NavigationClusterSender(context: Context) {
         sendActive(true)
         resetFinishDirectionOnManeuverChange(imageId)
         val outcome: AdapterTxOutcome? =
-            AdapterGateway.get(app!!).send(AdapterCommand.loud("nav maneuver", frame))
+            sendRoute(AdapterCommand.loud("nav maneuver", frame))
         val summary: String =
             ("maneuver " +
                 imageId +
@@ -91,7 +98,7 @@ class NavigationClusterSender(context: Context) {
         sendActive(true)
         resetFinishDirectionOnManeuverChange(imageId)
         val outcome: AdapterTxOutcome? =
-            AdapterGateway.get(app!!).send(AdapterCommand.loud("nav maneuver gray", frame))
+            sendRoute(AdapterCommand.loud("nav maneuver gray", frame))
         val summary: String =
             ("maneuver+gray " +
                 imageId +
@@ -114,7 +121,7 @@ class NavigationClusterSender(context: Context) {
     fun sendEta(distance: Float, km: Boolean) {
         val frame = AdapterProtocol.etaDistance(distance, km)
         val outcome: AdapterTxOutcome? =
-            AdapterGateway.get(app!!).send(AdapterCommand.loud("nav eta", frame))
+            sendRoute(AdapterCommand.loud("nav eta", frame))
         recordTx(
             ("eta distance=" +
                 distance +
@@ -128,7 +135,7 @@ class NavigationClusterSender(context: Context) {
     fun sendEtaTime(hour: Int, minute: Int) {
         val frame = AdapterProtocol.etaTime(hour, minute)
         val outcome: AdapterTxOutcome? =
-            AdapterGateway.get(app!!).send(AdapterCommand.loud("nav eta time", frame))
+            sendRoute(AdapterCommand.loud("nav eta time", frame))
         recordTx(
             ("eta time=" +
                 hour +
@@ -144,7 +151,7 @@ class NavigationClusterSender(context: Context) {
     fun sendText(text: String?) {
         val frame = AdapterProtocol.navText(text!!)
         val outcome: AdapterTxOutcome? =
-            AdapterGateway.get(app!!).send(AdapterCommand.loud("nav text", frame))
+            sendRoute(AdapterCommand.loud("nav text", frame))
         recordTx(
             "text=" + NavigationClusterSender.clean(text) + " bytes=" + AdapterProtocol.hex(frame),
             outcome,
@@ -154,18 +161,17 @@ class NavigationClusterSender(context: Context) {
     fun sendSpeedLimit(kmh: Int): AdapterTxOutcome? {
         val frame = AdapterProtocol.speedLimit(kmh)
         val outcome: AdapterTxOutcome? =
-            AdapterGateway.get(app!!).send(AdapterCommand.loud("nav speed", frame))
+            sendRoute(AdapterCommand.loud("nav speed", frame))
         recordTx("speedLimit=" + kmh + " bytes=" + AdapterProtocol.hex(frame), outcome)
         return outcome
     }
 
-    fun sendCompassStep(uiStep: Int, kiaNaviFormat: Boolean): AdapterTxOutcome? {
-        val frame = AdapterProtocol.compassStep(uiStep, kiaNaviFormat)
+    fun sendCompassStep(uiStep: Int): AdapterTxOutcome? {
+        val frame = AdapterProtocol.compassStep(uiStep)
         val outcome: AdapterTxOutcome? =
             AdapterGateway.get(app!!).send(AdapterCommand.quiet("nav compass", frame))
-        val format: String = if (kiaNaviFormat) " format=kia-navi" else ""
         recordTx(
-            "compass step=" + uiStep + format + " bytes=" + AdapterProtocol.hex(frame),
+            "compass step=" + uiStep + " format=kia-navi bytes=" + AdapterProtocol.hex(frame),
             outcome,
         )
         return outcome
@@ -187,7 +193,7 @@ class NavigationClusterSender(context: Context) {
         lastFinishDirectionVisualKey = visualKey
         lastFinishDirectionFrameAt = now
         val outcome: AdapterTxOutcome? =
-            AdapterGateway.get(app!!).send(AdapterCommand.loud("nav finish direction", frame))
+            sendRoute(AdapterCommand.loud("nav finish direction", frame))
         recordTx(
             ("finish direction step=" +
                 uiStep +

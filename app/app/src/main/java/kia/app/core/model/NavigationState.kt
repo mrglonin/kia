@@ -1132,6 +1132,7 @@ private constructor(
     }
 
     companion object {
+        const val MVITE_SOURCE = "yandex_mvite"
         private val DISTANCE_TOKEN: Pattern? =
             Pattern.compile(
                 "[-+]?\\d+(?:[\\.,]\\d+)?\\s*(?:км|km|м|m)",

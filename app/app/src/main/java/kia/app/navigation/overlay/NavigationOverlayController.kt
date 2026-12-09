@@ -32,6 +32,7 @@ import kia.app.core.AppIds
 import kia.app.core.AppLog
 import kia.app.core.StateStore
 import kia.app.core.settings.AppSettings
+import kia.app.navigation.capture.NavBroadcastReceiver
 import kia.app.navigation.domain.NavigationFeature
 import kia.app.navigation.domain.NavigationModeSettings
 
@@ -347,7 +348,10 @@ class NavigationOverlayController private constructor(context: Context) {
         }
         statusText!!.setText(
             NavigationOverlayController.styledOverlayDetails(
-                StateStore.navigation()!!.overlayDetails()
+                listOfNotNull(
+                    NavBroadcastReceiver.mviteDiagnostics(app!!),
+                    StateStore.navigation()!!.overlayDetails(),
+                ).joinToString("\n")
             )
         )
         txText!!.setText(

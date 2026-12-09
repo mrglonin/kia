@@ -78,6 +78,7 @@ import kia.app.core.model.TpmsState
 import kia.app.core.model.UpdateState
 import kia.app.core.settings.AppSettings
 import kia.app.diagnostics.DiagnosticBundleExporter
+import kia.app.diagnostics.SupportReportDialog
 import kia.app.diagnostics.SettingsTransfer
 import kia.app.media.capture.MediaNotificationListener
 import kia.app.media.domain.CallFeature
@@ -85,6 +86,7 @@ import kia.app.media.domain.MediaFeature
 import kia.app.media.domain.MediaSettingsVisibilityPolicy
 import kia.app.media.domain.RadioStationStore
 import kia.app.media.overlay.MediaOverlayController
+import kia.app.navigation.capture.NavBroadcastReceiver
 import kia.app.navigation.domain.NavigationFeature
 import kia.app.navigation.domain.NavigationModeSettings
 import kia.app.navigation.domain.NavigationMotionPolicy
@@ -105,6 +107,7 @@ import kia.app.tpms.TpmsDashboardView
 import kia.app.tpms.TpmsPollingMode
 import kia.app.tpms.TpmsWarningOverlayController
 import kia.app.update.AppUpdateCheckPolicy
+import kia.app.update.MviteSetup
 import kia.app.update.AppUpdateController
 import kia.app.update.FirmwareUpdateController
 import kia.app.update.NavigatorUpdateController
@@ -119,6 +122,7 @@ class MainActivity : Activity() {
             thread.setDaemon(true)
             thread
         })
+    private var supportReportDialog: SupportReportDialog? = null
     private var screenFrame: FrameLayout? = null
     private var rootLayout: LinearLayout? = null
     private var tabContent: LinearLayout? = null
@@ -839,6 +843,14 @@ class MainActivity : Activity() {
 
     override protected fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == MviteSetup.INSTALL_SERVICE) {
+            MviteSetup.onInstalled(this, resultCode)
+            return
+        }
+        if (requestCode == MviteSetup.INSTALL_PERMISSION) {
+            MviteSetup.resumeInstall(this)
+            return
+        }
         if (
             requestCode == MainActivity.REQUEST_EXPORT_SETTINGS ||
                 requestCode == MainActivity.REQUEST_IMPORT_SETTINGS ||
@@ -936,6 +948,7 @@ class MainActivity : Activity() {
 
     override protected fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        supportReportDialog?.dismiss()
         fileExecutor!!.shutdownNow()
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback)
@@ -1167,13 +1180,12 @@ class MainActivity : Activity() {
     }
 
     private fun tabBar(): View {
-        tabButtons = arrayOfNulls<TextView>(6)
+        tabButtons = arrayOfNulls<TextView>(MainActivity.TAB_SETTINGS + 1)
         val row: LinearLayout = row()
         row.setPadding(dp(5), dp(5), dp(5), dp(5))
         row.setBackground(glassPanel(MainActivity.COLOR_ACCENT_BLUE))
         if (AppSettings.mediaTabVisible(this)) addTab(row, MainActivity.TAB_MEDIA, "Медиа")
         addTab(row, MainActivity.TAB_NAVIGATION, "Нави")
-        addTab(row, MainActivity.TAB_ADAS, "ADAS")
         addTab(row, MainActivity.TAB_CANBUS, "CAN")
         addTab(row, MainActivity.TAB_SETTINGS, "Общее")
         val lp: LinearLayout.LayoutParams =
@@ -1549,6 +1561,10 @@ class MainActivity : Activity() {
         rememberScrollPosition()
         if (selectedTab == MainActivity.TAB_MEDIA && !AppSettings.mediaTabVisible(this))
             selectedTab = MainActivity.TAB_TPMS
+        if (settingsTab == MainActivity.SETTINGS_ADAS && !AppSettings.expertMode(this)) {
+            settingsTab = MainActivity.SETTINGS_GENERAL
+            settingsScrollY = 0
+        }
         clearTabViews()
         prepareContentHost(!settingsMode && selectedTab == MainActivity.TAB_TPMS)
         if (settingsMode) {
@@ -1565,7 +1581,6 @@ class MainActivity : Activity() {
             MainActivity.TAB_TPMS -> renderTpmsTab()
             MainActivity.TAB_MEDIA -> renderMediaTab()
             MainActivity.TAB_NAVIGATION -> renderNavigationTab()
-            MainActivity.TAB_ADAS -> renderAdasSettingsTab(tabContent!!)
             MainActivity.TAB_CANBUS -> renderCanbusTab()
             MainActivity.TAB_SETTINGS -> renderSettingsTab()
             else -> renderTpmsTab()
@@ -2753,10 +2768,12 @@ class MainActivity : Activity() {
             settingsMenuItem(MainActivity.SETTINGS_NAVIGATION, "Навигация"),
             settingsHeaderItemLayout(false),
         )
-        tabs.addView(
-            settingsMenuItem(MainActivity.SETTINGS_ADAS, "ADAS"),
-            settingsHeaderItemLayout(false),
-        )
+        if (AppSettings.expertMode(this)) {
+            tabs.addView(
+                settingsMenuItem(MainActivity.SETTINGS_ADAS, "ADAS"),
+                settingsHeaderItemLayout(false),
+            )
+        }
         tabs.addView(
             settingsMenuItem(MainActivity.SETTINGS_CANBUS, "Canbus"),
             settingsHeaderItemLayout(false),
@@ -2873,7 +2890,7 @@ class MainActivity : Activity() {
                 val query: String? = input.getText().toString()
                 val target: Int = settingsTabForQuery(query)
                 if (target < 0) {
-                    input.setError("Не найдено. Попробуйте TPMS, медиа, Yandex, ADAS, CAN или RCTA")
+                    input.setError("Не найдено. Попробуйте TPMS, медиа, Yandex, CAN или RCTA")
                     return@setOnClickListener
                 }
                 settingsTab = target
@@ -2896,7 +2913,7 @@ class MainActivity : Activity() {
         val value: String? = if (query == null) "" else query.trim { it <= ' ' }.lowercase(Locale.ROOT)
         if (value!!.isEmpty()) return settingsTab
         if (MainActivity.containsAny(value, "adas", "adac", "адас", "ldw", "полос", "разметк")) {
-            return MainActivity.SETTINGS_ADAS
+            return if (AppSettings.expertMode(this)) MainActivity.SETTINGS_ADAS else -1
         }
         if (MainActivity.containsAny(value, "tpms", "шин", "давлен", "колес", "температур")) {
             return MainActivity.SETTINGS_TPMS
@@ -3843,6 +3860,7 @@ class MainActivity : Activity() {
         if (AppSettings.expertMode(this)) {
             root.addView(mediaDebugPanel())
         }
+        addActionGrid(root, supportReportAction("media"))
     }
 
     private fun mediaMusicPanel(): LinearLayout {
@@ -4814,12 +4832,13 @@ class MainActivity : Activity() {
         addSection(
             root,
             "Источник",
-            "Для YNavi MVite выберите отдельный источник.",
+            "Выберите источник подсказок. Нажмите mVite, чтобы открыть управление сервисом.",
             navSourceAction(AppSettings.NAV_SOURCE_AUTO, "Auto", "fallback Yandex + 2GIS"),
             navSourceAction(AppSettings.NAV_SOURCE_YANDEX, "Yandex", "только Yandex Core Bridge"),
             navSourceAction(AppSettings.NAV_SOURCE_2GIS, "2GIS", "только dashboard 2GIS"),
-            navSourceAction(AppSettings.NAV_SOURCE_MVITE, "MVite", "данные интеграции YNavi MVite"),
+            navSourceAction(AppSettings.NAV_SOURCE_MVITE, "MVite", "штатные события YNavi MVite 1.4-i"),
         )
+        addActionGrid(root, supportReportAction("nav"))
         root.addView(navigationOptionsPanel())
         if (AppSettings.expertMode(this)) {
             navigationDebugToggle =
@@ -4842,12 +4861,17 @@ class MainActivity : Activity() {
         addSettingsPanelHeader(
             panel,
             "Сейчас в приборке",
-            "живой снимок фактического состояния; пример ниже не отправляет TX",
+            "Текущее состояние маршрута и последняя команда приборке",
             MainActivity.COLOR_ACCENT,
         )
 
         val live: TextView =
-            text(navigationLiveText(), if (isCompact()) 12 else 14, Color.rgb(235, 241, 246))
+            text(
+                listOfNotNull(NavBroadcastReceiver.mviteDiagnostics(this), navigationLiveText())
+                    .joinToString("\n"),
+                if (isCompact()) 12 else 14,
+                Color.rgb(235, 241, 246),
+            )
         live.setTypeface(Typeface.MONOSPACE)
         live.setLineSpacing(0f, 1.08f)
         panel.addView(
@@ -4859,15 +4883,6 @@ class MainActivity : Activity() {
             )
         )
 
-        val preview: NavigationSettingsPreviewView = NavigationSettingsPreviewView(this)
-        preview.setContentDescription("Визуальный пример выбранного режима навигации")
-        val previewLp: LinearLayout.LayoutParams =
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                if (isCompact()) dp(230) else dp(250),
-            )
-        previewLp.setMargins(0, dp(12), 0, 0)
-        panel.addView(preview, previewLp)
         return panel
     }
 
@@ -5180,15 +5195,6 @@ class MainActivity : Activity() {
                     this.toggleFinishCompassAuto(button, enabled)
                 },
             )
-        addInlineSwitch(
-            panel,
-            "Компас Kia Navi",
-            "16 секторов для совместимой прошивки адаптера",
-            AppSettings.compassKiaNaviFormat(this),
-            CompoundButton.OnCheckedChangeListener { button, checked ->
-                AppSettings.setCompassKiaNaviFormat(this, checked)
-            },
-        )
         panel.addView(settingsDivider())
         addSettingsSubHeader(
             panel,
@@ -5315,7 +5321,7 @@ class MainActivity : Activity() {
             AppSettings.adasEnabled(this),
             CompoundButton.OnCheckedChangeListener { button, enabled ->
                 AppSettings.setAdasEnabled(this, enabled)
-                if (enabled) AppService.start(this)
+                if (AppSettings.adasEnabled(this)) AppService.start(this)
                 controller.applySettings()
                 refreshAdasPanel()
             },
@@ -5717,12 +5723,25 @@ class MainActivity : Activity() {
         Toast.makeText(this, "Краткий отчёт скопирован", Toast.LENGTH_SHORT).show()
     }
 
+    private fun supportReportAction(topic: String): View =
+        action(
+            "Отчёт в поддержку",
+            "выбрать тему и отправить диагностику",
+            MainActivity.COLOR_ACCENT_BLUE,
+            Runnable {
+                val dialog = supportReportDialog ?: SupportReportDialog(this).also {
+                    supportReportDialog = it
+                }
+                dialog.show(topic)
+            },
+        )
+
     private fun generalDataPanel(): LinearLayout {
         val panel: LinearLayout = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
         addSettingsPanelHeader(
             panel,
             "Данные и диагностика",
-            "перенос настроек и один архив для разбора проблемы",
+            "перенос настроек, архив диагностики и обращение в поддержку",
             MainActivity.COLOR_ACCENT_BLUE,
         )
         addActionGrid(
@@ -5739,6 +5758,7 @@ class MainActivity : Activity() {
                 MainActivity.COLOR_ACCENT_BLUE,
                 Runnable { this.openSettingsImport() },
             ),
+            supportReportAction("general"),
             action(
                 "Сохранить проблему",
                 "ZIP: состояния, настройки и ограниченные логи",
@@ -7165,6 +7185,7 @@ class MainActivity : Activity() {
         NavigationFeature.get(this).setSourceMode(mode)
         updateNavSourceModeButtons()
         refresh()
+        if (mode == AppSettings.NAV_SOURCE_MVITE) MviteSetup.show(this)
     }
 
     private fun setNavRouteOutputMode(mode: Int) {
@@ -7964,6 +7985,7 @@ class MainActivity : Activity() {
             AppSettings.expertMode(this),
             CompoundButton.OnCheckedChangeListener { button, checked ->
                 AppSettings.setExpertMode(this, checked)
+                AdasController.get(this).applySettings()
                 AppLog.line(this, "Expert settings: " + checked)
                 renderTab()
                 refresh()
@@ -9288,7 +9310,6 @@ class MainActivity : Activity() {
     private abstract inner class SettingsPreviewView(context: Context?) : View(context) {
         @JvmField val p: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
         @JvmField val r: RectF = RectF()
-        @JvmField val path: Path = Path()
 
         fun card(canvas: Canvas, left: Float, top: Float, right: Float, bottom: Float) {
             p.setShader(null)
@@ -9312,25 +9333,6 @@ class MainActivity : Activity() {
             p.setColor(color)
             r.set(left, top, right, bottom)
             canvas.drawRoundRect(r, radius, radius, p)
-        }
-
-        fun stroke(
-            canvas: Canvas,
-            color: Int,
-            width: Float,
-            left: Float,
-            top: Float,
-            right: Float,
-            bottom: Float,
-            radius: Float,
-        ) {
-            p.setShader(null)
-            p.setStyle(Paint.Style.STROKE)
-            p.setStrokeWidth(width)
-            p.setColor(color)
-            r.set(left, top, right, bottom)
-            canvas.drawRoundRect(r, radius, radius, p)
-            p.setStyle(Paint.Style.FILL)
         }
 
         fun label(
@@ -9593,663 +9595,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private inner class NavigationSettingsPreviewView(context: Context?) :
-        SettingsPreviewView(context) {
-        override protected fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val w: Float = width.toFloat()
-            val h: Float = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-            val routeMode: Int = NavigationModeSettings.mode(this@MainActivity)
-            val textMode: Int = AppSettings.navTextMode(this@MainActivity)
-            val sourceMode: Int = AppSettings.navSourceMode(this@MainActivity)
-            val normalMode: Boolean = routeMode == NavigationOutputMode.NORMAL
-            val assistant: Boolean = AppSettings.navMicroManeuvers(this@MainActivity)
-            val overspeed: Boolean = AppSettings.navOverspeedTextEnabled(this@MainActivity)
-            val phase: Float = (System.currentTimeMillis() % 1800L) / 1800f
-
-            val pad: Float = dp(18).toFloat()
-            p.setShader(
-                LinearGradient(
-                    0f,
-                    0f,
-                    w,
-                    h,
-                    intArrayOf(-0xeee7dd, -0xf4efe9, -0xeae4dc),
-                    floatArrayOf(0f, 0.58f, 1f),
-                    Shader.TileMode.CLAMP,
-                )
-            )
-            p.setStyle(Paint.Style.FILL)
-            r.set(0f, 0f, w, h)
-            canvas.drawRoundRect(r, dp(8).toFloat(), dp(8).toFloat(), p)
-            p.setShader(null)
-            stroke(canvas, 0x28ffffff, dp(1).toFloat(), 0f, 0f, w, h, dp(8).toFloat())
-
-            val left: Float = pad
-            val top: Float = pad
-            val bottom: Float = h - pad
-            val routeW: Float = w * (if (isCompact()) 0.55f else 0.58f)
-            val rightX: Float = left + routeW + dp(16)
-            val rightW: Float = w - rightX - pad
-
-            drawRouteSurface(
-                canvas,
-                left,
-                top,
-                left + routeW,
-                bottom,
-                routeMode,
-                normalMode && assistant,
-                phase,
-            )
-            drawSourceCard(canvas, rightX, top, rightX + rightW, top + dp(42), sourceMode)
-            drawTxCard(
-                canvas,
-                rightX,
-                top + dp(50),
-                rightX + rightW,
-                top + dp(100),
-                routeMode,
-                textMode,
-            )
-            drawAssistantCard(
-                canvas,
-                rightX,
-                top + dp(108),
-                rightX + rightW,
-                top + dp(150),
-                normalMode,
-                assistant,
-            )
-            drawSpeedCard(canvas, rightX, top + dp(158), rightX + rightW, bottom, overspeed)
-
-            postInvalidateDelayed(700L)
-        }
-
-        fun drawRouteSurface(
-            canvas: Canvas,
-            left: Float,
-            top: Float,
-            right: Float,
-            bottom: Float,
-            routeMode: Int,
-            assistant: Boolean,
-            phase: Float,
-        ) {
-            fill(canvas, -0xf2ece5, left, top, right, bottom, dp(10).toFloat())
-            stroke(canvas, 0x22ffffff, dp(1).toFloat(), left, top, right, bottom, dp(10).toFloat())
-            label(
-                canvas,
-                routeModeTitle(routeMode),
-                left + dp(14),
-                top + dp(24),
-                dp(14).toFloat(),
-                Color.WHITE,
-                true,
-            )
-            label(
-                canvas,
-                routeModeHint(routeMode),
-                left + dp(14),
-                top + dp(43),
-                dp(11).toFloat(),
-                MainActivity.COLOR_MUTED,
-                false,
-            )
-            if (routeMode == NavigationOutputMode.TBT) {
-                drawTbtPreview(canvas, left, top + dp(56), right, bottom, phase)
-            } else if (routeMode == NavigationOutputMode.FINISH_DIRECTION) {
-                drawFinishPreview(canvas, left, top + dp(54), right, bottom, phase)
-            } else {
-                drawNormalPreview(canvas, left, top + dp(54), right, bottom, assistant, phase)
-            }
-        }
-
-        fun drawNormalPreview(
-            canvas: Canvas,
-            left: Float,
-            top: Float,
-            right: Float,
-            bottom: Float,
-            assistant: Boolean,
-            phase: Float,
-        ) {
-            val width: Float = right - left
-            val roadCx: Float = left + width * 0.50f
-            p.setStyle(Paint.Style.STROKE)
-            p.setStrokeWidth(dp(2).toFloat())
-            p.setColor(0x36ffffff)
-            canvas.drawLine(roadCx - width * 0.26f, bottom, roadCx - width * 0.07f, top, p)
-            canvas.drawLine(roadCx + width * 0.26f, bottom, roadCx + width * 0.07f, top, p)
-            p.setStrokeWidth(dp(3).toFloat())
-            p.setColor(-0xc4b9ab)
-            canvas.drawLine(roadCx, bottom - dp(18), roadCx, top + dp(8), p)
-            p.setStyle(Paint.Style.FILL)
-
-            fill(
-                canvas,
-                -0xb5c8ee,
-                left + dp(14),
-                top + dp(6),
-                left + width * 0.54f,
-                top + dp(56),
-                dp(9).toFloat(),
-            )
-            center(canvas, "↱", left + dp(39), top + dp(32), dp(28).toFloat(), -0x3bc5, true)
-            label(canvas, "240 м", left + dp(70), top + dp(29), dp(20).toFloat(), Color.WHITE, true)
-            label(
-                canvas,
-                "направо, затем прямо",
-                left + dp(70),
-                top + dp(48),
-                dp(11).toFloat(),
-                -0x2886,
-                true,
-            )
-
-            val laneTop: Float = bottom - dp(74)
-            fill(
-                canvas,
-                -0xe8e0d6,
-                left + dp(14),
-                laneTop,
-                right - dp(14),
-                bottom - dp(16),
-                dp(9).toFloat(),
-            )
-            label(
-                canvas,
-                "серая дорога",
-                left + dp(28),
-                laneTop + dp(22),
-                dp(11).toFloat(),
-                MainActivity.COLOR_MUTED,
-                true,
-            )
-            drawLane(canvas, left + width * 0.43f, laneTop + dp(30), "←")
-            drawLane(canvas, left + width * 0.53f, laneTop + dp(30), "↑")
-            drawLane(canvas, left + width * 0.63f, laneTop + dp(30), "→")
-            if (assistant) {
-                val pulse: Float = 0.70f + 0.30f * Math.sin(phase * Math.PI * 2f).toFloat()
-                fill(
-                    canvas,
-                    Color.argb(
-                        Math.round(170 * pulse),
-                        Color.red(MainActivity.COLOR_ACCENT_BLUE),
-                        Color.green(MainActivity.COLOR_ACCENT_BLUE),
-                        Color.blue(MainActivity.COLOR_ACCENT_BLUE),
-                    ),
-                    right - dp(126),
-                    top + dp(8),
-                    right - dp(14),
-                    top + dp(56),
-                    dp(9).toFloat(),
-                )
-                label(
-                    canvas,
-                    "ассистент",
-                    right - dp(112),
-                    top + dp(28),
-                    dp(11).toFloat(),
-                    Color.WHITE,
-                    true,
-                )
-                label(
-                    canvas,
-                    "прямо",
-                    right - dp(112),
-                    top + dp(47),
-                    dp(14).toFloat(),
-                    Color.WHITE,
-                    true,
-                )
-            } else {
-                fill(
-                    canvas,
-                    -0xdfd8cd,
-                    right - dp(126),
-                    top + dp(8),
-                    right - dp(14),
-                    top + dp(56),
-                    dp(9).toFloat(),
-                )
-                label(
-                    canvas,
-                    "ассистент",
-                    right - dp(112),
-                    top + dp(29),
-                    dp(11).toFloat(),
-                    MainActivity.COLOR_MUTED,
-                    true,
-                )
-                label(
-                    canvas,
-                    "выкл",
-                    right - dp(112),
-                    top + dp(47),
-                    dp(13).toFloat(),
-                    MainActivity.COLOR_MUTED,
-                    true,
-                )
-            }
-        }
-
-        fun drawTbtPreview(
-            canvas: Canvas,
-            left: Float,
-            top: Float,
-            right: Float,
-            bottom: Float,
-            phase: Float,
-        ) {
-            val gap: Float = dp(8).toFloat()
-            val itemW: Float = (right - left - dp(28) - gap * 3f) / 4f
-            val y: Float = top + dp(10)
-            drawTbtItem(canvas, left + dp(14), y, itemW, "↱", "сейчас", true)
-            drawTbtItem(canvas, left + dp(14) + (itemW + gap), y, itemW, "↑", "2", false)
-            drawTbtItem(canvas, left + dp(14) + (itemW + gap) * 2f, y, itemW, "↰", "3", false)
-            drawTbtItem(canvas, left + dp(14) + (itemW + gap) * 3f, y, itemW, "⚑", "финиш", false)
-            fill(
-                canvas,
-                -0xeae2d9,
-                left + dp(14),
-                bottom - dp(58),
-                right - dp(14),
-                bottom - dp(16),
-                dp(9).toFloat(),
-            )
-            label(
-                canvas,
-                "TBT отправляет отдельные иконки без подмены серой дороги",
-                left + dp(28),
-                bottom - dp(32),
-                dp(12).toFloat(),
-                MainActivity.COLOR_MUTED,
-                true,
-            )
-        }
-
-        fun drawTbtItem(
-            canvas: Canvas,
-            x: Float,
-            y: Float,
-            width: Float,
-            icon: String?,
-            text: String?,
-            selected: Boolean,
-        ) {
-            fill(
-                canvas,
-                if (selected) -0xdfcfb6 else -0xeae2d9,
-                x,
-                y,
-                x + width,
-                y + dp(70),
-                dp(10).toFloat(),
-            )
-            stroke(
-                canvas,
-                if (selected) MainActivity.COLOR_ACCENT_BLUE else 0x22ffffff,
-                dp(1).toFloat(),
-                x,
-                y,
-                x + width,
-                y + dp(70),
-                dp(10).toFloat(),
-            )
-            center(
-                canvas,
-                icon,
-                x + width / 2f,
-                y + dp(31),
-                dp(25).toFloat(),
-                if (selected) MainActivity.COLOR_ACCENT_BLUE else MainActivity.COLOR_MUTED,
-                true,
-            )
-            center(
-                canvas,
-                text,
-                x + width / 2f,
-                y + dp(55),
-                dp(11).toFloat(),
-                if (selected) Color.WHITE else MainActivity.COLOR_MUTED,
-                true,
-            )
-        }
-
-        fun drawFinishPreview(
-            canvas: Canvas,
-            left: Float,
-            top: Float,
-            right: Float,
-            bottom: Float,
-            phase: Float,
-        ) {
-            val cx: Float = left + (right - left) * 0.42f
-            val cy: Float = top + (bottom - top) * 0.48f
-            val radius: Float = Math.min(right - left, bottom - top) * 0.27f
-            p.setStyle(Paint.Style.STROKE)
-            p.setStrokeWidth(dp(2).toFloat())
-            p.setColor(0x30ffffff)
-            canvas.drawCircle(cx, cy, radius, p)
-            canvas.drawCircle(cx, cy, radius * 0.72f, p)
-            p.setStyle(Paint.Style.FILL)
-            center(
-                canvas,
-                "N",
-                cx,
-                cy - radius - dp(8),
-                dp(11).toFloat(),
-                MainActivity.COLOR_MUTED,
-                true,
-            )
-            center(canvas, "⚑", right - dp(52), top + dp(44), dp(28).toFloat(), -0x3bc5, true)
-            drawCompassArrow(canvas, cx, cy, radius * 0.84f, -38f + phase * 6f)
-            label(
-                canvas,
-                "к флагу",
-                left + dp(18),
-                bottom - dp(44),
-                dp(15).toFloat(),
-                Color.WHITE,
-                true,
-            )
-            label(
-                canvas,
-                "1.2 км до точки финиша",
-                left + dp(18),
-                bottom - dp(23),
-                dp(12).toFloat(),
-                MainActivity.COLOR_MUTED,
-                true,
-            )
-        }
-
-        fun drawCompassArrow(canvas: Canvas, cx: Float, cy: Float, length: Float, angleDeg: Float) {
-            canvas.save()
-            canvas.rotate(angleDeg, cx, cy)
-            path.reset()
-            path.moveTo(cx, cy - length)
-            path.lineTo(cx - dp(11), cy + dp(20))
-            path.lineTo(cx, cy + dp(9))
-            path.lineTo(cx + dp(11), cy + dp(20))
-            path.close()
-            p.setStyle(Paint.Style.FILL)
-            p.setColor(MainActivity.COLOR_ACCENT_BLUE)
-            canvas.drawPath(path, p)
-            canvas.restore()
-        }
-
-        fun drawLane(canvas: Canvas, cx: Float, cy: Float, value: String?) {
-            fill(
-                canvas,
-                -0xd9cdbf,
-                cx - dp(18),
-                cy - dp(17),
-                cx + dp(18),
-                cy + dp(17),
-                dp(8).toFloat(),
-            )
-            center(canvas, value, cx, cy + dp(1), dp(17).toFloat(), Color.WHITE, true)
-        }
-
-        fun drawSourceCard(
-            canvas: Canvas,
-            left: Float,
-            top: Float,
-            right: Float,
-            bottom: Float,
-            sourceMode: Int,
-        ) {
-            fill(canvas, -0xeae2d9, left, top, right, bottom, dp(9).toFloat())
-            label(
-                canvas,
-                "Источник",
-                left + dp(12),
-                top + dp(17),
-                dp(11).toFloat(),
-                MainActivity.COLOR_MUTED,
-                true,
-            )
-            label(
-                canvas,
-                sourceTitle(sourceMode),
-                left + dp(12),
-                top + dp(35),
-                dp(15).toFloat(),
-                Color.WHITE,
-                true,
-            )
-            previewPill(
-                canvas,
-                sourceHint(sourceMode),
-                right - dp(86),
-                top + dp(22),
-                MainActivity.COLOR_SETTINGS_SELECTED,
-            )
-        }
-
-        fun drawTxCard(
-            canvas: Canvas,
-            left: Float,
-            top: Float,
-            right: Float,
-            bottom: Float,
-            routeMode: Int,
-            textMode: Int,
-        ) {
-            fill(canvas, -0xefe8e0, left, top, right, bottom, dp(9).toFloat())
-            label(
-                canvas,
-                "TX приборки",
-                left + dp(12),
-                top + dp(17),
-                dp(11).toFloat(),
-                MainActivity.COLOR_MUTED,
-                true,
-            )
-            label(
-                canvas,
-                panelPreviewText(routeMode, textMode),
-                left + dp(12),
-                top + dp(39),
-                dp(17).toFloat(),
-                Color.WHITE,
-                true,
-            )
-            val chipW: Float = (right - left - dp(32)) / 3f
-            val chipY: Float = bottom - dp(16)
-            modeChip(canvas, left + dp(12), chipY, chipW, "сейчас", 0, textMode)
-            modeChip(canvas, left + dp(18) + chipW, chipY, chipW, "после", 1, textMode)
-            modeChip(canvas, left + dp(24) + chipW * 2f, chipY, chipW, "финиш", 2, textMode)
-        }
-
-        fun drawAssistantCard(
-            canvas: Canvas,
-            left: Float,
-            top: Float,
-            right: Float,
-            bottom: Float,
-            normalMode: Boolean,
-            assistant: Boolean,
-        ) {
-            val color: Int = if (normalMode && assistant) -0xe7c5cb else -0xdfd8cd
-            fill(canvas, color, left, top, right, bottom, dp(9).toFloat())
-            label(
-                canvas,
-                "Ассистент",
-                left + dp(12),
-                top + dp(17),
-                dp(11).toFloat(),
-                MainActivity.COLOR_MUTED,
-                true,
-            )
-            val value: String =
-                if (!normalMode) "недоступен в этом режиме"
-                else if (assistant)
-                    ("до " +
-                        AppSettings.navMicroMaxDistanceMeters(this@MainActivity) +
-                        " м, после " +
-                        AppSettings.navMicroHoldSeconds(this@MainActivity) +
-                        "с")
-                else "выключен"
-            label(
-                canvas,
-                value,
-                left + dp(12),
-                top + dp(36),
-                dp(14).toFloat(),
-                if (normalMode && assistant) Color.WHITE else MainActivity.COLOR_MUTED,
-                true,
-            )
-        }
-
-        fun drawSpeedCard(
-            canvas: Canvas,
-            left: Float,
-            top: Float,
-            right: Float,
-            bottom: Float,
-            overspeed: Boolean,
-        ) {
-            fill(
-                canvas,
-                if (overspeed) -0xcae2db else -0xeae2d9,
-                left,
-                top,
-                right,
-                bottom,
-                dp(9).toFloat(),
-            )
-            drawSpeedLimit(canvas, left + dp(30), top + (bottom - top) / 2f)
-            label(
-                canvas,
-                if (overspeed) "Превышение видно" else "Лимит без текста",
-                left + dp(70),
-                top + dp(22),
-                dp(14).toFloat(),
-                if (overspeed) -0x3bc5 else Color.WHITE,
-                true,
-            )
-            label(
-                canvas,
-                if (overspeed) "+ warning строка" else "только знак 60",
-                left + dp(70),
-                top + dp(41),
-                dp(11).toFloat(),
-                MainActivity.COLOR_MUTED,
-                true,
-            )
-        }
-
-        fun drawSpeedLimit(canvas: Canvas, cx: Float, cy: Float) {
-            p.setStyle(Paint.Style.FILL)
-            p.setColor(-0x80809)
-            canvas.drawCircle(cx, cy, dp(28).toFloat(), p)
-            p.setStyle(Paint.Style.STROKE)
-            p.setStrokeWidth(dp(5).toFloat())
-            p.setColor(-0x27c4bb)
-            canvas.drawCircle(cx, cy, dp(24).toFloat(), p)
-            p.setStyle(Paint.Style.FILL)
-            center(canvas, "60", cx, cy, dp(17).toFloat(), Color.BLACK, true)
-        }
-
-        fun modeChip(
-            canvas: Canvas,
-            x: Float,
-            y: Float,
-            width: Float,
-            title: String?,
-            mode: Int,
-            textMode: Int,
-        ) {
-            val selected: Boolean = textMode == mode
-            fill(
-                canvas,
-                if (selected) MainActivity.COLOR_SETTINGS_SELECTED else -0xe9e3dc,
-                x,
-                y - dp(11),
-                x + width,
-                y + dp(11),
-                dp(7).toFloat(),
-            )
-            stroke(
-                canvas,
-                if (selected) MainActivity.COLOR_ACCENT_BLUE else 0x22ffffff,
-                dp(1).toFloat(),
-                x,
-                y - dp(11),
-                x + width,
-                y + dp(11),
-                dp(7).toFloat(),
-            )
-            center(
-                canvas,
-                title,
-                x + width / 2f,
-                y,
-                dp(10).toFloat(),
-                if (selected) Color.WHITE else MainActivity.COLOR_MUTED,
-                selected,
-            )
-        }
-
-        fun previewPill(canvas: Canvas, value: String?, cx: Float, cy: Float, color: Int) {
-            p.setTypeface(Typeface.DEFAULT_BOLD)
-            p.setTextSize(dp(10).toFloat())
-            p.setTextAlign(Paint.Align.LEFT)
-            val width: Float = Math.max(dp(58).toFloat(), p.measureText(value) + dp(18))
-            fill(
-                canvas,
-                color,
-                cx - width / 2f,
-                cy - dp(13),
-                cx + width / 2f,
-                cy + dp(13),
-                dp(7).toFloat(),
-            )
-            center(canvas, value, cx, cy, dp(10).toFloat(), Color.WHITE, true)
-        }
-
-        fun routeModeTitle(routeMode: Int): String {
-            if (routeMode == NavigationOutputMode.TBT) return "TBT-иконки"
-            if (routeMode == NavigationOutputMode.FINISH_DIRECTION) return "Стрелка к флагу"
-            return "Обычная навигация"
-        }
-
-        fun routeModeHint(routeMode: Int): String {
-            if (routeMode == NavigationOutputMode.TBT) return "отдельные события поворотов"
-            if (routeMode == NavigationOutputMode.FINISH_DIRECTION) return "компас на точку финиша"
-            return "манёвр, lane и серая дорога"
-        }
-
-        fun sourceTitle(sourceMode: Int): String {
-            if (sourceMode == AppSettings.NAV_SOURCE_YANDEX) return "Yandex"
-            if (sourceMode == AppSettings.NAV_SOURCE_2GIS) return "2GIS"
-            if (sourceMode == AppSettings.NAV_SOURCE_MVITE) return "MVite"
-            return "Auto"
-        }
-
-        fun sourceHint(sourceMode: Int): String {
-            if (sourceMode == AppSettings.NAV_SOURCE_YANDEX) return "только Y"
-            if (sourceMode == AppSettings.NAV_SOURCE_2GIS) return "только 2G"
-            if (sourceMode == AppSettings.NAV_SOURCE_MVITE) return "только MV"
-            return "Y + 2G"
-        }
-
-        fun panelPreviewText(routeMode: Int, textMode: Int): String {
-            if (routeMode == NavigationOutputMode.TBT) return "TBT: направо"
-            if (routeMode == NavigationOutputMode.FINISH_DIRECTION) return "Флаг 1.2 км"
-            when (textMode) {
-                1 -> return "После: ул. Абая"
-                2 -> return "Финиш: Дом 12"
-                0 -> return "Сейчас: пр. Достык"
-                else -> return "Сейчас: пр. Достык"
-            }
-        }
-    }
-
     private inner class SasGuidePreviewView(context: Context?) : View(context) {
         private val paint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val path: Path = Path()
@@ -10337,7 +9682,6 @@ class MainActivity : Activity() {
             MainActivity.TAB_TPMS -> return "◉"
             MainActivity.TAB_MEDIA -> return "♪"
             MainActivity.TAB_NAVIGATION -> return "⌖"
-            MainActivity.TAB_ADAS -> return "≋"
             MainActivity.TAB_CANBUS -> return "◇"
             MainActivity.TAB_SETTINGS -> return "⚙"
             else -> return "•"
@@ -10572,7 +9916,6 @@ class MainActivity : Activity() {
         private const val TAB_NAVIGATION: Int = 2
         private const val TAB_CANBUS: Int = 3
         private const val TAB_SETTINGS: Int = 4
-        private const val TAB_ADAS: Int = 5
 
         private const val SETTINGS_TPMS: Int = 0
         private const val SETTINGS_MEDIA: Int = 1

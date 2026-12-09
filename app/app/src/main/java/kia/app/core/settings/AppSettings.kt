@@ -22,11 +22,11 @@ object AppSettings {
     private const val KEY_MEDIA_PROFILE_CONFIGURED: String = "media_profile_configured"
     private const val KEY_CALL: String = "call_enabled"
     private const val KEY_MEDIA_OVERLAY: String = "media_overlay"
-    private const val KEY_ADAS_ENABLED: String = "adas_enabled"
+    internal const val KEY_ADAS_ENABLED: String = "adas_enabled"
     private const val KEY_NAVIGATION: String = "navigation_enabled"
     private const val KEY_COMPASS: String = "compass_enabled"
     private const val KEY_COMPASS_FORCE: String = "compass_force"
-    private const val KEY_COMPASS_KIA_NAVI_FORMAT: String = "compass_kia_navi_format"
+    internal const val OBSOLETE_COMPASS_FORMAT_KEY: String = "compass_kia_navi_format"
     private const val KEY_NAV_OUTPUT_MODE: String = "nav_output_mode"
     private const val KEY_NAV_TBT: String = "nav_tbt"
     private const val KEY_NAV_FINISH_DIRECTION: String = "nav_finish_direction"
@@ -82,7 +82,7 @@ object AppSettings {
     private const val KEY_USB_PERMISSION_REQUEST_AT: String = "usb_permission_request_at"
     private const val KEY_BATTERY_OPTIMIZATION_REQUESTED: String = "battery_optimization_requested"
     private const val KEY_MEDIA_TAB_VISIBLE: String = "media_tab_visible"
-    private const val KEY_EXPERT_MODE: String = "expert_mode"
+    internal const val KEY_EXPERT_MODE: String = "expert_mode"
     private const val KEY_LAST_UPDATE_CHECK_AT: String = "last_update_check_at"
     private const val KEY_LAST_APP_UPDATE_CHECK_AT: String = "last_app_update_check_at"
     private const val KEY_LAST_NAVIGATOR_UPDATE_CHECK_AT: String = "last_navigator_update_check_at"
@@ -130,7 +130,7 @@ object AppSettings {
     const val RCTA_ARROW_COUNT_MIN: Int = 3
     const val RCTA_ARROW_COUNT_MAX: Int = 6
     const val RCTA_ARROW_COUNT_DEFAULT: Int = AppSettings.RCTA_ARROW_COUNT_MIN
-    private const val SCHEMA: Int = 54
+    private const val SCHEMA: Int = 55
     const val MEDIA_SOURCE_DELAY_MIN_MS: Int = 0
     const val MEDIA_SOURCE_DELAY_MAX_MS: Int = 3000
     const val MEDIA_ANDROID_SOURCE_DELAY_DEFAULT_MS: Int = 300
@@ -536,7 +536,7 @@ object AppSettings {
         if (!prefs.contains(AppSettings.KEY_NAV_SPEED_LIMIT_REPEAT_ENABLED)) {
             edit!!.putBoolean(AppSettings.KEY_NAV_SPEED_LIMIT_REPEAT_ENABLED, false)
         }
-        edit!!.putInt(AppSettings.KEY_SCHEMA, AppSettings.SCHEMA).apply()
+        edit!!.remove(OBSOLETE_COMPASS_FORMAT_KEY).putInt(AppSettings.KEY_SCHEMA, AppSettings.SCHEMA).apply()
     }
 
     @JvmStatic
@@ -653,12 +653,14 @@ object AppSettings {
 
     @JvmStatic
     fun adasEnabled(context: Context): Boolean {
-        return AppSettings.prefs(context).getBoolean(AppSettings.KEY_ADAS_ENABLED, false)
+        val prefs = AppSettings.prefs(context)
+        return prefs.getBoolean(KEY_EXPERT_MODE, false) && prefs.getBoolean(KEY_ADAS_ENABLED, false)
     }
 
     @JvmStatic
     fun setAdasEnabled(context: Context, enabled: Boolean) {
-        AppSettings.prefs(context).edit().putBoolean(AppSettings.KEY_ADAS_ENABLED, enabled).apply()
+        val prefs = AppSettings.prefs(context)
+        prefs.edit().putBoolean(KEY_ADAS_ENABLED, enabled && prefs.getBoolean(KEY_EXPERT_MODE, false)).apply()
     }
 
     @JvmStatic
@@ -679,19 +681,6 @@ object AppSettings {
     @JvmStatic
     fun setCompassForceEnabled(context: Context, value: Boolean) {
         AppSettings.prefs(context).edit().putBoolean(AppSettings.KEY_COMPASS_FORCE, false).apply()
-    }
-
-    @JvmStatic
-    fun compassKiaNaviFormat(context: Context): Boolean {
-        return AppSettings.prefs(context).getBoolean(AppSettings.KEY_COMPASS_KIA_NAVI_FORMAT, false)
-    }
-
-    @JvmStatic
-    fun setCompassKiaNaviFormat(context: Context, enabled: Boolean) {
-        AppSettings.prefs(context)
-            .edit()
-            .putBoolean(AppSettings.KEY_COMPASS_KIA_NAVI_FORMAT, enabled)
-            .apply()
     }
 
     @JvmStatic
@@ -1832,7 +1821,10 @@ object AppSettings {
 
     @JvmStatic
     fun setExpertMode(context: Context, value: Boolean) {
-        AppSettings.prefs(context).edit().putBoolean(AppSettings.KEY_EXPERT_MODE, value).apply()
+        val prefs = AppSettings.prefs(context)
+        val editor = prefs.edit().putBoolean(KEY_EXPERT_MODE, value)
+        if (!value || !prefs.getBoolean(KEY_EXPERT_MODE, false)) editor.putBoolean(KEY_ADAS_ENABLED, false)
+        editor.apply()
     }
 
     @JvmStatic
@@ -1989,7 +1981,7 @@ object AppSettings {
         return NavigationOutputMode.NORMAL
     }
 
-    private fun prefs(context: Context): SharedPreferences {
+    internal fun prefs(context: Context): SharedPreferences {
         AppSettings.migrateLegacyPrefs(context)
         return context.getSharedPreferences(AppSettings.NAME, Context.MODE_PRIVATE)
     }
@@ -2006,6 +1998,7 @@ object AppSettings {
             ) {
                 val edit = current.edit()
                 for (entry in legacy.getAll().entries) {
+                    if (entry.key == OBSOLETE_COMPASS_FORMAT_KEY) continue
                     val value = entry.value
                     if (value is Boolean) {
                         edit!!.putBoolean(entry.key, value)

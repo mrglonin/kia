@@ -95,6 +95,32 @@ public final class AdapterInfoDiscoveryPolicyTest {
         assertEquals(AdapterInfoDiscoveryPolicy.REQUEST_UID, policy.missingRequests(5L));
     }
 
+    @Test
+    public void supportIdentityBelongsToOpenReaderAndClearsUntilEachFreshReply() {
+        AdapterInfoDiscoveryPolicy policy = new AdapterInfoDiscoveryPolicy();
+        byte[] uid = reply(18);
+        for (int i = 5; i <= 16; i++) uid[i] = (byte) i;
+        byte[] version = reply(10);
+        version[5] = (byte) 0xAA;
+        version[6] = 0x35;
+        version[7] = 1;
+        version[8] = (byte) 0xFA;
+        policy.observeReply(uid, 7L);
+        policy.observeReply(version, 7L);
+        assertEquals("05060708090A0B0C0D0E0F10", policy.snapshot(7L).getUid());
+        assertEquals("BASE 2CAN35 01.FA", policy.snapshot(7L).getFirmware());
+        assertEquals(false, policy.snapshot(0L).getUsbConnected());
+        assertEquals(null, policy.snapshot(0L).getUid());
+        assertEquals(null, policy.snapshot(8L).getUid());
+        policy.observeReply(version, 8L);
+        policy.observeReply(uid, 7L); // Late old reader callback.
+        assertEquals(true, policy.snapshot(8L).getUsbConnected());
+        assertEquals(null, policy.snapshot(8L).getUid());
+        assertEquals("BASE 2CAN35 01.FA", policy.snapshot(8L).getFirmware());
+        policy.invalidate();
+        assertEquals(null, policy.snapshot(8L).getFirmware());
+    }
+
     private static byte[] reply(int size) {
         byte[] frame = new byte[size];
         frame[3] = (byte) size;

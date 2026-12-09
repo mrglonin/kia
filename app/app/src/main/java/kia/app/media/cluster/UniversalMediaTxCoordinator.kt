@@ -1,5 +1,6 @@
 package kia.app.media.cluster
 
+import kia.app.diagnostics.SupportEvents
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -599,6 +600,7 @@ internal class UniversalMediaTxCoordinator(context: Context) {
     }
 
     private fun appendJournal(value: String) {
+        SupportEvents.mediaJournal(value)
         StateStore.appendMediaTx(app, UniversalMediaTxCoordinator.cleanDisplay(value))
     }
 

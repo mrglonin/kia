@@ -13,6 +13,7 @@ object AdapterProtocol {
     const val CMD_MY_MUSIC_TEXT: Int = 0x24
     const val CMD_CARPLAY_TEXT: Int = 0x25
     const val CMD_AMP: Int = 0x30
+    const val CMD_MVITE_SUBSCRIPTION: Int = 0x43
     const val CMD_SPEED_LIMIT: Int = 0x44
     const val CMD_MANEUVER: Int = 0x45
     const val CMD_ETA: Int = 0x47
@@ -421,7 +422,7 @@ object AdapterProtocol {
 
     @JvmStatic
     fun directionToFinish(uiStep: Int, distance: Float, km: Boolean): ByteArray? {
-        val angle: Int = AdapterProtocol.calibratedFinishDirectionAngle(uiStep)
+        val angle: Int = AdapterProtocol.nearestDirectionStep(uiStep)
         return AdapterProtocol.maneuverExact(0x02, 0x00, 0x00, angle, distance, km, -1)
     }
 
@@ -467,11 +468,8 @@ object AdapterProtocol {
     }
 
     @JvmStatic
-    @kotlin.jvm.JvmOverloads
-    fun compassStep(uiStep: Int, kiaNaviFormat: Boolean = false): ByteArray? {
-        val fullCircle: Int = if (kiaNaviFormat) 48 else 36
-        val ui: Int = AdapterProtocol.nearestCompassUiStep(uiStep, fullCircle)
-        val sent: Int = (fullCircle - ui) % fullCircle
+    fun compassStep(uiStep: Int): ByteArray? {
+        val sent = (48 - nearestDirectionStep(uiStep)) % 48
         val frame: ByteArray =
             byteArrayOf(
                 0xBB.toByte(),
@@ -489,10 +487,6 @@ object AdapterProtocol {
                 0x00,
                 0x00,
             )
-        if (!kiaNaviFormat) {
-            frame[10] = 0x78
-            frame[12] = 0xA0.toByte()
-        }
         return AdapterProtocol.checksum(frame)
     }
 
@@ -972,13 +966,7 @@ object AdapterProtocol {
         }
     }
 
-    private fun nearestCompassUiStep(value: Int, fullCircle: Int): Int {
-        var out: Int = ((value % fullCircle) + fullCircle) % fullCircle
-        out = Math.round(out / 3f) * 3
-        return if (out == fullCircle) 0 else out
-    }
-
-    private fun calibratedFinishDirectionAngle(uiStep: Int): Int {
+    private fun nearestDirectionStep(uiStep: Int): Int {
         var out: Int = ((uiStep % 48) + 48) % 48
         out = Math.round(out / 3f) * 3
         return if (out == 48) 0 else out

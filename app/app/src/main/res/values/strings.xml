@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Kia</string>
+    <string name="mvite_navigator_installed">1. Навигатор MVite 1.4-i уже установлен. В нём включите «Зафиксировать подсказки в углу».</string>
 </resources>

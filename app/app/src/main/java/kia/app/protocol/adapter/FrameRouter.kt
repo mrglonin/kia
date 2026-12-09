@@ -62,21 +62,11 @@ class FrameRouter(context: Context) {
         val len: Int = frame.get(3).toInt() and 0xff
         val current: AdapterState? = StateStore.adapter()
         if (len == 18 && frame.size >= 17) {
-            val uid: StringBuilder = StringBuilder()
-            for (i in 5..16) uid.append(FrameRouter.byteHex(frame.get(i)))
-            StateStore.setAdapter(app, current!!.withInfo(uid.toString(), null))
+            StateStore.setAdapter(app, current!!.withInfo(AdapterInfoDiscoveryPolicy.decodeUid(frame), null))
             return
         }
         if (len == 10 && frame.size >= 9) {
-            val family: String = if ((frame.get(6).toInt() and 0xff) == 0x35) "2CAN35" else "CAN"
-            val prefix: String = if ((frame.get(5).toInt() and 0xff) == 0xAA) "BASE " else ""
-            val version: String =
-                (prefix + family) +
-                    " " +
-                    FrameRouter.byteHex(frame.get(7)) +
-                    "." +
-                    FrameRouter.byteHex(frame.get(8))
-            StateStore.setAdapter(app, current!!.withInfo(null, version))
+            StateStore.setAdapter(app, current!!.withInfo(null, AdapterInfoDiscoveryPolicy.decodeFirmware(frame)))
         }
     }
 

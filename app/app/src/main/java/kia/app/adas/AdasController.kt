@@ -39,17 +39,29 @@ class AdasController private constructor(context: Context) : kia.app.adas.TeyesA
     private var lastDiagnostic: String? = "Ещё не запускалась"
     private var diagnosticRecord: String? = ""
 
+    // Keep a strong reference, including while a settings import runs with the activity closed.
+    private val expertChange = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if ((key == AppSettings.KEY_EXPERT_MODE || key == null) && !AppSettings.expertMode(context))
+            applySettings()
+    }
+
     init {
         this.context = context
         client = TeyesAdasClient(context, this)
         history = context.getSharedPreferences("teyes_adas_diagnostic", Context.MODE_PRIVATE)
         lastDiagnostic = history.getString("summary", lastDiagnostic)
         diagnosticRecord = history.getString("report", "")
+        AppSettings.prefs(context).registerOnSharedPreferenceChangeListener(expertChange)
     }
 
     @kotlin.jvm.Synchronized
     fun applySettings() {
-        val wanted: Boolean = AppSettings.adasEnabled(context!!) || diagnosticEnd != 0L
+        val expert = AppSettings.expertMode(context!!)
+        if (!expert && diagnosticEnd != 0L) {
+            handler.removeCallbacks(endDiagnostic)
+            recordDiagnostic("Проверка прервана при выходе из экспертного режима")
+        }
+        val wanted = expert && (AppSettings.adasEnabled(context) || diagnosticEnd != 0L)
         if (wanted == listening) return
         listening = wanted
         if (wanted) client.start() else client.stop()
@@ -57,7 +69,7 @@ class AdasController private constructor(context: Context) : kia.app.adas.TeyesA
 
     @kotlin.jvm.Synchronized
     fun diagnose() {
-        if (diagnosticEnd != 0L) return
+        if (!AppSettings.expertMode(context!!) || diagnosticEnd != 0L) return
         client.flushPending()
         diagnosticEnd = SystemClock.elapsedRealtime() + AdasController.DIAGNOSTIC_MS
         diagnosticFrames = 0
@@ -76,6 +88,10 @@ class AdasController private constructor(context: Context) : kia.app.adas.TeyesA
     @kotlin.jvm.Synchronized
     private fun finishDiagnostic() {
         if (diagnosticEnd == 0L) return
+        if (!AppSettings.expertMode(context!!)) {
+            applySettings()
+            return
+        }
         client.flushPending()
         recordDiagnostic(diagnosticResult())
         applySettings()

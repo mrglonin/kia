@@ -61,7 +61,6 @@ object SettingsTransfer {
             "navigation_enabled",
             "compass_enabled",
             "compass_force",
-            "compass_kia_navi_format",
             "nav_tbt",
             "nav_finish_direction",
             "nav_finish_compass_auto",
@@ -256,6 +255,7 @@ object SettingsTransfer {
 
         val acceptedFiles: LinkedHashMap<String?, Map<String?, Any?>?> = LinkedHashMap()
         var entries: Int = 0
+        var hadObsoleteCompassChoice = false
         for (file in preferenceFiles.entries) {
             val fileName = file.key
             require(SettingsTransfer.ALLOWED_FILES!!.contains(fileName)) {
@@ -290,6 +290,11 @@ object SettingsTransfer {
                     }
                     continue
                 }
+                if (fileName == PREFS_APP && key == AppSettings.OBSOLETE_COMPASS_FORMAT_KEY) {
+                    require(value is Boolean) { "Неверный тип параметра: $fileName.$key" }
+                    hadObsoleteCompassChoice = true
+                    continue
+                }
                 if (
                     SettingsTransfer.PREFS_APP.equals(fileName) &&
                         SettingsTransfer.KEY_LAST_UPDATE_CHECK_AT.equals(key)
@@ -321,7 +326,7 @@ object SettingsTransfer {
             }
             if (!accepted.isEmpty()) acceptedFiles.put(fileName, accepted)
         }
-        require(entries != 0) { "Файл настроек пуст" }
+        require(entries != 0 || hadObsoleteCompassChoice) { "Файл настроек пуст" }
         return ValidatedImport(acceptedFiles, entries)
     }
 
@@ -348,7 +353,16 @@ object SettingsTransfer {
                     val prefs: SharedPreferences? =
                         context.getSharedPreferences(file.key, Context.MODE_PRIVATE)
                     val editor = prefs!!.edit()
-                    SettingsTransfer.putValues(editor!!, file.value!!)
+                    val values = file.value!!
+                    SettingsTransfer.putValues(editor!!, values)
+                    if (file.key == PREFS_APP &&
+                        (AppSettings.KEY_EXPERT_MODE in values || AppSettings.KEY_ADAS_ENABLED in values)
+                    ) {
+                        val prevExpert = prefs.getBoolean(AppSettings.KEY_EXPERT_MODE, false)
+                        val expert = values[AppSettings.KEY_EXPERT_MODE] as? Boolean ?: prevExpert
+                        if (!expert || (!prevExpert && AppSettings.KEY_ADAS_ENABLED !in values))
+                            editor.putBoolean(AppSettings.KEY_ADAS_ENABLED, false)
+                    }
                     check(editor.commit()) { "Не удалось сохранить раздел " + file.key }
                 }
             } catch (error: RuntimeException) {

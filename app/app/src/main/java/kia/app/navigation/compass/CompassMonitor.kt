@@ -59,7 +59,6 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
     private var lastCompassTxAttemptAt: Long = 0
     private var lastTransmittedStep: Int = -1
     private var lastAttemptedStep: Int = -1
-    private var lastHeading: Float = Float.NaN
     private var smoothedSensorHeading: Float = Float.NaN
     private var lastPublishedSensorHeading: Float = Float.NaN
     private var sensorAccuracy: Int = SensorManager.SENSOR_STATUS_UNRELIABLE
@@ -68,7 +67,6 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
     private var sensorRegistered: Boolean = false
     private var animationRunning: Boolean = false
     private var lastCompassSendAllowed: Boolean = false
-    private var kiaNaviFormat: Boolean = false
     private var preferGeomagneticSensor: Boolean = false
     private var lastLocation: Location? = null
 
@@ -76,14 +74,13 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
         object : Runnable {
             override fun run() {
                 animationRunning = false
-                refreshCompassFormat()
                 if (!running || targetStep < 0 || !canSendCompass()) return
                 if (displayedStep < 0) {
                     sendStep(targetStep)
                     return
                 }
                 if (displayedStep == targetStep) return
-                if (!sendStep(CompassTxPolicy.nextStep(displayedStep, targetStep, kiaNaviFormat)))
+                if (!sendStep(CompassTxPolicy.nextStep(displayedStep, targetStep)))
                     return
                 if (displayedStep != targetStep) {
                     animationRunning = true
@@ -151,7 +148,6 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
         }
         running = true
         startedAt = SystemClock.elapsedRealtime()
-        refreshCompassFormat()
         val gateway: AdapterGateway? = AdapterGateway.get(app)
         lastUsbEpoch = gateway!!.connectionEpoch()
         lastCompassSendAllowed = false
@@ -187,7 +183,6 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
         lastSuccessfulCompassTxAt = 0L
         lastCompassTxAttemptAt = 0L
         lastAttemptedStep = -1
-        lastHeading = Float.NaN
         smoothedSensorHeading = Float.NaN
         lastPublishedSensorHeading = Float.NaN
         preferGeomagneticSensor = false
@@ -603,9 +598,7 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
     }
 
     private fun updateTargetStep(heading: Float) {
-        lastHeading = heading
-        refreshCompassFormat()
-        val step: Int = CompassTxPolicy.headingStep(heading, kiaNaviFormat)
+        val step: Int = CompassTxPolicy.headingStep(heading)
         val sameTarget: Boolean = step == targetStep
         targetStep = step
         restoreDisplayedStepFromStore()
@@ -642,7 +635,7 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
         if (displayedStep >= 0) return
         val navigation: NavigationState? = StateStore.navigation()
         if (navigation == null) return
-        val stored: Int = CompassTxPolicy.storedStep(navigation.clusterTx, kiaNaviFormat)
+        val stored: Int = CompassTxPolicy.storedStep(navigation.clusterTx)
         if (stored < 0) return
         displayedStep = stored
         AppLog.line(
@@ -651,22 +644,6 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
                 displayedStep +
                 (if (targetStep >= 0) " target=" + targetStep else "")),
         )
-    }
-
-    private fun refreshCompassFormat() {
-        val selected: Boolean = AppSettings.compassKiaNaviFormat(app!!)
-        if (selected == kiaNaviFormat) return
-        kiaNaviFormat = selected
-        displayedStep = -1
-        targetStep =
-            if (java.lang.Float.isNaN(lastHeading)) -1
-            else CompassTxPolicy.headingStep(lastHeading, selected)
-        lastTransmittedStep = -1
-        lastAttemptedStep = -1
-        lastSuccessfulCompassTxAt = 0L
-        lastCompassTxAttemptAt = 0L
-        animationRunning = false
-        handler.removeCallbacks(animate)
     }
 
     private fun sendStep(step: Int): Boolean {
@@ -687,7 +664,7 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
         }
         lastAttemptedStep = step
         lastCompassTxAttemptAt = now
-        val outcome: AdapterTxOutcome? = sender.sendCompassStep(step, kiaNaviFormat)
+        val outcome: AdapterTxOutcome? = sender.sendCompassStep(step)
         if (outcome == AdapterTxOutcome.WRITTEN) {
             displayedStep = step
             lastTransmittedStep = step
@@ -722,7 +699,6 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
     }
 
     private fun refreshCompassTxContext(now: Long) {
-        refreshCompassFormat()
         val gateway: AdapterGateway? = AdapterGateway.get(app!!)
         val sendAllowed: Boolean = canSendCompass()
         val usbReady: Boolean = gateway!!.usbReady()

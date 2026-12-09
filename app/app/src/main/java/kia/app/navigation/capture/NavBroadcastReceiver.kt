@@ -3,6 +3,7 @@ package kia.app.navigation.capture
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.BadParcelableException
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
@@ -10,9 +11,13 @@ import java.util.ArrayList
 import java.util.Collections
 import java.util.Locale
 import kia.app.core.AppLog
+import kia.app.core.StateStore
+import kia.app.core.model.NavigationState
 import kia.app.core.settings.AppSettings
 import kia.app.entry.AppService
 import kia.app.navigation.domain.NavigationFeature
+import kia.app.protocol.adapter.AdapterGateway
+import kia.app.protocol.adapter.MviteSubscriptionGrant
 
 class NavBroadcastReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
@@ -62,25 +67,63 @@ class NavBroadcastReceiver : BroadcastReceiver() {
         private var lastServiceStartAt: Long = 0
         private var lastCoreBridgeSnapshotAt: Long = 0
         private var lastSuppressedLogAt: Long = 0
+        private val mviteReception = MviteRouteReception<MviteSubscriptionGrant>()
         private var wakeLock: PowerManager.WakeLock? = null
+
+        private fun liveMviteRoute(): Boolean = StateStore.navigation().let {
+            it.active && !it.finishReached && it.source == NavigationState.MVITE_SOURCE
+        }
+
+        internal fun resetMviteReception() { mviteReception.reset() }
+
+        @JvmStatic
+        fun mviteRouteReception(context: Context): String {
+            if (!sourceIngressAllowed(context, NavigationSourcePolicy.SOURCE_MVITE)) {
+                mviteReception.reset()
+                return if (!AppSettings.navigationEnabled(context)) "Данные маршрута: навигация Kia выключена"
+                    else "Данные маршрута: источник MVite не выбран"
+            }
+            val gateway = AdapterGateway.get(context)
+            return mviteReception.text(
+                if (gateway.usbReady()) gateway.connectionEpoch() else 0L,
+                gateway.mviteSubscriptionGrant(), SystemClock.elapsedRealtime(), liveMviteRoute(),
+            )
+        }
+
+        fun mviteDiagnostics(context: Context): String? {
+            if (AppSettings.navSourceMode(context) != AppSettings.NAV_SOURCE_MVITE) return null
+            return mviteRouteReception(context) + "\nПодписка адаптера: " +
+                AdapterGateway.get(context).mviteSubscriptionStatusText()
+        }
+
+        internal fun receiveMviteEnvelope(context: Context, intent: Intent) {
+            if (!sourceIngressAllowed(context, NavigationSourcePolicy.SOURCE_MVITE)) return
+            val gateway = AdapterGateway.get(context)
+            val now = SystemClock.elapsedRealtime()
+            mviteReception.envelope(if (gateway.usbReady()) gateway.connectionEpoch() else 0L, now)
+            val grant = gateway.mviteSubscriptionGrant()
+            if (grant == null) {
+                if (!AppService.isRunning()) ensureServiceStarted(context)
+                return
+            }
+            val payload = try { intent.getStringExtra("payload") } catch (_: BadParcelableException) { return }
+            val message = MviteNavigationMessage.parse(payload) ?: return
+            val repeated = duplicate(MviteNavigationMessage.ACTION + '|' + payload) && mviteReception.seenWith(grant)
+            if (!repeated) {
+                prepareService(context)
+                NavigationFeature.get(context).handleMvite(message, grant)
+            }
+            if (gateway.mviteSubscriptionGrant() === grant) {
+                mviteReception.valid(grant, message, now, liveMviteRoute())
+            }
+        }
 
         @JvmStatic
         fun receiveLegacy(context: Context?, intent: Intent?) {
             if (context == null || intent == null) return
             val action = intent.getAction()
             if (MviteNavigationMessage.ACTION.equals(action)) {
-                if (
-                    !NavBroadcastReceiver.sourceIngressAllowed(
-                        context,
-                        NavigationSourcePolicy.SOURCE_MVITE,
-                    )
-                )
-                    return
-                val payload = intent.getStringExtra("payload")
-                val message: MviteNavigationMessage? = MviteNavigationMessage.parse(payload)
-                if (message == null || duplicate(action + '|' + payload)) return
-                NavBroadcastReceiver.prepareService(context)
-                NavigationFeature.get(context).handleMvite(message)
+                receiveMviteEnvelope(context, intent)
                 return
             }
             if (!NavBroadcastReceiver.knownLegacyAction(action)) {

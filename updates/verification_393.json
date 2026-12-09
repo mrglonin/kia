@@ -1,0 +1,38 @@
+{
+  "status": "verified release artifact",
+  "version_code": 393,
+  "version_name": "23.39-sunroof",
+  "package": "kia.app",
+  "sha256": "90f6cef2b8f18b33753a32c4daf98599008bb150b6abd24fb3af6a0af3a825af",
+  "size": 8740596,
+  "signer_sha256": "72631978082200032bd33700f86195786e63a5ddb43166d186baa934c0942ca7",
+  "checks": {
+    "unit_tests": 548,
+    "failures": 0,
+    "skipped": 0,
+    "lint_errors": 0,
+    "lint_warnings": 112,
+    "lint_hints": 28,
+    "zip_crc": true,
+    "zipalign_16k": true,
+    "apksigner_verified": true,
+    "emulator_manager_pending": true,
+    "emulator_untrusted_adapter_query_denied": true,
+    "launcher_manager_original_not_replaceable": true,
+    "emulator_upgrade_392_to_393": {
+      "uid_first_install_time_unchanged": true,
+      "runtime_permission_and_existing_data_preserved": true,
+      "original_kia_navi_4_7_unchanged": true,
+      "upgraded_apk_hash_verified": true
+    },
+    "emulator_manager_original_visible_without_replace_or_delete_actions": true,
+    "isolated_public_source_build": "unit tests, lint and release build passed; all 40 APK entry contents match the distributed APK",
+    "public_source_lint_warnings": 111,
+    "support_report": "stock Kia 393 emulator client received a receipt; one private no-adapter diagnostic file verified on support server",
+    "physical_kia_apk_sha_verified": true,
+    "physical_update_from_prior_393_preserved_first_install_time": true
+  },
+  "publisher_service_catalog": "updates/mvite-publisher.json",
+  "publisher_service_published": false,
+  "physical_adapter_tested": false
+}
