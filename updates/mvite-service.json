@@ -1,8 +1,8 @@
 {
   "package": "kia.app.mvite.service",
-  "version_code": 2,
-  "version_name": "1.1",
-  "download_url": "https://github.com/mrglonin/kia/releases/download/mvite-service-v2/kia-mvite-service-2.apk",
-  "size": 20192,
-  "sha256": "bf2facb7deadb0360186a9afbbb570f2181d63fdb53e85cdcddfa24fa86a9c46"
+  "version_code": 3,
+  "version_name": "1.2",
+  "download_url": "https://github.com/mrglonin/kia/releases/download/mvite-service-v3/kia-mvite-service-3.apk",
+  "size": 23012,
+  "sha256": "03f521d029877e983790b93375be9084dbc343f125a74e2526e8ea5c881e8487"
 }
