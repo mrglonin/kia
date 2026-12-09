@@ -122,7 +122,6 @@ public final class BackgroundInstrumentation extends Instrumentation {
                 AppSettings.setSunroofTransitionSoundEnabled(app, false);
                 AppSettings.setRctaOverlayEnabled(app, false);
                 AppSettings.setTpmsAlertsEnabled(app, true);
-                AppSettings.setTpmsSoundAlertsEnabled(app, false);
                 AppSettings.setTpmsLowPressureKpa(app, 200);
                 AppSettings.setTpmsHighPressureKpa(app, 330);
                 AppSettings.setTpmsLowTempC(app, -20);

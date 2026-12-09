@@ -191,7 +191,7 @@ class AppService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!terminalForegroundFailure && AppSettings.autoStart(this)) AppService.start(this)
+        if (!terminalForegroundFailure) AppService.start(this)
         super.onTaskRemoved(rootIntent)
     }
 

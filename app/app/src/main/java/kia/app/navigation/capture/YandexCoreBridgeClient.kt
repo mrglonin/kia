@@ -129,6 +129,7 @@ class YandexCoreBridgeClient(context: Context) {
     fun start() {
         if (running) return
         resetBridgeSessionState()
+        app?.let { LegacyYandexBridgeTrust.permitted(it, -1) }
         running = true
         thread = HandlerThread("KiaYandexCoreBridge")
         thread!!.start()

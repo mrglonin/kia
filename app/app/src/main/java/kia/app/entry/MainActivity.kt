@@ -1,8 +1,14 @@
 package kia.app.entry
 
+import kia.app.ui.KiaTextRole
+import kia.app.ui.KiaTypography
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import kia.app.ui.KiaDialog
+import kia.app.ui.KiaAlertBuilder
+import kia.app.ui.PopupPurpose
+import kia.app.ui.KiaPopupPresenter
 import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -57,8 +63,6 @@ import android.widget.Space
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import android.window.OnBackInvokedCallback
-import android.window.OnBackInvokedDispatcher
 import java.text.SimpleDateFormat
 import java.util.ArrayList
 import java.util.Date
@@ -86,7 +90,6 @@ import kia.app.media.domain.MediaFeature
 import kia.app.media.domain.MediaSettingsVisibilityPolicy
 import kia.app.media.domain.RadioStationStore
 import kia.app.media.overlay.MediaOverlayController
-import kia.app.navigation.capture.NavBroadcastReceiver
 import kia.app.navigation.domain.NavigationFeature
 import kia.app.navigation.domain.NavigationModeSettings
 import kia.app.navigation.domain.NavigationMotionPolicy
@@ -112,6 +115,8 @@ import kia.app.update.AppUpdateController
 import kia.app.update.FirmwareUpdateController
 import kia.app.update.NavigatorUpdateController
 import kia.app.update.UpdateNotificationController
+import kia.app.update.UpdateOffers
+import kia.app.update.mvite.MviteNavigatorInstaller
 import kia.app.update.UpdateRuntimeStore
 
 class MainActivity : Activity() {
@@ -135,8 +140,8 @@ class MainActivity : Activity() {
     private var rootInsetBottom: Int = 0
     private var status: TextView? = null
     private var tpmsStatus: TextView? = null
-    private var mediaTabToggle: CompoundButton? = null
     private var callEnabledToggle: CompoundButton? = null
+    private var artistDurationTile: View? = null
     private var mediaDebugToggle: CompoundButton? = null
     private var mediaDebugStatus: TextView? = null
     private var navigationStatus: TextView? = null
@@ -148,18 +153,18 @@ class MainActivity : Activity() {
     private var finishCompassAutoToggle: CompoundButton? = null
     private var navTbtToggle: CompoundButton? = null
     private var overspeedToggle: CompoundButton? = null
-    private var autoStartToggle: CompoundButton? = null
-    private var diagnosticsStatus: TextView? = null
+    private var adapterDetails: TextView? = null
     private var adasStatus: TextView? = null
     private var adasDiagnosticStatus: TextView? = null
     private var adasDiagnosticButton: View? = null
     private var canbusDebugStatus: TextView? = null
+    private var sunroofSettingsStatus: TextView? = null
+    private var sunroofSettingsDiagram: kia.app.sunroof.SunroofDiagramView? = null
     private var canbusDebugToggle: CompoundButton? = null
     private var ampEnabledToggle: CompoundButton? = null
     private var ampVisualizer: AmpVisualizerView? = null
     private var ampSummary: TextView? = null
     private var tpmsAlertsToggle: CompoundButton? = null
-    private var tpmsSoundToggle: CompoundButton? = null
     private var updatesStatus: TextView? = null
     private var updatesPanelView: LinearLayout? = null
     private var firmwareStatus: TextView? = null
@@ -168,8 +173,9 @@ class MainActivity : Activity() {
     private var firmwareActionText: TextView? = null
     private var firmwareActionHintText: TextView? = null
     private var log: TextView? = null
-    private var permissionSummary: TextView? = null
-    private var healthSummary: TextView? = null
+    private val healthValues = linkedMapOf<String, TextView>()
+    private var usbPermissionStatus: TextView? = null
+    private var focusPermissionsAfterRender = false
     private var sasRatioStatus: TextView? = null
     private var sasRatioInput: EditText? = null
     private var sasRatioPreview: View? = null
@@ -197,25 +203,22 @@ class MainActivity : Activity() {
     private var navigatorUpdater: NavigatorUpdateController? = null
     private var firmwareUpdater: FirmwareUpdateController? = null
     private var lastAmpRequestAt: Long = 0
-    private var specialPermissionWaiting: Boolean = false
     private var launchUpdateCheckStarted: Boolean = false
-    private var appUpdatePromptShown: Boolean = false
-    private var navigatorUpdatePromptShown: Boolean = false
+    private var manualUpdateReview: Boolean? = null
+    private var notificationReview = false
     private var activityVisible: Boolean = false
-    private var updatePromptDialog: AlertDialog? = null
-    private var askedOverlay: Boolean = false
-    private var askedBackgroundLocationSettings: Boolean = false
-    private var askedBatteryOptimization: Boolean = false
-    private var askedNotificationListener: Boolean = false
+    private var updatePromptDialog: KiaDialog? = null
     private var renderedTpmsAt: Long = -1L
     private var renderedTpmsAlerts: Boolean = false
     private var renderedTpmsWarningKey: String? = ""
     private var mainScrollY: Int = 0
     private var settingsScrollY: Int = 0
+    private var experimentalExpanded = false
+    private var focusExperimentalAfterRender = false
     private var focusUpdatesAfterRender: Boolean = false
     private var radioStationManagerScrollY: Int = 0
     private var restoreRadioStationManagerScroll: Boolean = false
-    private val backCallback: OnBackInvokedCallback = OnBackInvokedCallback { this.handleAppBack() }
+    private var unregisterBackCallback: Runnable? = null
 
     private fun interface IntSetter {
         fun set(value: Int)
@@ -283,16 +286,12 @@ class MainActivity : Activity() {
         firmwareUpdater = FirmwareUpdateController.get(this)
         setContentView(buildUi())
         if (Build.VERSION.SDK_INT >= 33) {
-            getOnBackInvokedDispatcher()
-                .registerOnBackInvokedCallback(
-                    OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                    backCallback,
-                )
+            unregisterBackCallback = BackNavigationApi33.register(this, Runnable { handleAppBack() })
         }
         applyImmersiveMode()
         AppService.start(this)
         handleUpdateIntent(getIntent())
-        handler.postDelayed({ this.requestUpdateNotificationPermissionIfNeeded() }, 400L)
+        UpdateNotificationController.prepareChannel(this)
         handler.postDelayed({ this.maybeShowMediaProfileWizard() }, 900L)
         handler.postDelayed({ this.checkUpdatesOnLaunch() }, 1600L)
         refresh()
@@ -307,9 +306,8 @@ class MainActivity : Activity() {
         val now: Long = System.currentTimeMillis()
         val appDue: Boolean =
             force || AppUpdateCheckPolicy.shouldCheck(now, AppSettings.lastAppUpdateCheckAt(this))
-        val navigatorDue: Boolean =
-            force ||
-                AppUpdateCheckPolicy.shouldCheck(now, AppSettings.lastNavigatorUpdateCheckAt(this))
+        val navigatorDue = !usingMvite() &&
+            (force || AppUpdateCheckPolicy.shouldCheck(now, AppSettings.lastNavigatorUpdateCheckAt(this)))
         if (!appDue && !navigatorDue) return
         launchUpdateCheckStarted = true
         AppLog.line(
@@ -324,8 +322,7 @@ class MainActivity : Activity() {
     private fun handleUpdateIntent(intent: Intent?) {
         if (intent == null || !AppIds.ACTION_OPEN_UPDATES.equals(intent.getAction())) return
         intent.setAction(null)
-        appUpdatePromptShown = true
-        navigatorUpdatePromptShown = true
+        notificationReview = true
         activeScrollView = null
         settingsMode = true
         settingsTab = MainActivity.SETTINGS_GENERAL
@@ -338,84 +335,97 @@ class MainActivity : Activity() {
         handler.post({ checkUpdates(true, "Notification tap") })
     }
 
-    private fun requestUpdateNotificationPermissionIfNeeded() {
-        UpdateNotificationController.prepareChannel(this)
-        if (
-            Build.VERSION.SDK_INT < 33 ||
-                (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-                    PackageManager.PERMISSION_GRANTED) ||
-                UpdateRuntimeStore.notificationPermissionAsked(this)
-        ) {
-            return
-        }
-        UpdateRuntimeStore.markNotificationPermissionAsked(this)
-        requestPermissions(
-            arrayOf<String?>(Manifest.permission.POST_NOTIFICATIONS),
-            MainActivity.REQUEST_UPDATE_NOTIFICATIONS,
-        )
-    }
-
     private fun maybeShowLaunchUpdatePrompt() {
-        if (!activityVisible || isFinishing() || isDestroyed()) return
-        if (
-            NavigationFeature.get(this).freshMotionState(5) !=
-                NavigationMotionPolicy.State.STATIONARY
-        )
-            return
-        if (updatePromptDialog != null && updatePromptDialog!!.isShowing()) return
+        if (!activityVisible || isFinishing || isDestroyed) return
         val s = StateStore.updates()
-        if (!appUpdatePromptShown && !s.appChecking && !s.appDownloading && s.appAvailable) {
-            showLaunchUpdatePrompt(
-                true,
-                "Обновление Kia",
-                MainActivity.displayStatus(s.appStatus) +
-                    "\n\nНажмите Обновить, чтобы скачать APK и открыть установщик.",
-            )
+        if (updatePromptDialog?.isShowing == true || !KiaPopupPresenter.mayPresentAutomatic(this)) return
+
+        // A tap inside Kia or on its notification is an explicit request to inspect the release.
+        val requested = manualUpdateReview
+        if (requested != null) {
+            if (if (requested) s.appChecking || s.appDownloading else s.navigatorChecking || s.navigatorDownloading || s.navigatorInstalling) return
+            manualUpdateReview = null
+            showUpdateDetails(requested, s)
             return
         }
-        if (
-            !navigatorUpdatePromptShown &&
-                !s.navigatorChecking &&
-                !s.navigatorDownloading &&
-                !s.navigatorInstalling &&
-                s.navigatorAvailable
-        ) {
-            showLaunchUpdatePrompt(
-                false,
-                "Обновление Yandex Navigator",
-                MainActivity.displayStatus(s.navigatorStatus) +
-                    "\n\nНажмите Обновить, чтобы скачать mod APK и открыть установщик.",
-            )
+        if (notificationReview) {
+            if (s.appChecking || (!usingMvite() && s.navigatorChecking)) return
+            notificationReview = false
+            if (s.appAvailable && !UpdateOffers.isDismissed(this, s, true)) showUpdateDetails(true, s)
+            else if (!usingMvite() && s.navigatorAvailable && !UpdateOffers.isDismissed(this, s, false)) showUpdateDetails(false, s)
+            return
+        }
+
+        // Android notifications are the primary automatic signal. Only use the in-app alternative if unavailable.
+        if (!s.appAvailable && !s.navigatorAvailable) return
+        if (UpdateNotificationController.canPost(this) || s.firmwareFlashing || s.exclusiveUsbMode ||
+            StateStore.navigation().active || StateStore.rcta().active() || StateStore.call().active ||
+            TpmsWarningOverlayController.get(this).isShowing()) return
+        val motion = NavigationFeature.get(this).freshMotionState(0)
+        if (motion == NavigationMotionPolicy.State.MOVING ||
+            (motion == NavigationMotionPolicy.State.UNKNOWN && AdapterGateway.get(this).usbReady())) return
+        for (app in listOf(true, false)) {
+            val ready = if (app) s.appAvailable && !s.appChecking && !s.appDownloading
+                else !usingMvite() && s.navigatorAvailable && !s.navigatorChecking && !s.navigatorDownloading && !s.navigatorInstalling
+            if (ready && !UpdateOffers.isDismissed(this, s, app) && !UpdateOffers.wasAnnounced(this, s, app)) {
+                UpdateOffers.markAnnounced(this, s, app)
+                showUpdateDetails(app, s, automatic = true)
+                return
+            }
         }
     }
 
-    private fun showLaunchUpdatePrompt(appUpdate: Boolean, title: String?, message: String?) {
-        if (appUpdate) appUpdatePromptShown = true else navigatorUpdatePromptShown = true
-        val dialog =
-            AlertDialog.Builder(this)
-                .setTitle(title)
-                .setMessage(message)
-                .setPositiveButton(
-                    "Обновить",
-                    { d, which ->
-                        if (appUpdate) appUpdater!!.downloadAndInstall(this)
-                        else navigatorUpdater!!.downloadAndInstall(this)
-                        refresh()
-                    },
-                )
-                .setNegativeButton("Позже", null)
-                .create()
-        dialog.setOnDismissListener({ d ->
-            if (updatePromptDialog === dialog) updatePromptDialog = null
-            handler.postDelayed({ this.maybeShowLaunchUpdatePrompt() }, 500L)
-        })
+    private fun showUpdateDetails(app: Boolean, state: UpdateState, automatic: Boolean = false) {
+        val available = if (app) state.appAvailable || state.appDownloaded else state.navigatorAvailable || state.navigatorDownloaded
+        val title = if (app) "Kia CANBUS" else "Яндекс с Kia Core Bridge"
+        val dialog = KiaDialog(this, title, PopupPurpose.UPDATES)
+        val key = UpdateOffers.versionKey(state, app)
+        val version = if (app) AppUpdateController.releaseNameFor(state) else state.navigatorVersion
+        if (available) {
+            dialog.card("Доступная версия").text = version.ifBlank { "Версия из каталога GitHub" }
+            val notes = if (app) AppUpdateController.releaseNotesFor(state) else ""
+            if (notes.isNotBlank()) {
+                dialog.body.addView(dialog.label("Что нового", 15f, true, dialog.ink).apply { isAccessibilityHeading = true })
+                dialog.note(notes, 4)
+            }
+            dialog.note("Установку нужно подтвердить в Android.", 8)
+            dialog.action("Установить обновление") {
+                dialog.dismiss()
+                val now = StateStore.updates()
+                if (UpdateOffers.versionKey(now, app) != key) reviewComponent(app)
+                else if (app) appUpdater!!.downloadAndInstall(this) else navigatorUpdater!!.downloadAndInstall(this)
+            }
+            if (!UpdateOffers.isDismissed(this, state, app)) dialog.action("Не предлагать эту версию", false) {
+                UpdateOffers.dismiss(this, state, app)
+                UpdateNotificationController.refresh(this)
+                dialog.dismiss()
+            }
+        } else {
+            dialog.note(displayStatus(if (app) state.appStatus else state.navigatorStatus).ifBlank { "Проверка ещё не выполнена." }, 0)
+            dialog.action("Готово", false) { dialog.dismiss() }
+        }
+        if (automatic) {
+            val guard = object : Runnable {
+                override fun run() {
+                    if (!dialog.isShowing) return
+                    val motion = NavigationFeature.get(this@MainActivity).freshMotionState(0)
+                    if (motion == NavigationMotionPolicy.State.MOVING ||
+                        (motion == NavigationMotionPolicy.State.UNKNOWN && AdapterGateway.get(this@MainActivity).usbReady()) ||
+                        StateStore.navigation().active || StateStore.rcta().active() || StateStore.call().active ||
+                        TpmsWarningOverlayController.get(this@MainActivity).isShowing() || StateStore.updates().firmwareFlashing ||
+                        StateStore.updates().exclusiveUsbMode) dialog.dismiss() else handler.postDelayed(this, 500L)
+                }
+            }
+            handler.postDelayed(guard, 500L)
+        }
+        dialog.setOnDismissListener { if (updatePromptDialog === dialog) updatePromptDialog = null }
         updatePromptDialog = dialog
         dialog.show()
     }
 
     private fun maybeShowMediaProfileWizard() {
         if (isFinishing() || isDestroyed() || AppSettings.mediaProfileConfigured(this)) return
-        val dialog = AlertDialog.Builder(this).create()
+        val dialog = KiaAlertBuilder(this, PopupPurpose.PRIVATE).create()
         dialog.setCanceledOnTouchOutside(false)
         dialog.setView(mediaProfileWizardView(dialog), 0, 0, 0, 0)
         dialog.setOnCancelListener({ d -> AppSettings.setMediaProfileConfigured(this, true) })
@@ -423,7 +433,7 @@ class MainActivity : Activity() {
         val window: Window? = dialog.getWindow()
         if (window != null) {
             window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            window.setDimAmount(0.68f)
+            window.setDimAmount(0.54f)
             val lp: WindowManager.LayoutParams = WindowManager.LayoutParams()
             lp.copyFrom(window.getAttributes())
             val screenWidth: Int = getResources().getDisplayMetrics().widthPixels
@@ -447,9 +457,9 @@ class MainActivity : Activity() {
         )
         panel.setBackground(
             round(
-                MainActivity.COLOR_SETTINGS_PANEL,
-                dp(8),
-                MainActivity.COLOR_SETTINGS_DIVIDER,
+                getColor(R.color.kia_popup_surface),
+                dp(22),
+                getColor(R.color.kia_popup_line),
                 dp(1),
             )
         )
@@ -459,18 +469,18 @@ class MainActivity : Activity() {
         val titleBox: LinearLayout = LinearLayout(this)
         titleBox.setOrientation(LinearLayout.VERTICAL)
         val title: TextView =
-            text("Профиль магнитолы", if (wide) 16 else (if (isCompact()) 18 else 20), Color.WHITE)
-        title.setTypeface(Typeface.DEFAULT_BOLD)
+            text("Профиль магнитолы", if (wide) 16 else (if (isCompact()) 18 else 20), getColor(R.color.kia_popup_ink))
+        KiaTypography.apply(title, KiaTextRole.SECTION, isCompact())
         title.setIncludeFontPadding(false)
         titleBox.addView(title)
         val hint: TextView =
             text(
                 "Выберите источник музыки для приборки. Потом можно изменить в настройках.",
-                if (wide) 10 else (if (isCompact()) 11 else 12),
-                MainActivity.COLOR_MUTED,
+                KiaTextRole.CAPTION.sp(isCompact()),
+                getColor(R.color.kia_popup_muted),
             )
         hint.setIncludeFontPadding(false)
-        hint.setMaxLines(2)
+        hint.setMaxLines(3)
         val hintLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -482,13 +492,13 @@ class MainActivity : Activity() {
             titleBox,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
-        val close: TextView = text("×", if (wide) 20 else 24, MainActivity.COLOR_MUTED)
+        val close: TextView = text("×", if (wide) 20 else 24, getColor(R.color.kia_popup_muted))
         close.setGravity(Gravity.CENTER)
         close.setTypeface(Typeface.DEFAULT_BOLD)
         close.setClickable(true)
         close.setFocusable(true)
         close.setContentDescription("Закрыть мастер")
-        close.setBackground(settingsButtonBackground(false))
+        close.setBackground(popupControl(false))
         close.setOnClickListener({ v -> closeMediaProfileWizard(dialog) })
         val closeLp: LinearLayout.LayoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
         head.addView(close, closeLp)
@@ -535,7 +545,7 @@ class MainActivity : Activity() {
                         AppSettings.MEDIA_PROFILE_OFF,
                         "Media выключено",
                         "Не отправлять музыку на приборку",
-                        MainActivity.COLOR_MUTED,
+                        getColor(R.color.kia_popup_muted),
                     ),
                 )
             )
@@ -573,7 +583,7 @@ class MainActivity : Activity() {
                     AppSettings.MEDIA_PROFILE_OFF,
                     "Media выключено",
                     "Не отправлять музыку на приборку",
-                    MainActivity.COLOR_MUTED,
+                    getColor(R.color.kia_popup_muted),
                 )
             )
         }
@@ -582,7 +592,7 @@ class MainActivity : Activity() {
         val permissions: TextView = wizardActionButton("Проверить разрешения", false)
         permissions.setOnClickListener({ v ->
             closeMediaProfileWizard(dialog)
-            requestRuntimePermissions()
+            openPermissionsSection()
         })
         val done: TextView = wizardActionButton("Готово", true)
         done.setOnClickListener({ v -> closeMediaProfileWizard(dialog) })
@@ -603,17 +613,25 @@ class MainActivity : Activity() {
         return panel
     }
 
+    private fun popupControl(selected: Boolean, tint: Int = getColor(R.color.kia_popup_accent)): Drawable {
+        val outline = if (selected) tint else getColor(R.color.kia_popup_line)
+        val base = round(getColor(if (selected) R.color.kia_popup_tint else R.color.kia_popup_soft),
+            dp(12), outline, dp(1))
+        return android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(getColor(R.color.kia_popup_ripple)), base, null)
+    }
+
     private fun wizardActionButton(label: String?, primary: Boolean): TextView {
-        val button: TextView = text(label, if (isCompact()) 14 else 15, Color.WHITE)
+        val button: TextView = text(label, if (isCompact()) 14 else 15, getColor(R.color.kia_popup_ink))
         button.setGravity(Gravity.CENTER)
         button.setTypeface(Typeface.DEFAULT_BOLD)
         button.setClickable(true)
         button.setFocusable(true)
         button.setContentDescription(label)
         button.setBackground(
-            settingsActionBackground(
+            popupControl(
                 primary,
-                if (primary) MainActivity.COLOR_ACCENT_BLUE else MainActivity.COLOR_MUTED,
+                if (primary) MainActivity.COLOR_ACCENT_BLUE else getColor(R.color.kia_popup_muted),
             )
         )
         return button
@@ -657,30 +675,30 @@ class MainActivity : Activity() {
         item.setMinimumHeight(dp(if (wide) 58 else 78))
         item.setClickable(true)
         item.setFocusable(true)
-        item.setBackground(settingsButtonBackground(selected))
+        item.setBackground(popupControl(selected))
 
         val header: LinearLayout = row()
         val name: TextView =
-            text(title, if (wide) 12 else (if (isCompact()) 15 else 16), Color.WHITE)
-        name.setTypeface(Typeface.DEFAULT_BOLD)
+            text(title, if (wide) 12 else (if (isCompact()) 15 else 16), getColor(R.color.kia_popup_ink))
+        KiaTypography.apply(name, KiaTextRole.CARD, isCompact())
         name.setSingleLine(false)
-        name.setMaxLines(1)
+        name.setMaxLines(2)
         val nameLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         header.addView(name, nameLp)
         val check: TextView =
             text(
                 "выбрано",
-                if (wide) 10 else 11,
-                if (selected) MainActivity.COLOR_ACCENT_BLUE else MainActivity.COLOR_MUTED,
+                KiaTextRole.BADGE.sp(isCompact()),
+                if (selected) getColor(R.color.kia_popup_accent) else getColor(R.color.kia_popup_muted),
             )
         check.setGravity(Gravity.CENTER)
-        check.setTypeface(Typeface.DEFAULT_BOLD)
-        check.setVisibility(if (selected) View.VISIBLE else View.INVISIBLE)
+        KiaTypography.apply(check, KiaTextRole.BADGE, isCompact())
+        check.setVisibility(if (selected) View.VISIBLE else View.GONE)
         header.addView(check)
 
         val sub: TextView =
-            text(hint, if (wide) 9 else (if (isCompact()) 11 else 12), MainActivity.COLOR_MUTED)
+            roleText(hint, KiaTextRole.CAPTION, getColor(R.color.kia_popup_muted))
         sub.setMaxLines(2)
         item.addView(header)
         item.addView(sub)
@@ -716,11 +734,14 @@ class MainActivity : Activity() {
             val check: TextView? = mediaWizardProfileChecks.get(i)
             if (view == null || check == null) continue
             val selected: Boolean = i == selectedIndex
-            view.setBackground(settingsButtonBackground(selected))
+            view.isSelected = selected
+            val description = view.contentDescription?.toString().orEmpty().removeSuffix(". Выбрано")
+            view.contentDescription = if (selected) "$description. Выбрано" else description
+            view.setBackground(popupControl(selected))
             check.setTextColor(
-                if (selected) MainActivity.COLOR_ACCENT_BLUE else MainActivity.COLOR_MUTED
+                if (selected) getColor(R.color.kia_popup_accent) else getColor(R.color.kia_popup_muted)
             )
-            check.setVisibility(if (selected) View.VISIBLE else View.INVISIBLE)
+            check.setVisibility(if (selected) View.VISIBLE else View.GONE)
         }
     }
 
@@ -739,7 +760,9 @@ class MainActivity : Activity() {
 
     override @SuppressLint("UnspecifiedRegisterReceiverFlag") protected fun onResume() {
         super.onResume()
+        MviteSetup.onResume(this)
         activityVisible = true
+        KiaPopupPresenter.resumed(this)
         val filter: IntentFilter = IntentFilter(AppIds.ACTION_STATE_CHANGED)
         filter.addAction(AppIds.ACTION_RCTA_DEMO)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -756,10 +779,6 @@ class MainActivity : Activity() {
         applyImmersiveMode()
         if ((settingsMode || selectedTab == MainActivity.TAB_SETTINGS) && tabContent != null)
             renderTab()
-        if (specialPermissionWaiting) {
-            specialPermissionWaiting = false
-            handler.postDelayed({ this.requestStartupSpecialPermissions() }, 700L)
-        }
     }
 
     override protected fun onNewIntent(intent: Intent?) {
@@ -782,7 +801,19 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
+    override fun onUserLeaveHint() {
+        KiaPopupPresenter.leaving(this)
+        super.onUserLeaveHint()
+    }
+
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        // Android permission, installer and file-picker windows have priority over every Kia popup.
+        KiaPopupPresenter.system(this)
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
     override fun onStop() {
+        KiaPopupPresenter.stopped(this)
         super.onStop()
         SunroofOverlayController.get(this).setActivityVisible(false)
     }
@@ -823,34 +854,17 @@ class MainActivity : Activity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == MainActivity.REQUEST_UPDATE_NOTIFICATIONS) {
+        if (requestCode == MainActivity.REQUEST_CONTEXT_PERMISSION) {
             AppService.start(this)
-            if (notificationPermissionGranted()) {
-                checkUpdates(true, "Notification permission")
-            }
             UpdateNotificationController.refresh(this)
-            refresh()
-            return
-        }
-        if (requestCode == 10 || requestCode == 11) {
-            AppService.start(this)
-            if (requestCode == 11 || !requestBackgroundLocationPermission()) {
-                handler.postDelayed({ this.requestStartupSpecialPermissions() }, 700L)
-            }
+            if (settingsMode && settingsTab == MainActivity.SETTINGS_GENERAL) renderTab()
             refresh()
         }
     }
 
     override protected fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == MviteSetup.INSTALL_SERVICE) {
-            MviteSetup.onInstalled(this, resultCode)
-            return
-        }
-        if (requestCode == MviteSetup.INSTALL_PERMISSION) {
-            MviteSetup.resumeInstall(this)
-            return
-        }
+        if (MviteSetup.onActivityResult(this, requestCode, resultCode)) return
         if (
             requestCode == MainActivity.REQUEST_EXPORT_SETTINGS ||
                 requestCode == MainActivity.REQUEST_IMPORT_SETTINGS ||
@@ -932,7 +946,7 @@ class MainActivity : Activity() {
                     }
                     Toast.makeText(this, success, Toast.LENGTH_LONG).show()
                 } else {
-                    AlertDialog.Builder(this)
+                    KiaAlertBuilder(this)
                         .setTitle("Не удалось обработать файл")
                         .setMessage(finalFailure)
                         .setPositiveButton("Закрыть", null)
@@ -947,12 +961,13 @@ class MainActivity : Activity() {
     }
 
     override protected fun onDestroy() {
+        MviteSetup.onDestroy(this)
+        KiaPopupPresenter.destroyed(this)
         handler.removeCallbacksAndMessages(null)
         supportReportDialog?.dismiss()
         fileExecutor!!.shutdownNow()
-        if (Build.VERSION.SDK_INT >= 33) {
-            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback)
-        }
+        unregisterBackCallback?.run()
+        unregisterBackCallback = null
         super.onDestroy()
     }
 
@@ -1054,7 +1069,7 @@ class MainActivity : Activity() {
         val enabled: Boolean =
             AppSettings.rctaSoundEnabled(this) ||
                 (rctaDemoForceSound &&
-                    style != AppSettings.RCTA_STYLE_TEYES &&
+                    style != AppSettings.RCTA_STYLE_MODERN &&
                     mode == AppSettings.RCTA_SOUND_TONE)
         rctaSound!!.apply(style, mode, rctaDemoLeftActive, rctaDemoRightActive, enabled)
     }
@@ -1184,7 +1199,7 @@ class MainActivity : Activity() {
         val row: LinearLayout = row()
         row.setPadding(dp(5), dp(5), dp(5), dp(5))
         row.setBackground(glassPanel(MainActivity.COLOR_ACCENT_BLUE))
-        if (AppSettings.mediaTabVisible(this)) addTab(row, MainActivity.TAB_MEDIA, "Медиа")
+        addTab(row, MainActivity.TAB_MEDIA, "Медиа")
         addTab(row, MainActivity.TAB_NAVIGATION, "Нави")
         addTab(row, MainActivity.TAB_CANBUS, "CAN")
         addTab(row, MainActivity.TAB_SETTINGS, "Общее")
@@ -1558,9 +1573,7 @@ class MainActivity : Activity() {
 
     private fun renderTab() {
         if (screenFrame == null) return
-        rememberScrollPosition()
-        if (selectedTab == MainActivity.TAB_MEDIA && !AppSettings.mediaTabVisible(this))
-            selectedTab = MainActivity.TAB_TPMS
+        if (!focusPermissionsAfterRender && !focusExperimentalAfterRender) rememberScrollPosition()
         if (settingsTab == MainActivity.SETTINGS_ADAS && !AppSettings.expertMode(this)) {
             settingsTab = MainActivity.SETTINGS_GENERAL
             settingsScrollY = 0
@@ -1590,6 +1603,12 @@ class MainActivity : Activity() {
 
     private fun restoreRctaDiagnosticsOverlay() {
         if (!rctaDiagnosticsActive) return
+        if (!settingsMode || settingsTab != MainActivity.SETTINGS_GENERAL) {
+            rctaDiagnosticsActive = false
+            cancelRctaDemoSequence()
+            hideRctaDemoAlert()
+            return
+        }
         showRctaDemoAlert(true, true, true)
     }
 
@@ -1633,8 +1652,8 @@ class MainActivity : Activity() {
         status = null
         tpmsStatus = null
         tpmsDashboard = null
-        mediaTabToggle = null
         callEnabledToggle = null
+        artistDurationTile = null
         mediaDebugToggle = null
         mediaDebugStatus = null
         navigationStatus = null
@@ -1647,9 +1666,7 @@ class MainActivity : Activity() {
         navTbtToggle = null
         overspeedToggle = null
         tpmsAlertsToggle = null
-        tpmsSoundToggle = null
-        autoStartToggle = null
-        diagnosticsStatus = null
+        adapterDetails = null
         adasStatus = null
         adasDiagnosticStatus = null
         adasDiagnosticButton = null
@@ -1666,7 +1683,8 @@ class MainActivity : Activity() {
         firmwareActionText = null
         firmwareActionHintText = null
         log = null
-        permissionSummary = null
+        usbPermissionStatus = null
+        healthValues.clear()
         sasRatioStatus = null
         sasRatioInput = null
         sasRatioPreview = null
@@ -1674,6 +1692,8 @@ class MainActivity : Activity() {
         MainActivity.clearChoiceViews(navTextModeViews, navTextModeChecks)
         MainActivity.clearChoiceViews(navRouteModeViews, navRouteModeChecks)
         rctaPreview = null
+        sunroofSettingsStatus = null
+        sunroofSettingsDiagram = null
         ampInputs.clear()
         tpmsInputs.clear()
         tabButtons = null
@@ -2709,9 +2729,22 @@ class MainActivity : Activity() {
                 if (selected) Color.WHITE else MainActivity.COLOR_MUTED,
             )
         item.setGravity(Gravity.CENTER)
-        item.setTypeface(Typeface.DEFAULT_BOLD)
+        item.typeface = if (selected) Typeface.DEFAULT_BOLD else KiaTypography.medium
         item.setSingleLine(true)
-        item.setPadding(dp(10), 0, dp(10), 0)
+        item.setPadding(dp(if (isCompact()) 10 else 14), 0, dp(if (isCompact()) 10 else 14), 0)
+        val glyph = getDrawable(when(tab) {
+            SETTINGS_TPMS -> R.drawable.ic_kia_pressure
+            SETTINGS_MEDIA -> R.drawable.ic_kia_media
+            SETTINGS_NAVIGATION -> R.drawable.ic_kia_route
+            SETTINGS_CANBUS -> R.drawable.ic_kia_bus
+            SETTINGS_RCTA -> R.drawable.ic_kia_radar
+            SETTINGS_ADAS -> R.drawable.ic_kia_lanes
+            else -> R.drawable.ic_kia_sliders
+        })?.mutate()
+        glyph?.setTint(if (selected) Color.rgb(100,226,202) else COLOR_MUTED)
+        glyph?.setBounds(0,0,dp(if (isCompact()) 17 else 19),dp(if (isCompact()) 17 else 19))
+        item.setCompoundDrawablesRelative(glyph, null, null, null)
+        item.compoundDrawablePadding = dp(6)
         item.setClickable(true)
         item.setFocusable(true)
         item.setSelected(selected)
@@ -2758,12 +2791,10 @@ class MainActivity : Activity() {
             settingsMenuItem(MainActivity.SETTINGS_TPMS, "TPMS"),
             settingsHeaderItemLayout(true),
         )
-        if (AppSettings.mediaTabVisible(this)) {
-            tabs.addView(
-                settingsMenuItem(MainActivity.SETTINGS_MEDIA, "Медиа"),
-                settingsHeaderItemLayout(false),
-            )
-        }
+        tabs.addView(
+            settingsMenuItem(MainActivity.SETTINGS_MEDIA, "Медиа"),
+            settingsHeaderItemLayout(false),
+        )
         tabs.addView(
             settingsMenuItem(MainActivity.SETTINGS_NAVIGATION, "Навигация"),
             settingsHeaderItemLayout(false),
@@ -2807,9 +2838,11 @@ class MainActivity : Activity() {
             }
         })
 
-        val search: TextView = text("⌕", if (isCompact()) 25 else 28, Color.WHITE)
-        search.setGravity(Gravity.CENTER)
-        search.setTypeface(Typeface.DEFAULT_BOLD)
+        val search = ImageView(this).apply {
+            setImageResource(R.drawable.ic_kia_search)
+            scaleType = ImageView.ScaleType.CENTER
+            setColorFilter(MainActivity.COLOR_MUTED)
+        }
         search.setClickable(true)
         search.setFocusable(true)
         search.setContentDescription("Поиск настроек")
@@ -2823,9 +2856,11 @@ class MainActivity : Activity() {
         searchLp.setMargins(dp(5), 0, dp(5), 0)
         outer.addView(search, searchLp)
 
-        val close: TextView = text("×", if (isCompact()) 30 else 34, Color.WHITE)
-        close.setGravity(Gravity.CENTER)
-        close.setTypeface(Typeface.DEFAULT_BOLD)
+        val close = ImageView(this).apply {
+            setImageResource(R.drawable.ic_kia_close)
+            scaleType = ImageView.ScaleType.CENTER
+            setColorFilter(MainActivity.COLOR_MUTED)
+        }
         close.setClickable(true)
         close.setFocusable(true)
         close.setContentDescription("Закрыть настройки")
@@ -2844,7 +2879,7 @@ class MainActivity : Activity() {
     private fun settingsHeaderItemLayout(first: Boolean): LinearLayout.LayoutParams {
         val lp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(
-                if (isCompact()) dp(94) else dp(122),
+                ViewGroup.LayoutParams.WRAP_CONTENT,
                 if (isCompact()) dp(46) else dp(52),
             )
         lp.setMargins(if (first) 0 else dp(3), 0, dp(3), 0)
@@ -2870,7 +2905,7 @@ class MainActivity : Activity() {
     }
 
     private fun showSettingsSearch() {
-        val input: EditText = EditText(this)
+        val input: EditText = EditText(android.view.ContextThemeWrapper(this, R.style.KiaAlertTheme))
         input.setSingleLine(true)
         input.setHint("Например: Yandex, давление, радио, обновление")
         input.setInputType(InputType.TYPE_CLASS_TEXT)
@@ -2878,7 +2913,7 @@ class MainActivity : Activity() {
         val pad: Int = dp(18)
         input.setPadding(pad, dp(10), pad, dp(10))
         val dialog =
-            AlertDialog.Builder(this)
+            KiaAlertBuilder(this, PopupPurpose.PRIVATE)
                 .setTitle("Найти настройку")
                 .setView(input)
                 .setPositiveButton("Открыть", null)
@@ -2893,8 +2928,14 @@ class MainActivity : Activity() {
                     input.setError("Не найдено. Попробуйте TPMS, медиа, Yandex, CAN или RCTA")
                     return@setOnClickListener
                 }
+                if (target == MainActivity.SETTINGS_GENERAL && query.orEmpty().contains("разреш", ignoreCase = true)) focusPermissionsAfterRender = true
+                if (isExperimentalQuery(query)) {
+                    experimentalExpanded = true
+                    focusExperimentalAfterRender = true
+                }
                 settingsTab = target
                 settingsScrollY = 0
+                activeScrollView = null
                 dialog.dismiss()
                 renderTab()
                 refresh()
@@ -2909,9 +2950,18 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
+    private fun isExperimentalQuery(query: String?): Boolean {
+        val text = query.orEmpty().trim().lowercase(Locale.ROOT)
+        return MainActivity.containsAny(text, "эксперимент", "experimental", "виджет", "widget") ||
+            (text.contains("teyes") && MainActivity.containsAny(text, "tpms", "шин", "давлен"))
+    }
+
     private fun settingsTabForQuery(query: String?): Int {
         val value: String? = if (query == null) "" else query.trim { it <= ' ' }.lowercase(Locale.ROOT)
         if (value!!.isEmpty()) return settingsTab
+        if (MainActivity.containsAny(value, "отчёт", "отчет", "поддержк", "обращени", "диагност", "панель диагностики")) return MainActivity.SETTINGS_GENERAL
+        if (isExperimentalQuery(value) || value.contains("разреш") || GeneralAdapterStatus.isSearchTarget(value)) return MainActivity.SETTINGS_GENERAL
+        if (MainActivity.containsAny(value, "угол руля", "угла руля", "руль", "руля", "парковоч", "sas", "люк", "sunroof")) return MainActivity.SETTINGS_CANBUS
         if (MainActivity.containsAny(value, "adas", "adac", "адас", "ldw", "полос", "разметк")) {
             return if (AppSettings.expertMode(this)) MainActivity.SETTINGS_ADAS else -1
         }
@@ -2957,7 +3007,6 @@ class MainActivity : Activity() {
             MainActivity.containsAny(
                 value,
                 "can",
-                "адаптер",
                 "двигател",
                 "наружн",
                 "sas",
@@ -2973,8 +3022,6 @@ class MainActivity : Activity() {
         if (
             MainActivity.containsAny(
                 value,
-                "люк",
-                "sunroof",
                 "обнов",
                 "разреш",
                 "прошив",
@@ -3426,31 +3473,22 @@ class MainActivity : Activity() {
         color: Int,
     ) {
         val header: LinearLayout = row()
-        val accent: Int = settingsAccent(color)
-        val marker: TextView = text(" ", 1, accent)
-        marker.setBackground(round(accent, dp(3), Color.TRANSPARENT, 0))
-        val markerLp: LinearLayout.LayoutParams =
-            LinearLayout.LayoutParams(dp(4), if (isCompact()) dp(24) else dp(28))
-        markerLp.setMargins(0, 0, dp(10), 0)
-        header.addView(marker, markerLp)
-
-        val label: TextView = text(title, if (isCompact()) 18 else 21, Color.WHITE)
-        label.setTypeface(Typeface.DEFAULT_BOLD)
+        val label: TextView = roleText(title, KiaTextRole.SECTION, Color.WHITE)
         val labelLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         header.addView(label, labelLp)
-        panel.addView(header)
+        panel.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = if (hint.isNullOrEmpty()) dp(12) else 0 })
 
         if (hint == null || hint.length == 0) return
         val description: TextView =
-            text(hint, if (isCompact()) 12 else 14, MainActivity.COLOR_MUTED)
+            roleText(hint, KiaTextRole.CAPTION, MainActivity.COLOR_MUTED)
         description.setMaxLines(2)
         val hintLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
-        hintLp.setMargins(dp(14), dp(6), 0, 0)
+        hintLp.setMargins(0, dp(6), 0, dp(12))
         panel.addView(description, hintLp)
     }
 
@@ -3467,13 +3505,12 @@ class MainActivity : Activity() {
 
         val texts: LinearLayout = LinearLayout(this)
         texts.setOrientation(LinearLayout.VERTICAL)
-        val label: TextView = text(title, if (isCompact()) 18 else 21, Color.WHITE)
-        label.setTypeface(Typeface.DEFAULT_BOLD)
+        val label: TextView = roleText(title, KiaTextRole.SECTION, Color.WHITE)
         texts.addView(label)
 
         if (hint != null && hint.length > 0) {
             val description: TextView =
-                text(hint, if (isCompact()) 12 else 14, MainActivity.COLOR_MUTED)
+                roleText(hint, KiaTextRole.CAPTION, MainActivity.COLOR_MUTED)
             description.setMaxLines(2)
             val hintLp: LinearLayout.LayoutParams =
                 LinearLayout.LayoutParams(
@@ -3492,31 +3529,30 @@ class MainActivity : Activity() {
         label.setLabelFor(toggle.getId())
         toggle.setOnCheckedChangeListener(listener)
         header.addView(toggle, switchLayout(true))
-        panel.addView(header)
+        panel.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         return toggle
     }
 
     private fun addSettingsSubHeader(panel: LinearLayout, title: String?, hint: String?) {
-        val label: TextView = text(title, if (isCompact()) 14 else 16, Color.rgb(231, 239, 247))
-        label.setTypeface(Typeface.DEFAULT_BOLD)
+        val label: TextView = roleText(title, KiaTextRole.SUBSECTION, Color.WHITE)
         val labelLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
-        labelLp.setMargins(0, dp(16), 0, 0)
+        labelLp.setMargins(0, dp(18), 0, if (hint.isNullOrEmpty()) dp(12) else 0)
         panel.addView(label, labelLp)
 
         if (hint == null || hint.length == 0) return
         val description: TextView =
-            text(hint, if (isCompact()) 12 else 13, MainActivity.COLOR_MUTED)
+            roleText(hint, KiaTextRole.CAPTION, MainActivity.COLOR_MUTED)
         description.setMaxLines(2)
         val hintLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
-        hintLp.setMargins(0, dp(3), 0, dp(8))
+        hintLp.setMargins(0, dp(5), 0, dp(12))
         panel.addView(description, hintLp)
     }
 
@@ -3534,8 +3570,7 @@ class MainActivity : Activity() {
         box.setLayoutParams(lp)
 
         val header: LinearLayout = row()
-        val label: TextView = text(title, if (isCompact()) 14 else 16, Color.WHITE)
-        label.setTypeface(Typeface.DEFAULT_BOLD)
+        val label: TextView = roleText(title, KiaTextRole.SUBSECTION, Color.WHITE)
         val labelLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         header.addView(label, labelLp)
@@ -3577,9 +3612,8 @@ class MainActivity : Activity() {
 
         val texts: LinearLayout = LinearLayout(this)
         texts.setOrientation(LinearLayout.VERTICAL)
-        val name: TextView = text(title, if (isCompact()) 15 else 17, Color.WHITE)
-        name.setTypeface(Typeface.DEFAULT_BOLD)
-        val sub: TextView = text(hint, if (isCompact()) 12 else 13, MainActivity.COLOR_MUTED)
+        val name: TextView = roleText(title, KiaTextRole.CARD, Color.WHITE)
+        val sub: TextView = roleText(hint, KiaTextRole.CAPTION, MainActivity.COLOR_MUTED)
         sub.setMaxLines(2)
         texts.addView(name)
         texts.addView(sub)
@@ -3597,35 +3631,13 @@ class MainActivity : Activity() {
 
     private fun tpmsSettingsAlertsPanel(): LinearLayout {
         val panel: LinearLayout = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
-        addSettingsPanelHeader(
+        tpmsAlertsToggle = addInlineSwitch(
             panel,
             "Оповещения",
-            "оверлей сверху экрана и повтор звука до физического закрытия",
-            MainActivity.COLOR_ACCENT_BLUE,
+            "Красная плашка и звук при выходе за порог давления или температуры",
+            AppSettings.tpmsAlertsEnabled(this),
+            CompoundButton.OnCheckedChangeListener { button, enabled -> toggleTpmsAlerts(button, enabled) },
         )
-        tpmsAlertsToggle =
-            addInlineSwitch(
-                panel,
-                "Красная плашка",
-                "показывать предупреждение поверх экрана при выходе за пороги",
-                AppSettings.tpmsAlertsEnabled(this),
-                CompoundButton.OnCheckedChangeListener { button: CompoundButton?, enabled: Boolean
-                    ->
-                    this.toggleTpmsAlerts(button, enabled)
-                },
-            )
-        panel.addView(settingsDivider())
-        tpmsSoundToggle =
-            addInlineSwitch(
-                panel,
-                "Звуковое уведомление",
-                "повторять звук, пока красная плашка не закрыта",
-                AppSettings.tpmsSoundAlertsEnabled(this),
-                CompoundButton.OnCheckedChangeListener { button: CompoundButton?, enabled: Boolean
-                    ->
-                    this.toggleTpmsSoundAlerts(button, enabled)
-                },
-            )
         return panel
     }
 
@@ -3747,8 +3759,7 @@ class MainActivity : Activity() {
         group.setBackground(settingsInsetBackground())
 
         val header: LinearLayout = row()
-        val name: TextView = text(title, if (isCompact()) 15 else 17, Color.WHITE)
-        name.setTypeface(Typeface.DEFAULT_BOLD)
+        val name: TextView = roleText(title, KiaTextRole.SUBSECTION, Color.WHITE)
         header.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(pill(unit, MainActivity.COLOR_PANEL_SOFT))
         group.addView(header)
@@ -3813,8 +3824,7 @@ class MainActivity : Activity() {
         line.setMinimumHeight(if (isCompact()) dp(58) else dp(62))
         line.setPadding(0, dp(8), 0, 0)
 
-        val name: TextView = text(label, if (isCompact()) 14 else 16, MainActivity.COLOR_TEXT)
-        name.setTypeface(Typeface.DEFAULT_BOLD)
+        val name: TextView = roleText(label, KiaTextRole.CARD, MainActivity.COLOR_TEXT)
         val nameLp: LinearLayout.LayoutParams =
             if (isCompact())
                 LinearLayout.LayoutParams(
@@ -3860,7 +3870,6 @@ class MainActivity : Activity() {
         if (AppSettings.expertMode(this)) {
             root.addView(mediaDebugPanel())
         }
-        addActionGrid(root, supportReportAction("media"))
     }
 
     private fun mediaMusicPanel(): LinearLayout {
@@ -3941,22 +3950,10 @@ class MainActivity : Activity() {
         )
 
         panel.addView(settingsDivider())
-        addSettingsSubHeader(panel, "Формат строки", "как показывать текст мультимедиа")
-        addActionGrid(
-            panel,
-            action(
-                "Автор + трек",
-                "исполнитель, потом название",
-                mediaTextModeColor(AppSettings.MEDIA_TEXT_ARTIST_THEN_TRACK),
-                Runnable { setMediaTextMode(AppSettings.MEDIA_TEXT_ARTIST_THEN_TRACK) },
-            ),
-            action(
-                "Только трек",
-                "без исполнителя",
-                mediaTextModeColor(AppSettings.MEDIA_TEXT_TRACK_ONLY),
-                Runnable { setMediaTextMode(AppSettings.MEDIA_TEXT_TRACK_ONLY) },
-            ),
-        )
+        panel.addView(mediaValueTile(
+            "Формат строки", { AppSettings.mediaTextModeLabel(this) },
+            step = { setMediaTextMode(MediaButtonOptions.nextFormat(AppSettings.mediaTextMode(this))) },
+        ), singleActionLayout())
 
         return panel
     }
@@ -3968,73 +3965,38 @@ class MainActivity : Activity() {
         addSettingsPanelHeader(
             panel,
             "Синхронизация отправки трека",
-            ("активный профиль: " + profileName + "; TEYES / CC4 не изменяется"),
+            "Профиль $profileName. Нажмите на время, чтобы изменить его.",
             MainActivity.COLOR_ACCENT_BLUE,
         )
 
-        val artistThenTrack: Boolean =
-            (AppSettings.mediaTextMode(this) == AppSettings.MEDIA_TEXT_ARTIST_THEN_TRACK)
-        val current: TextView =
-            text(
-                ("После смены источника (" +
-                    profileName +
-                    "): " +
-                    MainActivity.mediaDelayText(AppSettings.mediaSourceDelayMs(this, profile)) +
-                    "\nАвтор перед названием: " +
-                    (if (artistThenTrack)
-                        MainActivity.mediaDelayText(AppSettings.mediaArtistDelayMs(this)) +
-                            " (общая)"
-                    else "не используется в режиме «Только трек»")),
-                if (isCompact()) 13 else 15,
-                Color.rgb(235, 241, 246),
-            )
-        panel.addView(statusBox("Сейчас", current, MainActivity.COLOR_ACCENT_BLUE))
-
-        panel.addView(settingsDivider())
-        addSettingsSubHeader(
-            panel,
-            "После смены источника",
-            if (profile == AppSettings.MEDIA_PROFILE_UART_REAL)
-                "пауза после реального UART source перед отправкой текста"
-            else "пауза после переключения штатного media source",
+        val source = mediaValueTile("После смены источника",
+            { MediaButtonOptions.time(AppSettings.mediaSourceDelayMs(this, profile)) },
+            step = { setMediaSourceDelayMs(MediaButtonOptions.nextSource(AppSettings.mediaSourceDelayMs(this, profile))) },
         )
-        addActionGridColumns(
-            panel,
-            3,
-            mediaSourceDelayAction(0),
-            mediaSourceDelayAction(300),
-            mediaSourceDelayAction(600),
-            mediaSourceDelayAction(1000),
-            mediaSourceDelayAction(1500),
-            mediaSourceDelayAction(2000),
-            mediaSourceDelayAction(3000),
-        )
-
-        panel.addView(settingsDivider())
-        addSettingsSubHeader(
-            panel,
-            "Автор → название трека",
-            if (artistThenTrack) "общая для Android и UART Real; 0 сразу отправляет название"
-            else "не используется, пока выбран режим «Только трек»",
-        )
-        if (artistThenTrack) {
-            addActionGridColumns(
-                panel,
-                2,
-                mediaArtistDelayAction(0),
-                mediaArtistDelayAction(2500),
-                mediaArtistDelayAction(5000),
-                mediaArtistDelayAction(8000),
-            )
-        } else {
-            val inactive: TextView =
-                text(
-                    "Выберите выше «Автор + трек», чтобы настроить время показа исполнителя.",
-                    if (isCompact()) 13 else 15,
-                    MainActivity.COLOR_MUTED,
-                )
-            panel.addView(statusBox("Сейчас выключено", inactive, MainActivity.COLOR_PANEL_SOFT))
+        source.setOnLongClickListener {
+            val current = AppSettings.mediaSourceDelayMs(this, profile)
+            val values = MediaButtonOptions.sourceChoices(current)
+            KiaAlertBuilder(this)
+                .setTitle("После смены источника")
+                .setSingleChoiceItems(values.map(MediaButtonOptions::time).toTypedArray(), values.indexOf(current)) { dialog, which ->
+                    setMediaSourceDelayMs(values[which])
+                    refreshMediaTile(source)
+                    dialog.dismiss()
+                }
+                .setNegativeButton("Отмена", null)
+                .show()
+            true
         }
+        source.tooltipText = "Нажмите для следующего времени или удерживайте для выбора из списка"
+        val artist = mediaValueTile("Показ автора",
+            value = {
+                if (AppSettings.mediaTextMode(this) == AppSettings.MEDIA_TEXT_TRACK_ONLY) "выключен"
+                else MediaButtonOptions.time(AppSettings.mediaArtistDelayMs(this), artist = true)
+            },
+            available = { AppSettings.mediaTextMode(this) == AppSettings.MEDIA_TEXT_ARTIST_THEN_TRACK },
+            step = { setMediaArtistDelayMs(MediaButtonOptions.nextArtist(AppSettings.mediaArtistDelayMs(this))) },
+        ).also { artistDurationTile = it }
+        addActionGridColumns(panel, if (screenWidthDp() >= 480) 2 else 1, source, artist)
 
         if (
             MediaSettingsVisibilityPolicy.showsSourceReassertControl(
@@ -4091,13 +4053,13 @@ class MainActivity : Activity() {
 
     private fun showRadioStationListDialog() {
         val entries: List<RadioStationStore.Entry?>? = RadioStationStore.entries(this)
-        val dialog = AlertDialog.Builder(this).create()
+        val dialog = KiaAlertBuilder(this, PopupPurpose.PRIVATE).create()
         dialog.setView(radioStationManagerView(entries!!, dialog), 0, 0, 0, 0)
         dialog.show()
         val window: Window? = dialog.getWindow()
         if (window != null) {
             window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            window.setDimAmount(0.68f)
+            window.setDimAmount(0.54f)
             val lp: WindowManager.LayoutParams = WindowManager.LayoutParams()
             lp.copyFrom(window.getAttributes())
             val screenWidth: Int = getResources().getDisplayMetrics().widthPixels
@@ -4125,9 +4087,9 @@ class MainActivity : Activity() {
         panel.setPadding(dp(18), dp(16), dp(18), dp(18))
         panel.setBackground(
             round(
-                MainActivity.COLOR_SETTINGS_PANEL,
-                dp(10),
-                MainActivity.COLOR_SETTINGS_DIVIDER,
+                getColor(R.color.kia_popup_surface),
+                dp(22),
+                getColor(R.color.kia_popup_line),
                 dp(1),
             )
         )
@@ -4137,14 +4099,14 @@ class MainActivity : Activity() {
         header.setGravity(Gravity.CENTER_VERTICAL)
         val titleBox: LinearLayout = LinearLayout(this)
         titleBox.setOrientation(LinearLayout.VERTICAL)
-        val title: TextView = text("Радиостанции", if (isCompact()) 19 else 22, Color.WHITE)
+        val title: TextView = text("Радиостанции", if (isCompact()) 19 else 22, getColor(R.color.kia_popup_ink))
         title.setTypeface(Typeface.DEFAULT_BOLD)
         titleBox.addView(title)
         val hint: TextView =
             text(
                 "Android и UART Real · ручные имена защищены от автообновления",
                 if (isCompact()) 11 else 13,
-                MainActivity.COLOR_MUTED,
+                getColor(R.color.kia_popup_muted),
             )
         hint.setMaxLines(2)
         titleBox.addView(hint)
@@ -4153,13 +4115,13 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
 
-        val close: TextView = text("×", if (isCompact()) 24 else 28, MainActivity.COLOR_MUTED)
+        val close: TextView = text("×", if (isCompact()) 24 else 28, getColor(R.color.kia_popup_muted))
         close.setGravity(Gravity.CENTER)
         close.setTypeface(Typeface.DEFAULT_BOLD)
         close.setClickable(true)
         close.setFocusable(true)
         close.setContentDescription("Закрыть список радиостанций")
-        close.setBackground(settingsButtonBackground(false))
+        close.setBackground(popupControl(false))
         close.setOnClickListener({ v -> dialog.dismiss() })
         header.addView(close, LinearLayout.LayoutParams(dp(48), dp(48)))
         panel.addView(header)
@@ -4212,8 +4174,8 @@ class MainActivity : Activity() {
             empty.setOrientation(LinearLayout.VERTICAL)
             empty.setGravity(Gravity.CENTER)
             empty.setPadding(dp(20), dp(34), dp(20), dp(34))
-            empty.setBackground(settingsInsetBackground(MainActivity.COLOR_ACCENT_BLUE))
-            val title: TextView = text("Список пока пуст", if (isCompact()) 18 else 21, Color.WHITE)
+            empty.setBackground(popupControl(false))
+            val title: TextView = text("Список пока пуст", if (isCompact()) 18 else 21, getColor(R.color.kia_popup_ink))
             title.setTypeface(Typeface.DEFAULT_BOLD)
             title.setGravity(Gravity.CENTER)
             val hint: TextView =
@@ -4221,7 +4183,7 @@ class MainActivity : Activity() {
                     "Добавьте FM/AM вручную или включите радио — " +
                         "Kia запомнит найденную частоту автоматически",
                     if (isCompact()) 13 else 15,
-                    MainActivity.COLOR_MUTED,
+                    getColor(R.color.kia_popup_muted),
                 )
             hint.setGravity(Gravity.CENTER)
             val hintLp: LinearLayout.LayoutParams =
@@ -4267,7 +4229,7 @@ class MainActivity : Activity() {
         if (count == 0) return
 
         val header: TextView =
-            text(band + "  ·  " + count, if (isCompact()) 15 else 17, Color.WHITE)
+            text(band + "  ·  " + count, if (isCompact()) 15 else 17, getColor(R.color.kia_popup_ink))
         header.setTypeface(Typeface.DEFAULT_BOLD)
         val headerLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(
@@ -4301,7 +4263,7 @@ class MainActivity : Activity() {
         card.setClickable(true)
         card.setFocusable(true)
         card.setBackground(
-            settingsActionBackground(
+            popupControl(
                 current,
                 if (current) MainActivity.COLOR_SUCCESS else MainActivity.COLOR_ACCENT_BLUE,
             )
@@ -4327,7 +4289,7 @@ class MainActivity : Activity() {
         header.setGravity(Gravity.CENTER_VERTICAL)
         val unit: String = if ("AM".equals(entry.band, ignoreCase = true)) "кГц" else "МГц"
         val frequency: TextView =
-            text(entry.frequency.toString() + " " + unit, if (isCompact()) 18 else 21, Color.WHITE)
+            text(entry.frequency.toString() + " " + unit, if (isCompact()) 18 else 21, getColor(R.color.kia_popup_ink))
         frequency.setTypeface(Typeface.DEFAULT_BOLD)
         header.addView(
             frequency,
@@ -4349,7 +4311,7 @@ class MainActivity : Activity() {
             text(
                 if (displayName.isEmpty()) "Название ещё не определено" else displayName,
                 if (isCompact()) 15 else 17,
-                MainActivity.COLOR_TEXT,
+                getColor(R.color.kia_popup_ink),
             )
         name.setTypeface(Typeface.DEFAULT_BOLD)
         name.setMaxLines(2)
@@ -4363,7 +4325,7 @@ class MainActivity : Activity() {
         card.addView(name, nameLp)
 
         val edit: TextView =
-            text("Изменить название  ›", if (isCompact()) 12 else 13, MainActivity.COLOR_MUTED)
+            text("Изменить название  ›", if (isCompact()) 12 else 13, getColor(R.color.kia_popup_muted))
         val editLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -4418,7 +4380,7 @@ class MainActivity : Activity() {
                 cleanBand.equals(RadioStationStore.currentBand(currentMedia), ignoreCase = true) &&
                 cleanFrequency.equals(RadioStationStore.currentFrequency(currentMedia))
 
-        val dialog = AlertDialog.Builder(this).create()
+        val dialog = KiaAlertBuilder(this, PopupPurpose.PRIVATE).create()
         val selectedBand: kotlin.Array<String?> = arrayOf<String?>(cleanBand)
         val destructiveArmed: BooleanArray = booleanArrayOf(false)
 
@@ -4427,9 +4389,9 @@ class MainActivity : Activity() {
         panel.setPadding(dp(18), dp(16), dp(18), dp(18))
         panel.setBackground(
             round(
-                MainActivity.COLOR_SETTINGS_PANEL,
+                getColor(R.color.kia_popup_surface),
                 dp(10),
-                MainActivity.COLOR_SETTINGS_DIVIDER,
+                getColor(R.color.kia_popup_line),
                 dp(1),
             )
         )
@@ -4445,7 +4407,7 @@ class MainActivity : Activity() {
             text(
                 if (editing) "Изменить станцию" else "Новая радиостанция",
                 if (isCompact()) 19 else 22,
-                Color.WHITE,
+                getColor(R.color.kia_popup_ink),
             )
         title.setTypeface(Typeface.DEFAULT_BOLD)
         titleBox.addView(title)
@@ -4459,7 +4421,7 @@ class MainActivity : Activity() {
                         " · ручное имя важнее авто")
                 else "Выберите FM/AM, укажите частоту и своё название",
                 if (isCompact()) 11 else 13,
-                MainActivity.COLOR_MUTED,
+                getColor(R.color.kia_popup_muted),
             )
         hint.setMaxLines(2)
         titleBox.addView(hint)
@@ -4468,13 +4430,13 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
 
-        val close: TextView = text("×", if (isCompact()) 24 else 28, MainActivity.COLOR_MUTED)
+        val close: TextView = text("×", if (isCompact()) 24 else 28, getColor(R.color.kia_popup_muted))
         close.setGravity(Gravity.CENTER)
         close.setTypeface(Typeface.DEFAULT_BOLD)
         close.setClickable(true)
         close.setFocusable(true)
         close.setContentDescription("Закрыть редактор станции")
-        close.setBackground(settingsButtonBackground(false))
+        close.setBackground(popupControl(false))
         close.setOnClickListener({ v -> dialog.dismiss() })
         header.addView(close, LinearLayout.LayoutParams(dp(48), dp(48)))
         panel.addView(header)
@@ -4521,11 +4483,11 @@ class MainActivity : Activity() {
             text(
                 if ("FM".equals(cleanBand)) "МГц" else "кГц",
                 if (isCompact()) 14 else 16,
-                Color.WHITE,
+                getColor(R.color.kia_popup_ink),
             )
         unit.setGravity(Gravity.CENTER)
-        unit.setTypeface(Typeface.DEFAULT_BOLD)
-        unit.setBackground(settingsInsetBackground(MainActivity.COLOR_ACCENT_BLUE))
+        unit.typeface = KiaTypography.medium
+        unit.setBackground(popupControl(false))
         val unitLp: LinearLayout.LayoutParams = LinearLayout.LayoutParams(dp(82), dp(56))
         unitLp.setMargins(dp(10), 0, 0, 0)
         frequencyRow.addView(unit, unitLp)
@@ -4551,8 +4513,8 @@ class MainActivity : Activity() {
 
         val updateBandUi: Runnable = Runnable {
             val fmSelected: Boolean = "FM".equals(selectedBand.get(0))
-            fm.setBackground(settingsActionBackground(fmSelected, MainActivity.COLOR_ACCENT_BLUE))
-            am.setBackground(settingsActionBackground(!fmSelected, MainActivity.COLOR_ACCENT_BLUE))
+            fm.setBackground(popupControl(fmSelected, MainActivity.COLOR_ACCENT_BLUE))
+            am.setBackground(popupControl(!fmSelected, MainActivity.COLOR_ACCENT_BLUE))
             fm.setContentDescription("FM" + (if (fmSelected) ". Выбрано" else ""))
             am.setContentDescription("AM" + (if (!fmSelected) ". Выбрано" else ""))
             frequencyInput.setHint(if (fmSelected) "Например, 101.0" else "Например, 1584")
@@ -4583,7 +4545,7 @@ class MainActivity : Activity() {
                     if (currentStation) "Очистить название" else "Удалить станцию",
                     false,
                 )
-            destructive.setBackground(settingsActionBackground(false, MainActivity.COLOR_DANGER))
+            destructive.setBackground(popupControl(false, MainActivity.COLOR_DANGER))
             destructive.setOnClickListener({ v ->
                 if (!destructiveArmed.get(0)) {
                     destructiveArmed[0] = true
@@ -4594,7 +4556,7 @@ class MainActivity : Activity() {
                         destructive.getText().toString() + ". Нажмите ещё раз"
                     )
                     destructive.setBackground(
-                        settingsActionBackground(true, MainActivity.COLOR_DANGER)
+                        popupControl(true, MainActivity.COLOR_DANGER)
                     )
                     Toast.makeText(this, "Нажмите ещё раз для подтверждения", Toast.LENGTH_SHORT)
                         .show()
@@ -4696,7 +4658,7 @@ class MainActivity : Activity() {
         val window: Window? = dialog.getWindow()
         if (window != null) {
             window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            window.setDimAmount(0.68f)
+            window.setDimAmount(0.54f)
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             val lp: WindowManager.LayoutParams = WindowManager.LayoutParams()
             lp.copyFrom(window.getAttributes())
@@ -4709,8 +4671,7 @@ class MainActivity : Activity() {
     }
 
     private fun radioStationFieldLabel(value: String?): TextView {
-        val label: TextView = text(value, if (isCompact()) 13 else 15, MainActivity.COLOR_TEXT)
-        label.setTypeface(Typeface.DEFAULT_BOLD)
+        val label: TextView = roleText(value, KiaTextRole.CARD, getColor(R.color.kia_popup_ink))
         return label
     }
 
@@ -4725,18 +4686,18 @@ class MainActivity : Activity() {
     }
 
     private fun radioStationEditorInput(hint: String?, inputType: Int, maxLength: Int): EditText {
-        val input: EditText = EditText(this)
+        val input: EditText = EditText(android.view.ContextThemeWrapper(this, R.style.KiaAlertTheme))
         input.setSingleLine(true)
         input.setHint(hint)
         input.setInputType(inputType)
         input.setImeOptions(EditorInfo.IME_ACTION_NEXT)
         input.setFilters(arrayOf<InputFilter?>(InputFilter.LengthFilter(maxLength)))
-        input.setTextColor(Color.WHITE)
-        input.setHintTextColor(MainActivity.COLOR_MUTED)
+        input.setTextColor(getColor(R.color.kia_popup_ink))
+        input.setHintTextColor(getColor(R.color.kia_popup_muted))
         input.setTextSize(if (isCompact()) 15f else 17f)
         input.setPadding(dp(14), dp(8), dp(14), dp(8))
         input.setBackground(
-            round(MainActivity.COLOR_PANEL_SOFT, dp(8), MainActivity.COLOR_SETTINGS_DIVIDER, dp(1))
+            popupControl(false)
         )
         return input
     }
@@ -4827,33 +4788,17 @@ class MainActivity : Activity() {
     }
 
     private fun renderNavigationTab(root: LinearLayout = tabContent!!) {
-        root.addView(navigationLivePanel())
         root.addView(navigationOutputPanel())
         addSection(
             root,
             "Источник",
-            "Выберите источник подсказок. Нажмите mVite, чтобы открыть управление сервисом.",
-            navSourceAction(AppSettings.NAV_SOURCE_AUTO, "Auto", "fallback Yandex + 2GIS"),
+            "Выберите источник подсказок. Нажмите mVite, чтобы проверить адаптер и выбрать версию Навигатора.",
             navSourceAction(AppSettings.NAV_SOURCE_YANDEX, "Yandex", "только Yandex Core Bridge"),
             navSourceAction(AppSettings.NAV_SOURCE_2GIS, "2GIS", "только dashboard 2GIS"),
-            navSourceAction(AppSettings.NAV_SOURCE_MVITE, "MVite", "штатные события YNavi MVite 1.4-i"),
+            navSourceAction(AppSettings.NAV_SOURCE_MVITE, "mVite", "прямой приём от Навигатора"),
         )
-        addActionGrid(root, supportReportAction("nav"))
         root.addView(navigationOptionsPanel())
-        if (AppSettings.expertMode(this)) {
-            navigationDebugToggle =
-                addSettingSwitch(
-                    root,
-                    "Панель диагностики",
-                    "служебные данные навигации поверх карты",
-                    AppSettings.navOverlayEnabled(this),
-                    CompoundButton.OnCheckedChangeListener {
-                        button: CompoundButton?,
-                        enabled: Boolean ->
-                        this.toggleNavDebug(button, enabled)
-                    },
-                )
-        }
+
     }
 
     private fun navigationLivePanel(): LinearLayout {
@@ -4867,8 +4812,7 @@ class MainActivity : Activity() {
 
         val live: TextView =
             text(
-                listOfNotNull(NavBroadcastReceiver.mviteDiagnostics(this), navigationLiveText())
-                    .joinToString("\n"),
+                navigationLiveText(),
                 if (isCompact()) 12 else 14,
                 Color.rgb(235, 241, 246),
             )
@@ -4966,14 +4910,14 @@ class MainActivity : Activity() {
         val cardLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                navigationOutputHeroHeight(),
+                ViewGroup.LayoutParams.WRAP_CONTENT,
             )
         cardLp.setMargins(0, 0, 0, dp(4))
         card.setLayoutParams(cardLp)
 
         val value: TextView =
             text(navigationOutputMainValue(routeMode), if (isCompact()) 19 else 23, Color.WHITE)
-        value.setTypeface(Typeface.DEFAULT_BOLD)
+        KiaTypography.apply(value, KiaTextRole.SUBSECTION, isCompact())
         value.setMaxLines(2)
         val valueLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(
@@ -4988,7 +4932,8 @@ class MainActivity : Activity() {
                 if (isCompact()) 12 else 14,
                 MainActivity.COLOR_MUTED,
             )
-        hint.setMaxLines(2)
+        KiaTypography.apply(hint, KiaTextRole.CAPTION, isCompact())
+        hint.setMaxLines(3)
         val hintLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -5031,11 +4976,10 @@ class MainActivity : Activity() {
                 if (isCompact()) 11 else 12,
                 if (active) accent else MainActivity.COLOR_MUTED,
             )
-        label.setTypeface(Typeface.DEFAULT_BOLD)
-        val main: TextView = text(value, if (isCompact()) 15 else 17, Color.WHITE)
-        main.setTypeface(Typeface.DEFAULT_BOLD)
+        KiaTypography.apply(label, KiaTextRole.BADGE, isCompact())
+        val main: TextView = roleText(value, KiaTextRole.CARD, Color.WHITE)
         main.setMaxLines(2)
-        val sub: TextView = text(hint, if (isCompact()) 11 else 12, MainActivity.COLOR_MUTED)
+        val sub: TextView = roleText(hint, KiaTextRole.CAPTION, MainActivity.COLOR_MUTED)
         sub.setMaxLines(2)
         tile.addView(label)
         tile.addView(main)
@@ -5185,7 +5129,7 @@ class MainActivity : Activity() {
             ),
         )
         finishCompassAutoToggle =
-            addSettingsPanelSwitchHeader(
+            addInlineSwitch(
                 panel,
                 "Компас к финишу",
                 "300 м всегда, до 1 км после последнего манёвра",
@@ -5201,24 +5145,10 @@ class MainActivity : Activity() {
             "Ограничение скорости в приборке",
             "Передаётся известный лимит при изменении. Пустые значения не отправляются.",
         )
-        val speedLimitRouteOnly: Boolean = AppSettings.navSpeedLimitRouteOnly(this)
-        addActionGridColumns(
-            panel,
-            1,
-            action(
-                "Только при активном маршруте",
-                "во время ведения по маршруту",
-                choiceColor(speedLimitRouteOnly),
-                speedLimitRouteOnly,
-                Runnable { setNavSpeedLimitRouteOnly(true) },
-            ),
-            action(
-                "Всегда, когда известен лимит",
-                "в том числе без активного маршрута",
-                choiceColor(!speedLimitRouteOnly),
-                !speedLimitRouteOnly,
-                Runnable { setNavSpeedLimitRouteOnly(false) },
-            ),
+        val routeOnly = AppSettings.navSpeedLimitRouteOnly(this)
+        addActionGridColumns(panel, 2,
+            choiceAction("На маршруте", "Только во время ведения", routeOnly, Runnable { setNavSpeedLimitRouteOnly(true) }),
+            choiceAction("Всегда", "Когда известен лимит", !routeOnly, Runnable { setNavSpeedLimitRouteOnly(false) }),
         )
         addInlineSwitch(
             panel,
@@ -5266,7 +5196,7 @@ class MainActivity : Activity() {
             ),
         )
         straightUntilMainToggle =
-            addSettingsPanelSwitchHeader(
+            addInlineSwitch(
                 panel,
                 "До манёвра показывать прямо · Яндекс",
                 if (yandexNormalMode)
@@ -5290,7 +5220,7 @@ class MainActivity : Activity() {
             else "доступно только в режиме маршрута Обычный",
         )
         microManeuverToggle =
-            addSettingsPanelSwitchHeader(
+            addInlineSwitch(
                 panel,
                 "Ассистент подсказок",
                 if (normalMode) "может заменить основной манёвр рядом с lane-подсказкой"
@@ -5407,36 +5337,11 @@ class MainActivity : Activity() {
 
     private fun renderCanbusTab(root: LinearLayout = tabContent!!) {
         if (AppSettings.ampEnabled(this)) requestAmpSettingsIfNeeded()
-        root.addView(canbusAdapterPanel())
         root.addView(canbusTemperaturePanel())
-        if (AppSettings.expertMode(this)) {
-            sasRatioStatus = text("", 14, Color.rgb(235, 241, 246))
-            sasRatioInput = sasRatioInput()
-            root.addView(sasRatioPanel())
-            addAmpSection(root)
-        }
-    }
-
-    private fun canbusAdapterPanel(): LinearLayout {
-        val panel: LinearLayout = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
-        addSettingsPanelHeader(
-            panel,
-            "Адаптер Canbus",
-            "подключение USB-адаптера, ID, версия прошивки и последний RX",
-            MainActivity.COLOR_ACCENT_BLUE,
-        )
-
-        diagnosticsStatus =
-            text(canbusStatusText(), if (isCompact()) 14 else 16, Color.rgb(235, 241, 246))
-        diagnosticsStatus!!.setTypeface(Typeface.DEFAULT_BOLD)
-        val statusLp: LinearLayout.LayoutParams =
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-        statusLp.setMargins(0, dp(12), 0, 0)
-        panel.addView(diagnosticsStatus, statusLp)
-        return panel
+        sasRatioInput = sasRatioInput()
+        root.addView(sasRatioPanel())
+        root.addView(sunroofSettingsPanel())
+        if (AppSettings.expertMode(this)) addAmpSection(root)
     }
 
     private fun canbusTemperaturePanel(): LinearLayout {
@@ -5475,21 +5380,30 @@ class MainActivity : Activity() {
     private fun renderTpmsSettingsTab(root: LinearLayout) {
         root.addView(tpmsThresholdPanel())
         root.addView(tpmsSettingsAlertsPanel())
-        root.addView(teyesTpmsWidgetPanel())
     }
 
-    private fun teyesTpmsWidgetPanel(): LinearLayout {
-        val panel: LinearLayout = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
-        addSettingsPanelHeader(
-            panel,
-            "Виджет TEYES",
-            "Давление из KIA в штатном виджете на главном экране",
-            MainActivity.COLOR_ACCENT_BLUE,
-        )
+    private fun experimentalFeaturesPanel(): LinearLayout {
+        val panel = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val toggle = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; minimumHeight = dp(60) }
+        addSettingsPanelHeader(toggle, "Экспериментальные функции", null, MainActivity.COLOR_ACCENT_BLUE)
+        val state = roleText("", KiaTextRole.CAPTION, MainActivity.COLOR_MUTED)
+        state.setPadding(dp(14), dp(5), 0, dp(8))
+        toggle.addView(state)
+        fun updateExpansion() {
+            content.visibility = if (experimentalExpanded) View.VISIBLE else View.GONE
+            state.text = if (experimentalExpanded) "Виджет давления TEYES · Свернуть" else "Виджет давления TEYES · Раскрыть"
+            toggle.contentDescription = experimentalSectionDescription()
+        }
+        toggle.isFocusable = true
+        toggle.setOnClickListener { experimentalExpanded = !experimentalExpanded; updateExpansion() }
+        updateExpansion()
+        panel.addView(toggle)
+        panel.addView(content)
         addInlineSwitch(
-            panel,
+            content,
             "Передавать давление в виджет TEYES",
-            "Давление в Bar; температура пока показывается как «__»",
+            "Давление в барах. Температура не передаётся.",
             AppSettings.teyesTpmsWidgetForwardEnabled(this),
             CompoundButton.OnCheckedChangeListener { button, checked ->
                 AppSettings.setTeyesTpmsWidgetForwardEnabled(this, checked)
@@ -5512,13 +5426,19 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
         hintLp.setMargins(0, dp(10), 0, 0)
-        panel.addView(hint, hintLp)
+        content.addView(hint, hintLp)
+        if (focusExperimentalAfterRender) {
+            focusExperimentalAfterRender = false
+            panel.post { if (panel.isAttachedToWindow) activeScrollView?.scrollTo(0, panel.top) }
+        }
         return panel
     }
 
+    private fun experimentalSectionDescription(): String =
+        if (experimentalExpanded) "Экспериментальные функции. Свернуть" else "Экспериментальные функции. Раскрыть"
+
     private fun renderGeneralSettingsTab(root: LinearLayout) {
         root.addView(generalHealthPanel())
-        root.addView(sunroofSettingsPanel())
         addPermissionSection(root)
         updatesPanelView = generalUpdatesPanel()
         root.addView(updatesPanelView)
@@ -5552,7 +5472,7 @@ class MainActivity : Activity() {
         }
         root.addView(generalDataPanel())
         root.addView(generalAppPanel())
-        root.addView(mediaVisibilityPanel())
+        root.addView(experimentalFeaturesPanel())
         if (AppSettings.expertMode(this)) {
             root.addView(firmwarePanel())
         }
@@ -5560,146 +5480,115 @@ class MainActivity : Activity() {
     }
 
     private fun sunroofSettingsPanel(): LinearLayout {
-        val panel: LinearLayout = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
-        addSettingsPanelSwitchHeader(
-            panel,
-            "Люк",
-            "анимация белого Sportage поверх главного экрана",
-            AppSettings.sunroofOverlayEnabled(this),
-            CompoundButton.OnCheckedChangeListener { button, checked ->
-                AppSettings.setSunroofOverlayEnabled(this, checked)
-                if (checked) AppService.start(this)
-                SunroofOverlayController.get(this).apply()
-                if (checked && !Settings.canDrawOverlays(this)) {
-                    Toast.makeText(
-                            this,
-                            "Разрешите показ поверх других приложений",
-                            Toast.LENGTH_LONG,
-                        )
-                        .show()
-                }
-            },
-        )
-        addInlineSwitch(
-            panel,
-            "Предупреждать после выключения зажигания",
-            "если люк открыт — показывать до касания, кнопки или закрытия люка",
-            AppSettings.sunroofParkingWarningEnabled(this),
-            CompoundButton.OnCheckedChangeListener { button, checked ->
-                AppSettings.setSunroofParkingWarningEnabled(this, checked)
-                SunroofOverlayController.get(this).apply()
-            },
-        )
-        addInlineSwitch(
-            panel,
-            "Звук открытия и закрытия",
-            "голос «Люк открыт / Люк закрыт»; звук предупреждения работает всегда",
-            AppSettings.sunroofTransitionSoundEnabled(this),
-            CompoundButton.OnCheckedChangeListener { button, checked ->
-                AppSettings.setSunroofTransitionSoundEnabled(this, checked)
-                SunroofOverlayController.get(this).apply()
-            },
-        )
+        val panel = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
+        addSettingsPanelHeader(panel, "Люк", null, MainActivity.COLOR_ACCENT_BLUE)
+        val diagram = kia.app.sunroof.SunroofDiagramView(this, COLOR_SETTINGS_PANEL_ALT, COLOR_ACCENT_BLUE)
+        sunroofSettingsDiagram = diagram
+        panel.addView(diagram, LinearLayout.LayoutParams(-1, dp(if (isCompact()) 130 else 146)).apply { bottomMargin = dp(10) })
+        sunroofSettingsStatus = roleText("", KiaTextRole.BODY, MainActivity.COLOR_MUTED)
+        panel.addView(sunroofSettingsStatus, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        val options = AppSettings.sunroofOptions(this)
+        fun changed(parking: Boolean? = null, movement: Boolean? = null) {
+            AppSettings.updateSunroofOptions(this, parking, movement)
+            if (AppSettings.sunroofOptions(this).enabled) {
+                AppService.start(this)
+                if (!Settings.canDrawOverlays(this)) Toast.makeText(this, "Для оповещений разрешите показ поверх приложений", Toast.LENGTH_SHORT).show()
+            }
+            SunroofOverlayController.get(this).apply()
+            updateSunroofSettingsStatus()
+        }
+        addInlineSwitch(panel, "Предупреждения", "Напоминать об открытом люке при выключении зажигания",
+            options.parking, CompoundButton.OnCheckedChangeListener { _, on -> changed(parking = on) })
+        addInlineSwitch(panel, "Звук и анимация", "Показывать движение люка со звуком. При выключении напоминание остаётся беззвучным.",
+            options.movement, CompoundButton.OnCheckedChangeListener { _, on -> changed(movement = on) })
+        updateSunroofSettingsStatus()
         return panel
+    }
+
+    private fun updateSunroofSettingsStatus() {
+        val text = sunroofSettingsStatus ?: return
+        val options = AppSettings.sunroofOptions(this)
+        val vehicle = StateStore.vehicle()
+        val adapter = AdapterGateway.get(this)
+        val position = kia.app.sunroof.SunroofOptions.position(options.enabled, adapter.usbReady(), vehicle.sunroofKnown,
+            vehicle.sunroofConnectionEpoch == adapter.connectionEpoch(), vehicle.sunroofOpen)
+        sunroofSettingsDiagram?.setPosition(position)
+        val message = when {
+            !options.enabled -> "Оповещения выключены · нет данных"
+            position == true -> "Люк открыт"
+            position == false -> "Люк закрыт"
+            else -> "Нет данных от автомобиля"
+        }
+        if (text.text != message) text.text = message
     }
 
     private fun generalHealthPanel(): LinearLayout {
-        val panel: LinearLayout =
-            settingsPanel(
-                if (StateStore.adapter().usbConnected) MainActivity.COLOR_SUCCESS
-                else MainActivity.COLOR_WARNING
-            )
-        addSettingsPanelHeader(
-            panel,
-            "Состояние системы",
-            "один экран для адаптера, навигации, медиа и разрешений",
-            if (StateStore.adapter().usbConnected) MainActivity.COLOR_SUCCESS
-            else MainActivity.COLOR_WARNING,
-        )
-        healthSummary =
-            text(healthSummaryText(), if (isCompact()) 13 else 15, Color.rgb(235, 241, 246))
-        healthSummary!!.setTypeface(Typeface.DEFAULT_BOLD)
-        healthSummary!!.setLineSpacing(0f, 1.08f)
-        val statusLp: LinearLayout.LayoutParams =
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-        statusLp.setMargins(0, dp(12), 0, dp(8))
-        panel.addView(healthSummary, statusLp)
-        addActionGrid(
-            panel,
-            action(
-                "Самопроверка",
-                "обновить сервисы и состояния",
-                MainActivity.COLOR_SUCCESS,
-                Runnable { this.runSystemSelfCheck() },
-            ),
-            action(
-                "Краткий отчёт",
-                "скопировать без адресов и названий треков",
-                MainActivity.COLOR_ACCENT_BLUE,
-                Runnable { this.copyShortDiagnostic() },
-            ),
-        )
+        val panel = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
+        addSettingsPanelHeader(panel, "Состояние", null, MainActivity.COLOR_ACCENT_BLUE)
+        listOf("USB-адаптер", "Давление в шинах", "Навигация", "Медиа", "Контроль RCTA").forEach { label ->
+            val line = row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(6)) }
+            val name = roleText(label, KiaTextRole.CARD, MainActivity.COLOR_TEXT)
+            val value = roleText("", KiaTextRole.BODY, MainActivity.COLOR_MUTED)
+            healthValues[label] = value
+            line.addView(name, LinearLayout.LayoutParams(0, -2, .42f))
+            line.addView(value, LinearLayout.LayoutParams(0, -2, .58f))
+            panel.addView(line)
+            if (label == "USB-адаптер") {
+                adapterDetails = roleText("", KiaTextRole.CAPTION, MainActivity.COLOR_MUTED).apply {
+                    setPadding(0, 0, 0, dp(6))
+                }
+                panel.addView(adapterDetails)
+            }
+        }
+        updateGeneralHealth()
         return panel
     }
 
-    private fun healthSummaryText(): String {
-        val now: Long = System.currentTimeMillis()
+    private fun updateGeneralHealth() {
+        val now = System.currentTimeMillis()
         val adapter = StateStore.adapter()
-        val navigation = StateStore.navigation()
+        val tire = StateStore.tpms()
+        val nav = StateStore.navigation()
         val media = StateStore.media()
-        val tpms = StateStore.tpms()
         val rcta = StateStore.rcta()
-        return (healthLine(
-            "Адаптер",
-            adapter.usbConnected,
-            if (adapter.usbConnected) "RX " + MainActivity.ageText(now, adapter.lastFrameAt)
-            else adapter.usbText,
-        ) +
-            "\n" +
-            healthLine(
-                "Yandex / маршрут",
-                navigation.active || !AppSettings.navigationEnabled(this),
-                if (navigation.active) "данные " + MainActivity.ageText(now, navigation.updatedAt)
-                else "маршрут не активен",
-            ) +
-            "\n" +
-            healthLine(
-                "Медиа",
-                !AppSettings.mediaEnabled(this) || media.updatedAt > 0L,
-                AppSettings.mediaProfileLabel(this).toString() +
-                    " · " +
-                    (if (media.updatedAt > 0L) MainActivity.ageText(now, media.updatedAt)
-                    else "нет данных"),
-            ) +
-            "\n" +
-            healthLine(
-                "TPMS",
-                tpms.hasFreshData(),
-                if (tpms.hasFreshData()) "данные " + MainActivity.ageText(now, tpms.updatedAt)
-                else if (tpms.hasData()) "данные устарели" else "ожидание датчиков",
-            ) +
-            "\n" +
-            healthLine(
-                "RCTA",
-                true,
-                if (rcta.active())
-                    rcta.summary().toString() + " · " + MainActivity.ageText(now, rcta.updatedAt)
-                else "готов",
-            ) +
-            "\n" +
-            healthLine(
-                "Разрешения",
-                missingPermissionCount() == 0,
-                if (missingPermissionCount() == 0) "всё готово"
-                else "нужно включить " + missingPermissionCount(),
-            ))
+        fun show(name: String, value: String) {
+            healthValues[name]?.let { if (it.text != value) it.text = value }
+        }
+        val session = AdapterGateway.currentSessionInfo()
+        show("USB-адаптер", GeneralAdapterStatus.connection(session, adapter.usbText))
+        adapterDetails?.let { view ->
+            val details = GeneralAdapterStatus.details(session, android.os.SystemClock.elapsedRealtime(), now) { timeText(it).orEmpty() }
+            if (view.text != details) view.text = details
+        }
+        show("Давление в шинах", when {
+            tire.hasFreshData() -> "Данные получены"
+            tire.hasData() -> "Данные устарели"
+            else -> "Нет данных от датчиков"
+        })
+        show("Навигация", when {
+            !AppSettings.navigationEnabled(this) -> "Выключена"
+            nav.active -> AppSettings.navSourceLabel(this) + " · есть маршрут"
+            else -> AppSettings.navSourceLabel(this) + " · нет маршрута"
+        })
+        show("Медиа", when {
+            !AppSettings.mediaEnabled(this) || AppSettings.mediaProfile(this) == AppSettings.MEDIA_PROFILE_OFF -> "Выключено"
+            media.updatedAt > 0 -> AppSettings.mediaProfileLabel(this) + " · " + MainActivity.ageText(now, media.updatedAt)
+            else -> AppSettings.mediaProfileLabel(this) + " · нет данных"
+        })
+        show("Контроль RCTA", when {
+            rcta.active() -> rcta.summary()
+            !adapter.usbConnected || rcta.updatedAt <= 0 -> "Нет данных"
+            else -> "Нет предупреждений"
+        })
     }
 
-    private fun healthLine(title: String?, ok: Boolean, details: String?): String {
-        return (if (ok) "✓ " else "! ") + title + ": " + details
+    private fun usbAccessLabel(): String {
+        val adapter = StateStore.adapter()
+        return when {
+            adapter.usbConnected -> "Разрешено"
+            adapter.usbText.contains("разрешен", true) -> "Ожидает доступа"
+            else -> "При подключении"
+        }
     }
 
     private fun runSystemSelfCheck() {
@@ -5723,7 +5612,7 @@ class MainActivity : Activity() {
         Toast.makeText(this, "Краткий отчёт скопирован", Toast.LENGTH_SHORT).show()
     }
 
-    private fun supportReportAction(topic: String): View =
+    private fun supportReportAction(): View =
         action(
             "Отчёт в поддержку",
             "выбрать тему и отправить диагностику",
@@ -5732,7 +5621,7 @@ class MainActivity : Activity() {
                 val dialog = supportReportDialog ?: SupportReportDialog(this).also {
                     supportReportDialog = it
                 }
-                dialog.show(topic)
+                dialog.show()
             },
         )
 
@@ -5758,7 +5647,7 @@ class MainActivity : Activity() {
                 MainActivity.COLOR_ACCENT_BLUE,
                 Runnable { this.openSettingsImport() },
             ),
-            supportReportAction("general"),
+            supportReportAction(),
             action(
                 "Сохранить проблему",
                 "ZIP: состояния, настройки и ограниченные логи",
@@ -5780,6 +5669,21 @@ class MainActivity : Activity() {
             )
         privacyLp.setMargins(0, dp(8), 0, 0)
         panel.addView(privacy, privacyLp)
+        panel.addView(settingsDivider())
+        addSettingsSubHeader(panel, "Проверка работы", null)
+        addActionGrid(panel,
+            action("Самопроверка", "Обновить состояние служб Kia", MainActivity.COLOR_ACCENT_BLUE,
+                Runnable { runSystemSelfCheck() }),
+            action("Краткий отчёт", "Скопировать техническое состояние", MainActivity.COLOR_ACCENT_BLUE,
+                Runnable { copyShortDiagnostic() }))
+        addInlineSwitch(panel, "Проверка RCTA", "Показать предупреждение слева и справа.", rctaDiagnosticsActive,
+            CompoundButton.OnCheckedChangeListener { button, enabled -> toggleRctaDiagnostics(button, enabled) })
+        if (AppSettings.expertMode(this)) {
+            navigationDebugToggle = addInlineSwitch(panel, "Диагностика навигации",
+                "Показывать служебные данные поверх карты.", AppSettings.navOverlayEnabled(this),
+                CompoundButton.OnCheckedChangeListener { button, enabled -> toggleNavDebug(button, enabled) })
+            panel.addView(navigationLivePanel())
+        }
         return panel
     }
 
@@ -5825,13 +5729,13 @@ class MainActivity : Activity() {
     }
 
     private fun renderRctaSettingsTab(root: LinearLayout) {
-        val teyesStyle: Boolean = AppSettings.rctaStyle(this) == AppSettings.RCTA_STYLE_TEYES
+        val modernStyle: Boolean = AppSettings.rctaStyle(this) == AppSettings.RCTA_STYLE_MODERN
         val voiceMode: Boolean = AppSettings.rctaSoundMode(this) == AppSettings.RCTA_SOUND_VOICE
         val preview: LinearLayout = settingsPanel(MainActivity.COLOR_WARNING)
         addSettingsPanelHeader(
             preview,
             "RCTA",
-            "preview поверх камеры: чистый центр, предупреждение только по бокам",
+            "Предупреждение о поперечном движении при выезде задним ходом.",
             MainActivity.COLOR_WARNING,
         )
 
@@ -5857,102 +5761,69 @@ class MainActivity : Activity() {
         stageLp.setMargins(0, dp(12), 0, dp(10))
         preview.addView(stage, stageLp)
 
-        val appearance: String =
-            if (teyesStyle) "TEYES · красная пульсация по стороне опасности"
-            else
-                (AppSettings.rctaStyleLabel(this).toString() +
-                    " · " +
-                    AppSettings.rctaColorLabel(this) +
-                    " · фон " +
-                    rctaBackgroundPercent(AppSettings.rctaBackgroundAlpha(this)) +
-                    "% · стрелок " +
-                    AppSettings.rctaArrowCount(this))
-        val status: TextView =
-            text(
-                (if (AppSettings.expertMode(this))
-                    "CAN: BB A1 41 08 75 RL RR · 00 нет · 01 предупреждение · "
-                else "Предпросмотр: левая и правая опасная зона · ") + appearance,
-                if (isCompact()) 13 else 15,
-                MainActivity.COLOR_MUTED,
-            )
-        preview.addView(status)
+        if (AppSettings.expertMode(this)) {
+            preview.addView(text("CAN · BB A1 41 08 75 RL RR · 00 нет · 01 предупреждение",
+                if (isCompact()) 13 else 15, MainActivity.COLOR_MUTED))
+        }
         root.addView(preview)
 
         val settings: LinearLayout = settingsPanel(MainActivity.COLOR_WARNING)
         addSettingsPanelHeader(
             settings,
-            "Настройки RCTA",
-            "эти параметры сохраняются сейчас и будут использоваться после подключения событий",
+            "Вид предупреждения",
+            null,
             MainActivity.COLOR_WARNING,
-        )
-        addSettingsSubHeader(
-            settings,
-            "Тип анимации",
-            "Тип 1 — угловые линии; Тип 2 — стрелки; TEYES — пульсация по краям",
         )
         addActionGrid(
             settings,
             action(
-                "Тип 1",
-                "угловые линии + стрелки",
-                rctaStyleColor(AppSettings.RCTA_STYLE_TYPE_1),
-                AppSettings.rctaStyle(this) == AppSettings.RCTA_STYLE_TYPE_1,
-                Runnable { setRctaStyle(AppSettings.RCTA_STYLE_TYPE_1) },
+                "Классический",
+                "Стрелки по краям",
+                rctaStyleColor(AppSettings.RCTA_STYLE_CLASSIC),
+                AppSettings.rctaStyle(this) == AppSettings.RCTA_STYLE_CLASSIC,
+                Runnable { setRctaStyle(AppSettings.RCTA_STYLE_CLASSIC) },
             ),
             action(
-                "Тип 2",
-                "без линий, ближе к углам",
-                rctaStyleColor(AppSettings.RCTA_STYLE_TYPE_2),
-                AppSettings.rctaStyle(this) == AppSettings.RCTA_STYLE_TYPE_2,
-                Runnable { setRctaStyle(AppSettings.RCTA_STYLE_TYPE_2) },
-            ),
-            action(
-                "TEYES",
-                "оригинальная красная пульсация",
-                rctaStyleColor(AppSettings.RCTA_STYLE_TEYES),
-                teyesStyle,
-                Runnable { setRctaStyle(AppSettings.RCTA_STYLE_TEYES) },
+                "Современный",
+                "Красная пульсация по краям",
+                rctaStyleColor(AppSettings.RCTA_STYLE_MODERN),
+                modernStyle,
+                Runnable { setRctaStyle(AppSettings.RCTA_STYLE_MODERN) },
             ),
         )
-        if (teyesStyle) {
-            addSettingsSubHeader(
-                settings,
-                "Стиль TEYES",
-                "Оригинальные цвет и форма. Ниже можно выбрать стереосигнал или голосовое предупреждение.",
-            )
-        } else {
+        if (!modernStyle) {
             settings.addView(settingsDivider())
             addSettingsSubHeader(
                 settings,
-                "Цвет предупреждения",
-                "меняется только цвет RCTA; геометрия стрелок и углов остаётся плотной",
+                "Цвет стрелок",
+                null,
             )
             addActionGrid(
                 settings,
                 action(
                     "Янтарный",
-                    "штатный вид",
+                    null,
                     rctaColorChoice(AppSettings.RCTA_COLOR_AMBER),
                     AppSettings.rctaColor(this) == AppSettings.RCTA_COLOR_AMBER,
                     Runnable { setRctaColor(AppSettings.RCTA_COLOR_AMBER) },
                 ),
                 action(
                     "Красный",
-                    "самый заметный",
+                    null,
                     rctaColorChoice(AppSettings.RCTA_COLOR_RED),
                     AppSettings.rctaColor(this) == AppSettings.RCTA_COLOR_RED,
                     Runnable { setRctaColor(AppSettings.RCTA_COLOR_RED) },
                 ),
                 action(
                     "Голубой",
-                    "холодный акцент",
+                    null,
                     rctaColorChoice(AppSettings.RCTA_COLOR_CYAN),
                     AppSettings.rctaColor(this) == AppSettings.RCTA_COLOR_CYAN,
                     Runnable { setRctaColor(AppSettings.RCTA_COLOR_CYAN) },
                 ),
                 action(
                     "Зелёный",
-                    "мягкий акцент",
+                    null,
                     rctaColorChoice(AppSettings.RCTA_COLOR_GREEN),
                     AppSettings.rctaColor(this) == AppSettings.RCTA_COLOR_GREEN,
                     Runnable { setRctaColor(AppSettings.RCTA_COLOR_GREEN) },
@@ -5965,7 +5836,7 @@ class MainActivity : Activity() {
         addInlineSwitch(
             settings,
             "Показывать предупреждение",
-            "анимация слева/справа поверх экрана заднего хода",
+            "Со стороны опасности на экране заднего хода",
             AppSettings.rctaOverlayEnabled(this),
             CompoundButton.OnCheckedChangeListener { button, checked ->
                 AppSettings.setRctaOverlayEnabled(this, checked)
@@ -5992,57 +5863,37 @@ class MainActivity : Activity() {
         settings.addView(settingsDivider())
         addSettingsSubHeader(
             settings,
-            "Тип звукового предупреждения",
-            "Для любого стиля RCTA: сигнал или русская голосовая подсказка о стороне опасности",
+            "Звук",
+            null,
         )
         addActionGrid(
             settings,
             action(
                 "Сигнал",
-                "TEYES: по стороне опасности",
+                if (modernStyle) "Со стороны опасности" else "Предупреждающий тон",
                 choiceColor(!voiceMode),
                 !voiceMode,
                 Runnable { setRctaSoundMode(AppSettings.RCTA_SOUND_TONE) },
             ),
             action(
                 "Голос",
-                "русские подсказки слева / справа",
+                "Сообщает, где опасность",
                 choiceColor(voiceMode),
                 voiceMode,
                 Runnable { setRctaSoundMode(AppSettings.RCTA_SOUND_VOICE) },
             ),
         )
-        if (voiceMode) {
-            addSettingsSubHeader(
-                settings,
-                "Голосовые подсказки",
-                "При опасности с обеих сторон фразы звучат по очереди, без наложения.",
-            )
-        }
         settings.addView(settingsDivider())
         addInlineSwitch(
             settings,
             "Звуковое предупреждение",
-            if (voiceMode) "голосовая подсказка RCTA после появления реального события"
-            else "звуковой сигнал RCTA после появления реального события",
+            "При опасности во время движения задним ходом",
             AppSettings.rctaSoundEnabled(this),
             CompoundButton.OnCheckedChangeListener { button, checked ->
                 AppSettings.setRctaSoundEnabled(this, checked)
                 RctaOverlayController.get(this).apply()
                 if (rctaDemoOverlay != null) applyRctaDemoSound()
                 refresh()
-            },
-        )
-        settings.addView(settingsDivider())
-        addInlineSwitch(
-            settings,
-            "Панель диагностики",
-            if (teyesStyle || voiceMode)
-                "показывает предупреждения с обеих сторон; звук следует переключателю выше"
-            else "сразу показывает RCTA слева и справа на весь экран со звуком, пока не выключить",
-            rctaDiagnosticsActive,
-            CompoundButton.OnCheckedChangeListener { button: CompoundButton?, enabled: Boolean ->
-                this.toggleRctaDiagnostics(button, enabled)
             },
         )
         root.addView(settings)
@@ -6172,8 +6023,7 @@ class MainActivity : Activity() {
     private fun rctaBackgroundAlphaSlider(): View {
         val box: LinearLayout = rctaSliderBox()
 
-        val title: TextView = text("Прозрачность фона", if (isCompact()) 15 else 17, Color.WHITE)
-        title.setTypeface(Typeface.DEFAULT_BOLD)
+        val title: TextView = roleText("Прозрачность фона", KiaTextRole.CARD, Color.WHITE)
         val value: TextView =
             text(
                 rctaBackgroundAlphaText(AppSettings.rctaBackgroundAlpha(this)),
@@ -6265,11 +6115,11 @@ class MainActivity : Activity() {
                 AppSettings.RCTA_ARROW_COUNT_MIN,
                 AppSettings.RCTA_ARROW_COUNT_MAX,
             )
-            .toString() + " стрелки, диапазон 3-6"
+            .toString() + " из 6"
     }
 
     private fun rctaBackgroundAlphaText(value: Int): String {
-        return "фон " + rctaBackgroundPercent(value) + "%, стрелки и углы без прозрачности"
+        return rctaBackgroundPercent(value).toString() + "%"
     }
 
     private fun rctaBackgroundPercent(value: Int): Int {
@@ -6311,9 +6161,7 @@ class MainActivity : Activity() {
         if (mediaDebugStatus != null) {
             mediaDebugStatus!!.setText(mediaDebugText())
         }
-        if (diagnosticsStatus != null) {
-            diagnosticsStatus!!.setText(canbusStatusText())
-        }
+        updateSunroofSettingsStatus()
         if (adasStatus != null) refreshAdasPanel()
         if (canbusDebugStatus != null) {
             canbusDebugStatus!!.setText(canbusDebugText())
@@ -6325,12 +6173,8 @@ class MainActivity : Activity() {
         if (firmwareStatus != null) {
             firmwareStatus!!.setText(firmwareStatusText())
         }
-        if (permissionSummary != null) {
-            permissionSummary!!.setText(permissionSummaryText())
-        }
-        if (healthSummary != null) {
-            healthSummary!!.setText(healthSummaryText())
-        }
+        usbPermissionStatus?.text = usbAccessLabel()
+        if (healthValues.isNotEmpty()) updateGeneralHealth()
         if (sasRatioStatus != null) {
             sasRatioStatus!!.setText(sasRatioText())
         }
@@ -6345,12 +6189,9 @@ class MainActivity : Activity() {
         updateNavDebugToggle()
         updateCanbusDebugToggle()
         updateAmpEnabledToggle()
-        updateMediaTabToggle()
         updateCallEnabledToggle()
         updateMediaDebugToggle()
         updateTpmsAlertsToggle()
-        updateTpmsSoundToggle()
-        updateAutoStartToggle()
         updateTpmsInputs()
         updateAmpInputs()
         updateFirmwareActionButton()
@@ -6383,7 +6224,7 @@ class MainActivity : Activity() {
             "CAN: SAS ratio=" +
             AppSettings.sasRatio(this) +
             " | автозапуск=" +
-            (if (AppSettings.autoStart(this)) "фон" else "выкл") +
+            "фон" +
             "\n" +
             "AMP: " +
             StateStore.amp().summary() +
@@ -6422,18 +6263,6 @@ class MainActivity : Activity() {
             dgisStatusText())
     }
 
-    private fun canbusStatusText(): String {
-        return ((if (StateStore.adapter().usbConnected) "Подключён" else "Не подключён") +
-            "  ·  " +
-            StateStore.adapter().usbText +
-            "\nID: " +
-            MainActivity.emptyDash(StateStore.adapter().uid) +
-            "  ·  FW: " +
-            MainActivity.emptyDash(StateStore.adapter().firmware) +
-            "  ·  RX: " +
-            timeText(StateStore.adapter().lastFrameAt))
-    }
-
     private fun canbusTemperatureText(): String {
         val vehicle = StateStore.vehicle()
         val outside: String =
@@ -6453,7 +6282,7 @@ class MainActivity : Activity() {
         val level: String?
         if (ratio < 8) level = "мягкое смещение"
         else if (ratio <= 18) level = "среднее смещение" else level = "сильное смещение"
-        return "ratio " + ratio + " · " + level + " · сохраняется в адаптере"
+        return "ratio " + ratio + " · " + level
     }
 
     private fun canbusDebugText(): String {
@@ -6555,7 +6384,8 @@ class MainActivity : Activity() {
     }
 
     private fun overlayRequired(): Boolean {
-        return AppSettings.navOverlayEnabled(this) ||
+        return AppSettings.updateOverlayEnabled(this) ||
+            AppSettings.navOverlayEnabled(this) ||
             AppSettings.mediaOverlayEnabled(this) ||
             AppSettings.tpmsAlertsEnabled(this) ||
             AppSettings.rctaOverlayEnabled(this) ||
@@ -6582,23 +6412,6 @@ class MainActivity : Activity() {
         return enabled.contains(flat)
     }
 
-    private fun missingPermissionCount(): Int {
-        var count: Int = 0
-        if (!notificationPermissionGranted()) count++
-        if (mediaListenerRequired() && !notificationListenerEnabled()) count++
-        if (bluetoothRequired() && !bluetoothPermissionGranted()) count++
-        if (gpsRequired() && !gpsPermissionReady()) count++
-        if (AppSettings.autoStart(this) && !batteryOptimizationIgnored()) count++
-        if (!overlayPermissionReady()) count++
-        return count
-    }
-
-    private fun permissionSummaryText(): String {
-        val missing: Int = missingPermissionCount()
-        if (missing == 0) return "Все основные разрешения активны"
-        return "Нужно включить: " + missing
-    }
-
     private fun overlayPermissionHint(): String {
         val names: ArrayList<String?> = ArrayList()
         if (AppSettings.tpmsAlertsEnabled(this)) names.add("TPMS")
@@ -6606,6 +6419,7 @@ class MainActivity : Activity() {
         if (AppSettings.navOverlayEnabled(this)) names.add("навигация")
         if (AppSettings.mediaOverlayEnabled(this)) names.add("медиа")
         if (AppSettings.sunroofOverlayEnabled(this)) names.add("люк")
+        if (AppSettings.updateOverlayEnabled(this)) names.add("обновления")
         if (names.isEmpty()) return "не нужно"
         val out: StringBuilder = StringBuilder()
         for (name: String? in names) {
@@ -6670,23 +6484,29 @@ class MainActivity : Activity() {
         AppLog.line(this, "Media text mode: " + AppSettings.mediaTextModeLabel(this))
         MediaFeature.get(this)
             .resendCurrent("media text mode " + AppSettings.mediaTextModeLabel(this))
-        renderTab()
+        artistDurationTile?.let(::refreshMediaTile)
         refresh()
     }
 
-    private fun mediaSourceDelayAction(delayMs: Int): View? {
-        val title: String =
-            if (delayMs == 0) "Без паузы"
-            else
-                (if (delayMs < 1000) delayMs.toString() + " мс"
-                else MainActivity.formatSeconds(delayMs) + " с")
-        val selected: Boolean = AppSettings.mediaSourceDelayMs(this) == delayMs
-        return action(
-            title,
-            if (selected) "выбрано" else "после source",
-            choiceColor(selected),
-            Runnable { setMediaSourceDelayMs(delayMs) },
-        )
+    private data class MediaTileValue(val label: String, val value: () -> String, val available: () -> Boolean)
+
+    private fun mediaValueTile(label: String, value: () -> String, available: () -> Boolean = { true }, step: () -> Unit): View {
+        lateinit var tile: View
+        tile = action(label, value(), MainActivity.COLOR_ACCENT_BLUE, false, Runnable { step(); refreshMediaTile(tile) })
+        tile.tag = MediaTileValue(label, value, available)
+        tile.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        refreshMediaTile(tile)
+        return tile
+    }
+
+    private fun refreshMediaTile(tile: View) {
+        val binding = tile.tag as? MediaTileValue ?: return
+        val current = binding.value()
+        tile.findViewWithTag<TextView>("kia-action-subtitle")?.text = current
+        tile.isEnabled = binding.available()
+        tile.alpha = if (tile.isEnabled) 1f else .67f
+        tile.contentDescription = if (tile.isEnabled) "${binding.label}. $current. Нажмите, чтобы сменить значение."
+            else "${binding.label}. $current. Выберите формат «Автор + трек», чтобы изменить время."
     }
 
     private fun setMediaSourceDelayMs(delayMs: Int) {
@@ -6697,27 +6517,13 @@ class MainActivity : Activity() {
             ("Media source delay: " + delayMs + " ms / " + AppSettings.mediaProfileLabel(this)),
         )
         Toast.makeText(this, "Применится при следующей смене источника", Toast.LENGTH_SHORT).show()
-        renderTab()
         refresh()
-    }
-
-    private fun mediaArtistDelayAction(delayMs: Int): View? {
-        val title: String =
-            if (delayMs == 0) "Сразу трек" else MainActivity.formatSeconds(delayMs) + " с"
-        val selected: Boolean = AppSettings.mediaArtistDelayMs(this) == delayMs
-        return action(
-            title,
-            if (selected) "выбрано" else "показывать автора",
-            choiceColor(selected),
-            Runnable { setMediaArtistDelayMs(delayMs) },
-        )
     }
 
     private fun setMediaArtistDelayMs(delayMs: Int) {
         AppSettings.setMediaArtistDelayMs(this, delayMs)
         AppLog.line(this, "Media artist delay: " + delayMs + " ms")
         MediaFeature.get(this).resendCurrent("media artist delay " + delayMs + "ms")
-        renderTab()
         refresh()
     }
 
@@ -6751,10 +6557,6 @@ class MainActivity : Activity() {
 
     private fun otherModeColor(mode: Int): Int {
         return choiceColor(AppSettings.otherMediaSourceMode(this) == mode)
-    }
-
-    private fun mediaTextModeColor(mode: Int): Int {
-        return choiceColor(AppSettings.mediaTextMode(this) == mode)
     }
 
     private fun callSourceAction(mode: Int, title: String?, hint: String?): View? {
@@ -6959,40 +6761,11 @@ class MainActivity : Activity() {
         setSasRatio(10)
     }
 
-    private fun toggleAutoStart(button: CompoundButton?, enabled: Boolean) {
-        AppSettings.setAutoStart(this, enabled)
-        if (enabled) AppService.start(this)
-        AppLog.line(this, "Autostart background: " + enabled)
-        refresh()
-    }
-
-    private fun toggleMediaTab(button: CompoundButton?, enabled: Boolean) {
-        AppSettings.setMediaTabVisible(this, enabled)
-        if (!enabled && selectedTab == MainActivity.TAB_MEDIA) selectedTab = MainActivity.TAB_TPMS
-        if (!enabled && settingsTab == MainActivity.SETTINGS_MEDIA)
-            settingsTab = MainActivity.SETTINGS_GENERAL
-        AppLog.line(this, "Media settings tab visible: " + enabled)
-        setContentView(buildUi())
-        applyImmersiveMode()
-        refresh()
-    }
-
     private fun toggleTpmsAlerts(button: CompoundButton?, enabled: Boolean) {
         AppSettings.setTpmsAlertsEnabled(this, enabled)
         TpmsController.get(this).onSettingsChanged()
         AppLog.line(this, "TPMS alerts: " + enabled)
         renderTab()
-        refresh()
-    }
-
-    private fun toggleTpmsSoundAlerts(button: CompoundButton?, enabled: Boolean) {
-        AppSettings.setTpmsSoundAlertsEnabled(this, enabled)
-        if (!enabled) {
-            TpmsWarningOverlayController.get(this).stopSound()
-        } else {
-            TpmsController.get(this).onSettingsChanged()
-        }
-        AppLog.line(this, "TPMS sound alerts: " + enabled)
         refresh()
     }
 
@@ -7064,20 +6837,13 @@ class MainActivity : Activity() {
         refresh()
     }
 
-    private fun requestMissingPermissionsFromSettings() {
-        askedOverlay = false
-        askedBackgroundLocationSettings = false
-        askedBatteryOptimization = false
-        askedNotificationListener = false
-        specialPermissionWaiting = false
-        requestRuntimePermissions()
-        handler.postDelayed(
-            {
-                if (selectedTab == MainActivity.TAB_SETTINGS) renderTab()
-                refresh()
-            },
-            700L,
-        )
+    private fun openPermissionsSection() {
+        focusPermissionsAfterRender = true
+        settingsMode = true
+        settingsTab = MainActivity.SETTINGS_GENERAL
+        settingsScrollY = 0
+        renderTab()
+        refresh()
     }
 
     private fun setSasRatio(value: Int) {
@@ -7185,6 +6951,7 @@ class MainActivity : Activity() {
         NavigationFeature.get(this).setSourceMode(mode)
         updateNavSourceModeButtons()
         refresh()
+        UpdateNotificationController.refresh(this)
         if (mode == AppSettings.NAV_SOURCE_MVITE) MviteSetup.show(this)
     }
 
@@ -7352,7 +7119,7 @@ class MainActivity : Activity() {
             labels[i] = values.get(i).toString() + " м"
             if (values.get(i) == current) selected = i
         }
-        AlertDialog.Builder(this)
+        KiaAlertBuilder(this)
             .setTitle(title)
             .setSingleChoiceItems(
                 labels,
@@ -7694,10 +7461,8 @@ class MainActivity : Activity() {
 
     private fun updatesText(): String {
         val s = StateStore.updates()
-        return ("Kia: " +
-            MainActivity.displayStatus(s.appStatus) +
-            "\nYandex Navigator: " +
-            MainActivity.displayStatus(s.navigatorStatus))
+        fun status(value: String) = displayStatus(value).ifBlank { "ещё не проверялось" }
+        return "Kia CANBUS · " + status(s.appStatus) + "\nЯндекс с Kia Core Bridge · " + status(s.navigatorStatus)
     }
 
     private fun firmwareStatusText(): String {
@@ -7711,50 +7476,14 @@ class MainActivity : Activity() {
             (if (s.exclusiveUsbMode) "\nUSB занят прошивкой" else ""))
     }
 
-    private fun appUpdateTitle(): String {
-        val s = StateStore.updates()
-        if (s.appDownloading) return "APK загружается"
-        if (s.appChecking) return "APK проверяется"
-        return if (s.appAvailable || s.appDownloaded) "Обновить APK" else "Проверить APK"
-    }
+    private fun usingMvite(): Boolean = AppSettings.navSourceMode(this) == AppSettings.NAV_SOURCE_MVITE
 
-    private fun appUpdateHint(): String {
+    private fun reviewComponent(app: Boolean) {
         val s = StateStore.updates()
-        if (s.appAvailable || s.appDownloaded) return "скачать и открыть установщик"
-        return "сравнить с GitHub"
-    }
-
-    private fun runAppUpdateAction() {
-        val s = StateStore.updates()
-        if (s.appAvailable || s.appDownloaded) appUpdater!!.downloadAndInstall(this)
-        else appUpdater!!.checkAsync(this)
-        refresh()
-    }
-
-    private fun navigatorUpdateTitle(): String {
-        val s = StateStore.updates()
-        if (s.navigatorDownloading) return "Скачиваю Навигатор"
-        if (s.navigatorChecking) return "Проверяю Навигатор"
-        if (s.navigatorInstalling) return "Установка Навигатора"
-        return if (s.navigatorAvailable || s.navigatorDownloaded) "Обновить Навигатор"
-        else "Проверить Навигатор"
-    }
-
-    private fun navigatorUpdateHint(): String {
-        val s = StateStore.updates()
-        if (s.navigatorDownloading || s.navigatorChecking || s.navigatorInstalling) {
-            return MainActivity.displayStatus(s.navigatorStatus)
-        }
-        if (s.navigatorDownloaded) return "файлы готовы, открыть установщик Android"
-        if (s.navigatorAvailable) return "последний Yandex Navigator с KIA-хуками"
-        return "сравнить с GitHub"
-    }
-
-    private fun runNavigatorUpdateAction() {
-        val s = StateStore.updates()
-        if (s.navigatorAvailable || s.navigatorDownloaded)
-            navigatorUpdater!!.downloadAndInstall(this)
-        else navigatorUpdater!!.checkAsync(this)
+        val available = if (app) s.appAvailable || s.appDownloaded else s.navigatorAvailable || s.navigatorDownloaded
+        if (available) { showUpdateDetails(app, s); return }
+        manualUpdateReview = app
+        if (app) appUpdater!!.checkAsync(this) else navigatorUpdater!!.checkAsync(this)
         refresh()
     }
 
@@ -7768,7 +7497,7 @@ class MainActivity : Activity() {
         )
 
         firmwareStatus =
-            text(firmwareStatusText(), if (isCompact()) 13 else 15, MainActivity.COLOR_MUTED)
+            roleText(firmwareStatusText(), KiaTextRole.BODY, MainActivity.COLOR_MUTED)
         val statusLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -7867,7 +7596,7 @@ class MainActivity : Activity() {
             return
         }
         if (!StateStore.adapter().usbConnected) {
-            AlertDialog.Builder(this)
+            KiaAlertBuilder(this)
                 .setTitle("Адаптер не подключён")
                 .setMessage("Подключите USB-адаптер и дождитесь появления UID и версии FW.")
                 .setPositiveButton("Понятно", null)
@@ -7878,7 +7607,7 @@ class MainActivity : Activity() {
             pendingFirmwareLabel == null ||
                 !pendingFirmwareLabel!!.lowercase(Locale.ROOT).endsWith(".bin")
         ) {
-            AlertDialog.Builder(this)
+            KiaAlertBuilder(this)
                 .setTitle("Неверный тип файла")
                 .setMessage("Для ручной прошивки нужен файл с расширением .bin.")
                 .setPositiveButton(
@@ -7895,7 +7624,7 @@ class MainActivity : Activity() {
         }
         val size: Long = firmwareFileSize(pendingFirmwareUri)
         if (size == 0L || size > 112L * 1024L) {
-            AlertDialog.Builder(this)
+            KiaAlertBuilder(this)
                 .setTitle("Файл прошивки не подходит")
                 .setMessage(
                     ("Допустимый размер BIN: от 1 байта до 112 КБ. Выбранный файл: " +
@@ -7926,7 +7655,7 @@ class MainActivity : Activity() {
                 " · FW " +
                 MainActivity.emptyDash(StateStore.adapter().firmware) +
                 "\n\nНе выключайте питание и не отсоединяйте USB до завершения.")
-        AlertDialog.Builder(this)
+        KiaAlertBuilder(this, PopupPurpose.PRIVATE)
             .setTitle("Начать прошивку адаптера?")
             .setMessage(message)
             .setPositiveButton(
@@ -7961,27 +7690,15 @@ class MainActivity : Activity() {
         val panel: LinearLayout = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
         addSettingsPanelHeader(
             panel,
-            "Интерфейс и запуск",
-            "обычный режим скрывает сервисные и отладочные параметры",
+            "Настройки интерфейса",
+            null,
             MainActivity.COLOR_ACCENT_BLUE,
         )
 
-        autoStartToggle =
-            addInlineSwitch(
-                panel,
-                "Автозапуск",
-                "старт сервиса после загрузки",
-                AppSettings.autoStart(this),
-                CompoundButton.OnCheckedChangeListener { button: CompoundButton?, enabled: Boolean
-                    ->
-                    this.toggleAutoStart(button, enabled)
-                },
-            )
-        panel.addView(settingsDivider())
         addInlineSwitch(
             panel,
             "Экспертные настройки",
-            "прошивка адаптера, raw-диагностика, SAS и точные задержки",
+            "прошивка адаптера, расширенная диагностика и точные задержки",
             AppSettings.expertMode(this),
             CompoundButton.OnCheckedChangeListener { button, checked ->
                 AppSettings.setExpertMode(this, checked)
@@ -7994,40 +7711,38 @@ class MainActivity : Activity() {
         return panel
     }
 
-    private fun mediaVisibilityPanel(): LinearLayout {
-        val panel: LinearLayout = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
-        mediaTabToggle =
-            addSettingsPanelSwitchHeader(
-                panel,
-                "Медиа",
-                "показывать отдельный пункт в верхнем меню настроек",
-                AppSettings.mediaTabVisible(this),
-                CompoundButton.OnCheckedChangeListener { button: CompoundButton?, enabled: Boolean
-                    ->
-                    this.toggleMediaTab(button, enabled)
-                },
-            )
-        return panel
-    }
-
-    private fun generalVersionFooter(): TextView {
-        val version: TextView =
-            text(
-                "KIA " + appVersionText() + "  ·  " + getPackageName(),
-                if (isCompact()) 12 else 14,
-                MainActivity.COLOR_MUTED,
-            )
-        version.setGravity(Gravity.CENTER)
-        version.setTypeface(Typeface.DEFAULT_BOLD)
-        version.setPadding(dp(12), dp(12), dp(12), dp(22))
-        val lp: LinearLayout.LayoutParams =
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-        lp.setMargins(0, dp(4), 0, dp(8))
-        version.setLayoutParams(lp)
-        return version
+    private fun generalVersionFooter(): View {
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+            setPadding(dp(12), dp(24), dp(12), dp(12))
+        }
+        fun line(value: String, role: KiaTextRole, color: Int, gap: Int) {
+            val label = roleText(value, role, color).apply { gravity = Gravity.CENTER }
+            footer.addView(label, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(gap) })
+        }
+        line("Александр Глонин", KiaTextRole.CARD, MainActivity.COLOR_TEXT, 0)
+        line("Kia CANBUS · версия " + appVersionText().replace("-sunroof", ""), KiaTextRole.CAPTION, MainActivity.COLOR_MUTED, 4)
+        val link = android.widget.Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+            text = "GitHub"
+            isAllCaps = false
+            gravity = Gravity.CENTER
+            setTextColor(MainActivity.COLOR_ACCENT_BLUE)
+            minHeight = dp(48)
+            contentDescription = "Открыть проект Kia на GitHub"
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mrglonin/kia")))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("GitHub Kia", "https://github.com/mrglonin/kia"))
+                    Toast.makeText(this@MainActivity, "Ссылка на GitHub скопирована", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        footer.addView(link, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        return footer
     }
 
     private fun generalUpdatesPanel(): LinearLayout {
@@ -8035,11 +7750,11 @@ class MainActivity : Activity() {
         addSettingsPanelHeader(
             panel,
             "Обновления приложений",
-            "Kia APK и наш Yandex Navigator устанавливаются отсюда",
+            "Выберите приложение, чтобы проверить новую версию.",
             MainActivity.COLOR_ACCENT_BLUE,
         )
 
-        updatesStatus = text(updatesText(), if (isCompact()) 13 else 15, MainActivity.COLOR_MUTED)
+        updatesStatus = roleText(updatesText(), KiaTextRole.BODY, MainActivity.COLOR_MUTED)
         val statusLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -8048,125 +7763,162 @@ class MainActivity : Activity() {
         statusLp.setMargins(0, dp(10), 0, dp(6))
         panel.addView(updatesStatus, statusLp)
 
-        addActionGrid(
-            panel,
-            action(
-                appUpdateTitle(),
-                appUpdateHint(),
-                Color.rgb(32, 108, 126),
-                Runnable { this.runAppUpdateAction() },
-            ),
-            action(
-                navigatorUpdateTitle(),
-                navigatorUpdateHint(),
-                Color.rgb(32, 108, 126),
-                Runnable { this.runNavigatorUpdateAction() },
-            ),
-        )
+        val kiaTile = action("Kia CANBUS", "Версия " + appVersionText().replace("-sunroof", ""), MainActivity.COLOR_ACCENT_BLUE, Runnable { reviewComponent(true) })
+        val bridge = action("Яндекс с Kia Core Bridge", "Выпуск 7.10 · проверка установки", MainActivity.COLOR_ACCENT_BLUE, Runnable { reviewComponent(false) })
+        val mvite = action("mVite", "Выпуск 1.4-i · проверка установки", MainActivity.COLOR_ACCENT_BLUE, Runnable { MviteNavigatorInstaller.show(this) })
+        addActionGrid(panel, kiaTile, bridge, mvite)
+        fun caption(view: View, title: String, value: String) {
+            val label = view.findViewWithTag<TextView>("kia-action-subtitle") ?: return
+            label.text = value
+            label.maxLines = 4
+            view.contentDescription = "$title. $value"
+        }
+        val snapshot = StateStore.updates()
+        if (snapshot.appAvailable) caption(kiaTile, "Kia CANBUS", "Установлена " + appVersionText().replace("-sunroof","") +
+            " · доступна " + AppUpdateController.releaseNameFor(snapshot).removeSuffix("-sunroof"))
+        fileExecutor?.execute {
+            val labels = kia.app.update.UpdateVersionLabels.read(applicationContext, snapshot.navigatorVersion, snapshot.navigatorFingerprint)
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                caption(bridge, "Яндекс с Kia Core Bridge", labels.first)
+                caption(mvite, "mVite", labels.second)
+            }
+        }
+        addSettingSwitch(panel, "Карточки поверх приложений",
+            "Краткая подсказка вне Kia. Обычные уведомления об обновлениях работают и без неё.",
+            AppSettings.updateOverlayEnabled(this)) { _, enabled ->
+            AppSettings.setUpdateOverlayEnabled(this, enabled)
+            if (!enabled) kia.app.update.UpdateOverlayController.dismiss(this)
+            if (enabled && !Settings.canDrawOverlays(this)) {
+                val settings = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName"))
+                runCatching { startActivity(settings) }.onFailure {
+                    Toast.makeText(this, "Разрешите показ поверх приложений в настройках Android.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         return panel
     }
 
     private fun addPermissionSection(root: LinearLayout) {
-        val panel: LinearLayout = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
-        addSettingsPanelHeader(
-            panel,
-            "Разрешения",
-            "только то, что реально влияет на медиа, звонки, навигацию и фон",
-            MainActivity.COLOR_ACCENT_BLUE,
-        )
-
-        permissionSummary =
-            text(permissionSummaryText(), if (isCompact()) 13 else 15, MainActivity.COLOR_MUTED)
-        val summaryLp: LinearLayout.LayoutParams =
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-        summaryLp.setMargins(0, dp(10), 0, dp(8))
-        panel.addView(permissionSummary, summaryLp)
-
-        val items: kotlin.Array<View?> =
-            arrayOf<View?>(
-                permissionTile("Уведомления", notificationPermissionGranted(), "фоновые события"),
-                permissionTile(
-                    "Медиа",
-                    !mediaListenerRequired() || notificationListenerEnabled(),
-                    if (mediaListenerRequired()) "трек и артист" else "не требуется профилю",
-                ),
-                permissionTile(
-                    "Bluetooth",
-                    !bluetoothRequired() || bluetoothPermissionGranted(),
-                    if (bluetoothRequired()) "BT звонок" else "не требуется",
-                ),
-                permissionTile(
-                    "GPS",
-                    !gpsRequired() || gpsPermissionReady(),
-                    if (gpsRequired()) "навигация в фоне" else "не требуется",
-                ),
-                permissionTile(
-                    "Батарея",
-                    !AppSettings.autoStart(this) || batteryOptimizationIgnored(),
-                    if (AppSettings.autoStart(this)) "не выгружать" else "автозапуск выключен",
-                ),
-                permissionTile("Поверх окон", overlayPermissionReady(), overlayPermissionHint()),
-            )
-        val columns: Int = actionColumns(items.size)
-        var i: Int = 0
-        while (i < items.size) {
-            val line: LinearLayout = row()
-            for (column in 0..<columns) {
-                val index: Int = i + column
-                line.addView(
-                    if (index < items.size) items.get(index) else View(this),
-                    actionLayout(column, columns),
-                )
-            }
-            panel.addView(line)
-            i += columns
+        val panel = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
+        addSettingsPanelHeader(panel, "Разрешения", "Выберите доступ для нужной функции.", MainActivity.COLOR_ACCENT_BLUE)
+        val columns = row().apply { setPadding(dp(6), dp(11), dp(6), 0) }
+        columns.addView(roleText("Доступ и назначение", KiaTextRole.CAPTION, MainActivity.COLOR_MUTED),
+            LinearLayout.LayoutParams(0, -2, 1f))
+        columns.addView(roleText("Состояние", KiaTextRole.CAPTION, MainActivity.COLOR_MUTED).apply { gravity = Gravity.END },
+            permissionStatusColumn())
+        panel.addView(columns)
+        addSettingsSubHeader(panel, "Для связи с автомобилем", null)
+        usbPermissionStatus = permissionRow(panel, "USB-адаптер", "Android запрашивает доступ при подключении к автомобилю.",
+            usbAccessLabel(), null)
+        addSettingsSubHeader(panel, "Для выбранных функций", null)
+        val inactive = arrayListOf<Pair<String, String>>()
+        fun item(active: Boolean, label: String, purpose: String, granted: Boolean, request: () -> Unit) {
+            if (!active) { inactive += label to purpose; return }
+            permissionRow(panel, label, purpose, if (granted) "Разрешено" else "Настроить", if (granted) null else request)
         }
-        if (missingPermissionCount() > 0) {
-            panel.addView(
-                action(
-                    "Запросить",
-                    "включить недостающие разрешения",
-                    MainActivity.COLOR_WARNING,
-                    Runnable { this.requestMissingPermissionsFromSettings() },
-                ),
-                singleActionLayout(),
-            )
+        item(overlayRequired(), "Поверх других приложений", overlayPermissionHint(), Settings.canDrawOverlays(this)) {
+            openPermissionScreen(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, true)
+        }
+        item(gpsRequired(), "Местоположение", "Курс автомобиля и компас Kia", locationPermissionGranted()) {
+            requestFeaturePermission(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        if (gpsRequired() && locationPermissionGranted()) {
+            item(true, "Местоположение в фоне", "Компас при свёрнутом приложении", backgroundLocationPermissionGranted()) {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    Toast.makeText(this, "В разделе «Местоположение» выберите доступ в любом режиме", Toast.LENGTH_LONG).show()
+                    openPermissionScreen(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
+                } else requestFeaturePermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            }
+        }
+        item(mediaListenerRequired(), "Доступ к уведомлениям плееров", "Название трека и исполнитель", notificationListenerEnabled()) {
+            openPermissionScreen(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, false)
+        }
+        item(bluetoothRequired(), "Bluetooth", "Состояние телефонного звонка", bluetoothPermissionGranted()) {
+            if (Build.VERSION.SDK_INT >= 31) requestFeaturePermission(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        addSettingsSubHeader(panel, "Дополнительно", null)
+        if (Build.VERSION.SDK_INT >= 33) {
+            item(true, "Уведомления Kia", "Состояние сервиса и обновления", notificationPermissionGranted()) {
+                requestFeaturePermission(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        item(true, "Ограничения батареи", "По желанию для работы в фоне", batteryOptimizationIgnored()) {
+            openPermissionScreen(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, true)
+        }
+        if (inactive.isNotEmpty()) {
+            addSettingsSubHeader(panel, "Для выключенных функций", null)
+            for ((name, purpose) in inactive) permissionRow(panel, name, purpose, "Не требуется", null)
         }
         root.addView(panel)
+        if (focusPermissionsAfterRender) {
+            focusPermissionsAfterRender = false
+            panel.post { if (panel.isAttachedToWindow) activeScrollView?.scrollTo(0, panel.top) }
+        }
     }
 
-    private fun permissionTile(title: String?, granted: Boolean, hint: String?): View {
-        val tile: LinearLayout = LinearLayout(this)
-        tile.setOrientation(LinearLayout.HORIZONTAL)
-        tile.setGravity(Gravity.CENTER_VERTICAL)
-        tile.setPadding(dp(12), dp(10), dp(12), dp(10))
-        tile.setBackground(settingsButtonBackground(granted))
+    private fun permissionStatusColumn(): LinearLayout.LayoutParams {
+        // Reserve the same column in every row. Keep enough room for wrapped labels on narrow screens.
+        val desired = (146 * resources.configuration.fontScale).toInt().coerceIn(118, 218)
+        val available = (screenWidthDp() - 60).coerceAtLeast(120)
+        return LinearLayout.LayoutParams(dp(minOf(desired, (available * .39f).toInt())), -2)
+    }
 
-        val texts: LinearLayout = LinearLayout(this)
-        texts.setOrientation(LinearLayout.VERTICAL)
-        val name: TextView = text(title, if (isCompact()) 13 else 15, MainActivity.COLOR_TEXT)
-        name.setTypeface(Typeface.DEFAULT_BOLD)
-        val state: TextView =
-            text(
-                (if (granted) "есть" else "нужно") + " · " + hint,
-                if (isCompact()) 11 else 12,
-                if (granted) MainActivity.COLOR_MUTED else MainActivity.COLOR_WARNING,
-            )
-        texts.addView(name)
-        texts.addView(state)
-        val textLp: LinearLayout.LayoutParams =
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        tile.addView(texts, textLp)
-        if (!granted) {
-            tile.setClickable(true)
-            tile.setFocusable(true)
-            tile.setOnClickListener({ v -> requestMissingPermissionsFromSettings() })
+    private fun permissionRow(panel: LinearLayout, title: String, purpose: String, status: String,
+        request: (() -> Unit)?): TextView {
+        val line = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(54)
+            setPadding(dp(6), dp(7), dp(6), dp(7))
         }
-        tile.setMinimumHeight(if (isCompact()) dp(58) else dp(66))
-        return tile
+        val labels = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, dp(12), 0)
+            addView(roleText(title, KiaTextRole.CARD, MainActivity.COLOR_TEXT))
+            addView(roleText(purpose, KiaTextRole.CAPTION, MainActivity.COLOR_MUTED))
+        }
+        line.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+        val state = roleText(status, KiaTextRole.BODY,
+            if (request == null) MainActivity.COLOR_MUTED else MainActivity.COLOR_ACCENT_BLUE).apply {
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            if (request != null) typeface = KiaTypography.medium
+        }
+        line.addView(state, permissionStatusColumn())
+        if (request != null) {
+            line.isFocusable = true
+            line.background = RippleDrawable(ColorStateList.valueOf(softColor(MainActivity.COLOR_ACCENT_BLUE, 42)),
+                ColorDrawable(Color.TRANSPARENT), null)
+            line.contentDescription = "$title. $purpose. $status"
+            line.setOnClickListener { request() }
+        }
+        panel.addView(line)
+        panel.addView(View(this).apply { setBackgroundColor(MainActivity.COLOR_SETTINGS_DIVIDER) },
+            LinearLayout.LayoutParams(-1, dp(1)))
+        return state
+    }
+
+    private fun requestFeaturePermission(vararg requested: String) {
+        val missing = requested.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) return
+        val prefs = getPreferences(MODE_PRIVATE)
+        val previous = missing.all { prefs.getBoolean("asked." + it, false) }
+        if (previous && missing.none { shouldShowRequestPermissionRationale(it) }) {
+            openPermissionScreen(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
+            return
+        }
+        prefs.edit().apply { missing.forEach { putBoolean("asked." + it, true) } }.apply()
+        KiaPopupPresenter.system(this)
+        requestPermissions(requested.toList().toTypedArray(), REQUEST_CONTEXT_PERMISSION)
+    }
+
+    private fun openPermissionScreen(action: String, appSpecific: Boolean) {
+        val intent = Intent(action)
+        if (appSpecific) intent.data = Uri.parse("package:" + packageName)
+        try { startActivity(intent) }
+        catch (_: android.content.ActivityNotFoundException) {
+            Toast.makeText(this, "Этот раздел недоступен на устройстве", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun addSection(
@@ -8220,6 +7972,7 @@ class MainActivity : Activity() {
         box.setMinimumHeight(if (isCompact()) dp(74) else dp(94))
         box.setClickable(true)
         box.setFocusable(true)
+        box.isSelected = selected
         box.setContentDescription(
             (title.toString() +
                 (if (hint == null || hint.isEmpty()) "" else ". " + hint) +
@@ -8234,8 +7987,7 @@ class MainActivity : Activity() {
         box.setOnClickListener(click)
 
         val header: LinearLayout = row()
-        val name: TextView = text(title, if (isCompact()) 16 else 18, Color.WHITE)
-        name.setTypeface(Typeface.DEFAULT_BOLD)
+        val name: TextView = roleText(title, KiaTextRole.CARD, Color.WHITE)
         name.setMaxLines(2)
         val nameLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -8243,15 +7995,18 @@ class MainActivity : Activity() {
         val check: TextView =
             text(
                 "выбрано",
-                if (isCompact()) 11 else 12,
+                KiaTextRole.BADGE.sp(isCompact()),
                 if (selected) MainActivity.COLOR_ACCENT_BLUE else MainActivity.COLOR_MUTED,
             )
+        check.tag = "kia-action-choice"
         check.setGravity(Gravity.CENTER)
-        check.setTypeface(Typeface.DEFAULT_BOLD)
-        check.setMinWidth(dp(58))
-        check.setVisibility(if (selected) View.VISIBLE else View.INVISIBLE)
+        KiaTypography.apply(check, KiaTextRole.BADGE, isCompact())
+        check.setPadding(dp(7), dp(2), dp(7), dp(2))
+        check.setBackground(round(softColor(MainActivity.COLOR_ACCENT_BLUE, 32), dp(6), Color.TRANSPARENT, 0))
+        check.setVisibility(if (selected) View.VISIBLE else View.GONE)
         header.addView(check)
-        val sub: TextView = text(hint, if (isCompact()) 12 else 14, MainActivity.COLOR_MUTED)
+        val sub: TextView = roleText(hint, KiaTextRole.CAPTION, MainActivity.COLOR_MUTED)
+        sub.tag = "kia-action-subtitle"
         sub.setMaxLines(2)
         box.addView(header)
         val subLp: LinearLayout.LayoutParams =
@@ -8276,68 +8031,15 @@ class MainActivity : Activity() {
     }
 
     private fun choiceAction(
-        title: String?,
-        hint: String?,
-        selected: Boolean,
-        action: Runnable,
-        views: kotlin.Array<View?>,
-        checks: kotlin.Array<TextView?>,
-        index: Int,
+        title: String?, hint: String?, selected: Boolean, onClick: Runnable,
+        views: Array<View?>? = null, checks: Array<TextView?>? = null, index: Int = -1,
     ): View {
-        val box: LinearLayout = LinearLayout(this)
-        box.setOrientation(LinearLayout.VERTICAL)
-        box.setGravity(Gravity.CENTER_VERTICAL)
-        box.setPadding(dp(16), dp(12), dp(16), dp(12))
-        box.setMinimumHeight(if (isCompact()) dp(74) else dp(94))
-        box.setClickable(true)
-        box.setFocusable(true)
-        box.setContentDescription(
-            (title.toString() +
-                (if (hint == null || hint.isEmpty()) "" else ". " + hint) +
-                (if (selected) ". Выбрано" else ""))
-        )
-        box.setBackground(settingsActionBackground(selected, MainActivity.COLOR_ACCENT_BLUE))
-        val click: View.OnClickListener =
-            View.OnClickListener { v ->
-                rememberScrollPosition()
-                action.run()
-            }
-        box.setOnClickListener(click)
-
-        val header: LinearLayout = row()
-        val name: TextView = text(title, if (isCompact()) 16 else 18, Color.WHITE)
-        name.setTypeface(Typeface.DEFAULT_BOLD)
-        name.setMaxLines(2)
-        val nameLp: LinearLayout.LayoutParams =
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        header.addView(name, nameLp)
-        val check: TextView =
-            text(
-                "выбрано",
-                if (isCompact()) 11 else 12,
-                if (selected) MainActivity.COLOR_ACCENT_BLUE else MainActivity.COLOR_MUTED,
-            )
-        check.setGravity(Gravity.CENTER)
-        check.setTypeface(Typeface.DEFAULT_BOLD)
-        check.setMinWidth(dp(58))
-        check.setVisibility(if (selected) View.VISIBLE else View.INVISIBLE)
-        header.addView(check)
-
-        val sub: TextView = text(hint, if (isCompact()) 12 else 14, MainActivity.COLOR_MUTED)
-        sub.setMaxLines(2)
-        box.addView(header)
-        val subLp: LinearLayout.LayoutParams =
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-        subLp.setMargins(0, dp(4), 0, 0)
-        box.addView(sub, subLp)
-        if (index >= 0 && index < views.size) {
-            views[index] = box
-            checks[index] = check
+        val tile = action(title, hint, MainActivity.COLOR_ACCENT_BLUE, selected, onClick)
+        if (views != null && checks != null && index in views.indices && index in checks.indices) {
+            views[index] = tile
+            checks[index] = tile.findViewWithTag("kia-action-choice")
         }
-        return box
+        return tile
     }
 
     private fun updateChoiceButtons(
@@ -8354,7 +8056,7 @@ class MainActivity : Activity() {
             check.setTextColor(
                 if (selected) MainActivity.COLOR_ACCENT_BLUE else MainActivity.COLOR_MUTED
             )
-            check.setVisibility(if (selected) View.VISIBLE else View.INVISIBLE)
+            check.setVisibility(if (selected) View.VISIBLE else View.GONE)
         }
     }
 
@@ -8381,9 +8083,8 @@ class MainActivity : Activity() {
 
         val texts: LinearLayout = LinearLayout(this)
         texts.setOrientation(LinearLayout.VERTICAL)
-        val name: TextView = text(title, if (isCompact()) 15 else 17, Color.WHITE)
-        name.setTypeface(Typeface.DEFAULT_BOLD)
-        val sub: TextView = text(hint, if (isCompact()) 12 else 13, MainActivity.COLOR_MUTED)
+        val name: TextView = roleText(title, KiaTextRole.CARD, Color.WHITE)
+        val sub: TextView = roleText(hint, KiaTextRole.CAPTION, MainActivity.COLOR_MUTED)
         texts.addView(name)
         texts.addView(sub)
         val textsLp: LinearLayout.LayoutParams =
@@ -8497,8 +8198,7 @@ class MainActivity : Activity() {
         panel.setLayoutParams(lp)
 
         val header: LinearLayout = row()
-        val label: TextView = text(title, if (isCompact()) 16 else 18, Color.WHITE)
-        label.setTypeface(Typeface.DEFAULT_BOLD)
+        val label: TextView = roleText(title, KiaTextRole.SECTION, Color.WHITE)
         val labelLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         header.addView(label, labelLp)
@@ -8526,8 +8226,7 @@ class MainActivity : Activity() {
         lp.setMargins(0, dp(10), 0, dp(2))
         panel.setLayoutParams(lp)
 
-        val label: TextView = text(title, 14, Color.WHITE)
-        label.setTypeface(Typeface.DEFAULT_BOLD)
+        val label: TextView = roleText(title, KiaTextRole.SECTION, Color.WHITE)
         panel.addView(label)
         val contentLp: LinearLayout.LayoutParams =
             LinearLayout.LayoutParams(
@@ -8543,8 +8242,8 @@ class MainActivity : Activity() {
         val panel: LinearLayout = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
         addSettingsPanelHeader(
             panel,
-            "SAS - парковочные линии",
-            "датчик угла руля; ratio меняет чувствительность смещения линий заднего хода",
+            "Угол руля и парковочные линии",
+            "Коэффициент SAS задаёт, насколько смещаются линии заднего хода при повороте руля.",
             MainActivity.COLOR_ACCENT_BLUE,
         )
 
@@ -8615,8 +8314,7 @@ class MainActivity : Activity() {
         val line: LinearLayout = LinearLayout(this)
         line.setOrientation(LinearLayout.VERTICAL)
         line.setPadding(0, dp(8), 0, 0)
-        val name: TextView = text(label, if (isCompact()) 13 else 14, MainActivity.COLOR_TEXT)
-        name.setTypeface(Typeface.DEFAULT_BOLD)
+        val name: TextView = roleText(label, KiaTextRole.CARD, MainActivity.COLOR_TEXT)
         line.addView(name)
 
         val input: EditText =
@@ -8961,39 +8659,6 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun updateTpmsSoundToggle() {
-        if (tpmsSoundToggle == null) return
-        val enabled: Boolean = AppSettings.tpmsSoundAlertsEnabled(this)
-        if (tpmsSoundToggle!!.isChecked() == enabled) return
-        tpmsSoundToggle!!.setOnCheckedChangeListener(null)
-        tpmsSoundToggle!!.setChecked(enabled)
-        tpmsSoundToggle!!.setOnCheckedChangeListener({ button: CompoundButton?, enabled: Boolean ->
-            this.toggleTpmsSoundAlerts(button, enabled)
-        })
-    }
-
-    private fun updateAutoStartToggle() {
-        if (autoStartToggle == null) return
-        val enabled: Boolean = AppSettings.autoStart(this)
-        if (autoStartToggle!!.isChecked() == enabled) return
-        autoStartToggle!!.setOnCheckedChangeListener(null)
-        autoStartToggle!!.setChecked(enabled)
-        autoStartToggle!!.setOnCheckedChangeListener({ button: CompoundButton?, enabled: Boolean ->
-            this.toggleAutoStart(button, enabled)
-        })
-    }
-
-    private fun updateMediaTabToggle() {
-        if (mediaTabToggle == null) return
-        val enabled: Boolean = AppSettings.mediaTabVisible(this)
-        if (mediaTabToggle!!.isChecked() == enabled) return
-        mediaTabToggle!!.setOnCheckedChangeListener(null)
-        mediaTabToggle!!.setChecked(enabled)
-        mediaTabToggle!!.setOnCheckedChangeListener({ button: CompoundButton?, enabled: Boolean ->
-            this.toggleMediaTab(button, enabled)
-        })
-    }
-
     private fun updateAmpInputs() {
         val state = StateStore.amp()
         if (ampSummary != null) {
@@ -9229,9 +8894,9 @@ class MainActivity : Activity() {
         return gradient(
             MainActivity.COLOR_SETTINGS_PANEL,
             Color.rgb(20, 28, 38),
-            softColor(settingsAccent(tint), 72),
+            softColor(settingsAccent(tint), 68),
             dp(1),
-            dp(12),
+            dp(16),
         )
     }
 
@@ -9243,9 +8908,9 @@ class MainActivity : Activity() {
         return gradient(
             MainActivity.COLOR_SETTINGS_PANEL_ALT,
             Color.rgb(23, 29, 38),
-            softColor(settingsAccent(tint), 52),
+            softColor(settingsAccent(tint), 40),
             dp(1),
-            dp(10),
+            dp(12),
         )
     }
 
@@ -9262,9 +8927,9 @@ class MainActivity : Activity() {
             gradient(
                 start,
                 end,
-                if (selected) softColor(accent, 78) else Color.TRANSPARENT,
-                if (selected) dp(1) else 0,
-                dp(10),
+                if (selected) softColor(accent, 170) else Color.rgb(47, 59, 73),
+                dp(1),
+                dp(12),
             )
         return RippleDrawable(ColorStateList.valueOf(softColor(accent, 88)), content, null)
     }
@@ -9747,6 +9412,13 @@ class MainActivity : Activity() {
         return "•"
     }
 
+    private fun roleText(value: String?, role: KiaTextRole, color: Int): TextView =
+        TextView(this).apply {
+            text = value
+            setTextColor(color)
+            KiaTypography.apply(this, role, isCompact())
+        }
+
     private fun text(value: String?, sp: Int, color: Int): TextView {
         val view: TextView = TextView(this)
         view.setText(value)
@@ -9758,125 +9430,6 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int): Int {
         return Math.round(value * getResources().getDisplayMetrics().density)
-    }
-
-    private fun requestRuntimePermissions() {
-        val missing: ArrayList<String?> = ArrayList()
-        if (
-            Build.VERSION.SDK_INT >= 33 &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                    PackageManager.PERMISSION_GRANTED
-        ) {
-            missing.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        if (
-            gpsRequired() &&
-                (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
-                    PackageManager.PERMISSION_GRANTED)
-        ) {
-            missing.add(Manifest.permission.ACCESS_FINE_LOCATION)
-            missing.add(Manifest.permission.ACCESS_COARSE_LOCATION)
-        }
-        if (
-            bluetoothRequired() &&
-                Build.VERSION.SDK_INT >= 31 &&
-                checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) !=
-                    PackageManager.PERMISSION_GRANTED
-        ) {
-            missing.add(Manifest.permission.BLUETOOTH_CONNECT)
-        }
-        AppSettings.setRuntimePermissionsRequested(this, true)
-        if (!missing.isEmpty()) {
-            requestPermissions(missing.toArray(arrayOfNulls<String>(0)), 10)
-            return
-        }
-        if (!requestBackgroundLocationPermission()) {
-            handler.postDelayed({ this.requestStartupSpecialPermissions() }, 900L)
-        }
-    }
-
-    private fun requestBackgroundLocationPermission(): Boolean {
-        if (!gpsRequired() || Build.VERSION.SDK_INT < 29) return false
-        if (
-            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
-                PackageManager.PERMISSION_GRANTED
-        )
-            return false
-        if (
-            checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
-                PackageManager.PERMISSION_GRANTED
-        )
-            return false
-        if (Build.VERSION.SDK_INT >= 30) return false
-        requestPermissions(arrayOf<String?>(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 11)
-        return true
-    }
-
-    private fun requestStartupSpecialPermissions() {
-        if (isFinishing() || specialPermissionWaiting) return
-        val intent = nextSpecialPermissionIntent()
-        if (intent == null) return
-        try {
-            specialPermissionWaiting = true
-            startActivity(intent)
-            AppLog.line(
-                this,
-                "Permissions: requested " + MainActivity.cleanAction(intent.getAction()),
-            )
-        } catch (e: Exception) {
-            specialPermissionWaiting = false
-            AppLog.line(this, "Permissions: request failed " + e.javaClass.getSimpleName())
-            handler.postDelayed({ this.requestStartupSpecialPermissions() }, 500L)
-        }
-    }
-
-    private fun nextSpecialPermissionIntent(): Intent? {
-        if (
-            overlayRequired() &&
-                Build.VERSION.SDK_INT >= 23 &&
-                !Settings.canDrawOverlays(this) &&
-                !askedOverlay
-        ) {
-            askedOverlay = true
-            val intent: Intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
-            intent.setData(Uri.parse("package:" + getPackageName()))
-            return intent
-        }
-        if (
-            gpsRequired() &&
-                Build.VERSION.SDK_INT >= 30 &&
-                !backgroundLocationPermissionGranted() &&
-                !askedBackgroundLocationSettings
-        ) {
-            askedBackgroundLocationSettings = true
-            Toast.makeText(
-                    this,
-                    "В разрешении «Местоположение» выберите «Разрешать всегда»",
-                    Toast.LENGTH_LONG,
-                )
-                .show()
-            val intent: Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-            intent.setData(Uri.parse("package:" + getPackageName()))
-            return intent
-        }
-        if (
-            AppSettings.autoStart(this) &&
-                !batteryOptimizationIgnored() &&
-                !askedBatteryOptimization
-        ) {
-            askedBatteryOptimization = true
-            val intent: Intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-            intent.setData(Uri.parse("package:" + getPackageName()))
-            AppSettings.setBatteryOptimizationRequested(this, true)
-            return intent
-        }
-        if (
-            mediaListenerRequired() && !notificationListenerEnabled() && !askedNotificationListener
-        ) {
-            askedNotificationListener = true
-            return Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-        }
-        return null
     }
 
     private fun batteryOptimizationIgnored(): Boolean {
@@ -9902,7 +9455,7 @@ class MainActivity : Activity() {
         private val COLOR_SETTINGS_DIVIDER: Int = Color.rgb(47, 58, 70)
         private val COLOR_SETTINGS_STROKE: Int = Color.rgb(49, 63, 78)
         private val COLOR_TEXT: Int = Color.rgb(246, 248, 252)
-        private val COLOR_MUTED: Int = Color.rgb(157, 172, 190)
+        private val COLOR_MUTED: Int = Color.rgb(177, 190, 205)
         private val COLOR_ACCENT: Int = Color.rgb(57, 211, 190)
         private val COLOR_ACCENT_BLUE: Int = Color.rgb(82, 156, 255)
         private val COLOR_WARNING: Int = Color.rgb(245, 176, 78)
@@ -9928,7 +9481,7 @@ class MainActivity : Activity() {
         private const val REQUEST_EXPORT_SETTINGS: Int = 43
         private const val REQUEST_IMPORT_SETTINGS: Int = 44
         private const val REQUEST_DIAGNOSTICS_FILE: Int = 45
-        private const val REQUEST_UPDATE_NOTIFICATIONS: Int = 46
+        private const val REQUEST_CONTEXT_PERMISSION: Int = 46
 
         private fun containsAny(value: String, vararg needles: String?): Boolean {
             for (needle: String? in needles) {
@@ -9966,17 +9519,6 @@ class MainActivity : Activity() {
 
         private fun yesNo(value: Boolean): String {
             return if (value) "ok" else "нет"
-        }
-
-        private fun mediaDelayText(delayMs: Int): String {
-            if (delayMs <= 0) return "без паузы"
-            if (delayMs < 1000) return delayMs.toString() + " мс"
-            return MainActivity.formatSeconds(delayMs) + " с"
-        }
-
-        private fun formatSeconds(delayMs: Int): String {
-            if (delayMs % 1000 == 0) return java.lang.String.valueOf(delayMs / 1000)
-            return String.format(Locale.US, "%.1f", delayMs / 1000f)
         }
 
         private fun pressureBarText(pressureKpa: Int): String {
@@ -10064,5 +9606,27 @@ class MainActivity : Activity() {
         private fun cleanAction(action: String?): String {
             return if (action == null) "special" else action.replace("android.settings.", "")
         }
+    }
+}
+
+/** Existing choices, including values imported from a previous settings backup. */
+internal object MediaButtonOptions {
+    private val source = listOf(0, 300, 600, 1000, 1500, 2000, 3000)
+    private val artist = listOf(0, 2500, 5000, 8000)
+
+    private fun next(options: List<Int>, current: Int) = options.firstOrNull { it > current } ?: options.first()
+
+    fun nextSource(current: Int) = next(source, current)
+    fun nextArtist(current: Int) = next(artist, current)
+    fun sourceChoices(current: Int) = (source + current).distinct().sorted()
+    fun nextFormat(current: Int) =
+        if (current == AppSettings.MEDIA_TEXT_TRACK_ONLY) AppSettings.MEDIA_TEXT_ARTIST_THEN_TRACK
+        else AppSettings.MEDIA_TEXT_TRACK_ONLY
+
+    fun time(ms: Int, artist: Boolean = false): String = when {
+        ms == 0 -> if (artist) "сразу трек" else "без паузы"
+        ms < 1000 || ms % 100 != 0 -> "$ms мс"
+        ms % 1000 == 0 -> "${ms/1000} с"
+        else -> "${ms/1000},${ms%1000/100} с"
     }
 }

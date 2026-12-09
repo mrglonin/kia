@@ -60,7 +60,7 @@ class RctaSoundPlayer(context: Context, liveWarning: Boolean) {
         }
         stopVoice()
         releaseVoiceOwnership()
-        if (style == AppSettings.RCTA_STYLE_TEYES) {
+        if (style == AppSettings.RCTA_STYLE_MODERN) {
             legacyPlayer = RctaSoundPlayer.release(legacyPlayer)
             // Original stereo WAVs contain a signal only in their named channel.
             // Both hazards play both files; a cleared side is released immediately.

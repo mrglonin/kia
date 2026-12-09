@@ -1,6 +1,6 @@
 package kia.app.protocol.adapter
 
-internal data class AdapterSessionInfo(val usbConnected: Boolean, val uid: String? = null, val firmware: String? = null)
+internal data class AdapterSessionInfo(val usbConnected: Boolean, val uid: String? = null, val firmware: String? = null, val lastRxElapsed: Long = 0L)
 
 /** Tracks identity replies from the current USB session, independently of cached UI state. */
 internal class AdapterInfoDiscoveryPolicy {

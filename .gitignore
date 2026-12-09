@@ -12,11 +12,15 @@ local.properties
 *.log
 *.tmp
 
-# Keep private signing keys out by default. The repo contains one intentionally
-# public Android debug keystore so users can rebuild the provided APK signature.
+# Never track private release signing material.
 *.jks
 *.keystore
-!signing/kia-debug-release.keystore
+*.p12
+*.pfx
+*.pk8
+*.key
+*.pass
+*.keychain-db
 
 release/
 logs/

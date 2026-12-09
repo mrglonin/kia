@@ -40,14 +40,14 @@ Use JDK 17 and an Android SDK with Platform 36 and Build Tools 37.0.0. Set `ANDR
 
 The APK is written to `app/build/outputs/apk/release/`.
 
-Release signing uses `../signing/kia-debug-release.keystore`.
+Public builds produce an unsigned APK. See the [release signing guide](../signing/README.md).
 
 Navigation decisions and adapter TX outcomes are written to the bounded rotating log at
 `/sdcard/Android/data/kia.app/files/navigation-logs/navigation.log`.
 
-## mVite integration in Kia 393
+## Direct mVite integration
 
-Kia owns the USB connection. The publisher-signed Kia service can query the current adapter ID and license state through a read-only provider. Received route messages stay in memory. The Android package, caller UID and publisher certificate are checked at the integration boundary. The settings dialog manages the separate service. Navigator versions and installation are managed inside that service. See the [publisher release catalog](../docs/mvite-publisher-release.md).
+Kia manages the navigator and the USB license state in the navigation settings. The publisher service is no longer required. Authenticated navigation inputs are accepted only in an active licensed adapter session with mVite selected. See the [integration guide](../docs/mvite-direct.md).
 
 ## Quick QA broadcast
 

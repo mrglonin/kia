@@ -10,6 +10,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.text.TextUtils
 import java.io.File
+import kia.app.update.mvite.MviteNavigatorCatalog
 import java.io.FileNotFoundException
 
 class UpdateApkProvider : ContentProvider() {
@@ -71,7 +72,10 @@ class UpdateApkProvider : ContentProvider() {
                 name.contains("..")
         )
             return null
-        if (name.matches(Regex("mvite-partner-[0-9a-f]{64}\\.apk"))) return File(File(context!!.cacheDir, MVITE_DIR), name)
+        if (MviteNavigatorCatalog.isVerifiedName(name)) {
+            if (uri.pathSegments.size != 1 || uri.authority != "${context!!.packageName}.updateprovider") return null
+            return File(File(context!!.cacheDir, MVITE_DIR), name)
+        }
         var root: File? = getContext()!!.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
         if (root == null) root = getContext()!!.getFilesDir()
         return File(File(root, UpdateApkProvider.DIR), name)
@@ -79,6 +83,6 @@ class UpdateApkProvider : ContentProvider() {
 
     companion object {
         const val DIR: String = "updates"
-        internal const val MVITE_DIR: String = "mvite-install"
+        internal const val MVITE_DIR: String = "mvite-navigator"
     }
 }

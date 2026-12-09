@@ -348,10 +348,7 @@ class NavigationOverlayController private constructor(context: Context) {
         }
         statusText!!.setText(
             NavigationOverlayController.styledOverlayDetails(
-                listOfNotNull(
-                    NavBroadcastReceiver.mviteDiagnostics(app!!),
-                    StateStore.navigation()!!.overlayDetails(),
-                ).joinToString("\n")
+                NavBroadcastReceiver.mviteDiagnostics(app!!) ?: StateStore.navigation()!!.overlayDetails()
             )
         )
         txText!!.setText(

@@ -1,13 +1,22 @@
 package kia.app.diagnostics
 
 import android.app.Activity
+import android.app.Dialog
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.view.Gravity
+import kia.app.ui.KiaDialog
+import kia.app.ui.KiaAlertBuilder
+import kia.app.ui.PopupPurpose
+import kia.app.R
 import android.app.AlertDialog
 import android.os.Handler
 import android.os.Looper
 import android.view.View
-import android.widget.ArrayAdapter
+import android.widget.RadioButton
 import android.widget.LinearLayout
-import android.widget.Spinner
 import android.widget.TextView
 import java.io.IOException
 import java.util.UUID
@@ -17,47 +26,81 @@ import java.util.concurrent.Executors
 internal class SupportReportDialog(private val activity: Activity) {
     private val topics = listOf("general" to "Общая диагностика", "media" to "Медиа",
         "nav" to "Навигация", "usb" to "USB и адаптер")
-    private var current: AlertDialog? = null
+    private var current: Dialog? = null
 
     fun dismiss() { current?.dismiss() }
 
-    fun show(initialTopic: String) {
+    fun show() {
         if (current?.isShowing == true) return
         pending?.let { showStatus(it); return }
-        val content = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = (20 * resources.displayMetrics.density).toInt()
-            setPadding(pad, pad / 2, pad, pad / 2)
+        val dialog = KiaDialog(activity, "Отчёт в поддержку", PopupPurpose.PRIVATE)
+        val choices = mutableListOf<RadioButton>()
+        var selectedTopic = topics.first().first
+        dialog.body.addView(dialog.label("Тема обращения", 16f, true, dialog.ink).apply { isAccessibilityHeading = true })
+        val cfg = activity.resources.configuration
+        val columns = if (cfg.screenWidthDp >= 510 && cfg.fontScale < 1.55f) 2 else 1
+        val tint = activity.getColor(R.color.kia_popup_tint)
+        val soft = activity.getColor(R.color.kia_popup_soft)
+        val line = activity.getColor(R.color.kia_popup_line)
+        val ripple = activity.getColor(R.color.kia_popup_ripple)
+        val radioTint = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(dialog.accent, dialog.muted))
+        fun refresh() {
+            choices.forEach { item ->
+                val selected = item.tag == selectedTopic
+                item.isChecked = selected
+                item.setTextColor(if (selected) dialog.accent else dialog.ink)
+                val frame = GradientDrawable().apply {
+                    setColor(if (selected) tint else soft)
+                    cornerRadius = dialog.dp(12).toFloat()
+                    setStroke(dialog.dp(1), if (selected) dialog.accent else line)
+                }
+                item.background = RippleDrawable(ColorStateList.valueOf(ripple), frame, null)
+            }
         }
-        content.addView(TextView(activity).apply {
-            text = "Поддержка на glonin.kz получит UID и версию прошивки подключённого адаптера, версии Kia и Android, состояние USB, медиа и навигации и технические события по выбранной теме. Без адаптера UID не передаётся."
-        })
-        val choice = Spinner(activity).apply {
-            contentDescription = "Тема отчёта"
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, topics.map { it.second })
-            setSelection(topics.indexOfFirst { it.first == initialTopic }.coerceAtLeast(0))
+        for (pair in topics.chunked(columns)) {
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            pair.forEachIndexed { index, (token, title) ->
+                val radio = RadioButton(activity).apply {
+                    text = title
+                    tag = token
+                    textSize = 15f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    minHeight = dialog.dp(50)
+                    minWidth = 0
+                    buttonTintList = radioTint
+                    gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                    setPaddingRelative(dialog.dp(8), dialog.dp(6), dialog.dp(8), dialog.dp(6))
+                    setOnClickListener { selectedTopic = token; refresh() }
+                }
+                choices.add(radio)
+                row.addView(radio, LinearLayout.LayoutParams(0, -1, 1f).apply {
+                    if (index > 0) marginStart = dialog.dp(8)
+                })
+            }
+            dialog.body.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dialog.dp(8) })
         }
-        content.addView(choice)
-        val dialog = AlertDialog.Builder(activity).setTitle("Отчёт в поддержку").setView(content)
-            .setNegativeButton("Отмена", null).setPositiveButton("Отправить", null).create()
+        refresh()
+        dialog.note("На glonin.kz будут отправлены версии Kia и Android, состояние USB, медиа и навигации и технические события по выбранной теме. ID и прошивка адаптера попадут в отчёт только при подключении.", 14)
+        var submitted = false
+        dialog.action("Отправить") {
+            if (!submitted) {
+                submitted = true
+                val draft = pending ?: Draft(UUID.randomUUID().toString(), selectedTopic)
+                val fresh = pending == null
+                pending = draft
+                dialog.dismiss()
+                showStatus(draft)
+                if (fresh) submit(draft)
+            }
+        }
         current = dialog
         dialog.setOnDismissListener { if (current === dialog) current = null }
         dialog.show()
-        val send = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-        send.setOnClickListener {
-            if (!send.isEnabled) return@setOnClickListener
-            send.isEnabled = false
-            val draft = pending ?: Draft(UUID.randomUUID().toString(), topics[choice.selectedItemPosition].first)
-            val fresh = pending == null
-            pending = draft
-            dialog.dismiss()
-            showStatus(draft)
-            if (fresh) submit(draft)
-        }
     }
 
     private fun showStatus(draft: Draft) {
-        val dialog = AlertDialog.Builder(activity).setTitle("Отчёт в поддержку").setMessage("Подготовка…")
+        val dialog = KiaAlertBuilder(activity, PopupPurpose.PRIVATE).setTitle("Отчёт в поддержку").setMessage("Подготовка…")
             .setPositiveButton("Повторить", null).setNegativeButton("Закрыть", null)
             .setNeutralButton("Удалить черновик", null).create()
         current = dialog

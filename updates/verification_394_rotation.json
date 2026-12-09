@@ -1,0 +1,86 @@
+{
+  "release": "23.40-sunroof",
+  "versionCode": 394,
+  "package": "kia.app",
+  "testedOn": "2026-12-09",
+  "apkSha256": "c10f5cd3d4ba4483721667cf9dd76f3ab9aaaea6f05b664278e54e18d3cf7077",
+  "previous393ApkSha256": "90f6cef2b8f18b33753a32c4daf98599008bb150b6abd24fb3af6a0af3a825af",
+  "currentSignerSha256": "6742cd754c4a79b18fd59678d6aa0940aef7f7fdab1655a83bcc835b94fc3df1",
+  "previousSignerSha256": "72631978082200032bd33700f86195786e63a5ddb43166d186baa934c0942ca7",
+  "cases": [
+    {
+      "androidApi": 29,
+      "test": "install 393 then update to 394",
+      "coldStartPassed": true,
+      "androidCurrentSignerMatchesRelease": true,
+      "androidReportsPreviousCertInLineage": true,
+      "preserved": [
+        "package UID",
+        "first installation timestamp",
+        "test marker in app data directory",
+        "runtime permission",
+        "media profile"
+      ],
+      "navigationPreference": {
+        "before": "Auto",
+        "after": "Yandex",
+        "beforeStoredInteger": 0,
+        "afterStoredInteger": 1,
+        "settingsSchemaBefore": 55,
+        "settingsSchemaAfter": 57
+      },
+      "settingsFixture": "The original 393 activity crashes on API 29 before its settings screen opens. Auto was selected in the original 393 UI on API 33. That exact preferences file was copied into the 393 test installation on API 29 before the ordinary in-place update.",
+      "legacyYandex710AndroidDeliveredSenderEvent": true,
+      "legacyYandex710EventAcceptedByApp": true,
+      "testedApkSha256": "43b9bd4676f75dd0f6816e20d45f8b6a3f1d4dcb3ae50e7aff8e6923304a5053",
+      "verifiedInstalledApkMatchesReportedHash": true,
+      "verifiedOnFinalReleaseApk": false
+    },
+    {
+      "androidApi": 33,
+      "test": "install 393 then update to 394",
+      "coldStartPassed": true,
+      "androidCurrentSignerMatchesRelease": true,
+      "androidReportsPreviousCertInLineage": true,
+      "preserved": [
+        "package UID",
+        "first installation timestamp",
+        "test marker in app data directory",
+        "runtime permission",
+        "media profile",
+        "enabled TEYES TPMS widget setting"
+      ],
+      "navigationPreference": {
+        "before": "2GIS",
+        "after": "2GIS",
+        "beforeStoredInteger": 2,
+        "afterStoredInteger": 2,
+        "settingsSchemaBefore": 55,
+        "settingsSchemaAfter": 57
+      },
+      "legacyDisabledAutostartPreferenceRemoved": true,
+      "settingsFixture": "2GIS, the TEYES widget and the old disabled startup switch were selected in the original 393 interface on this Android installation. Media profile 3 came from an original 393 settings file.",
+      "legacyYandex710AndroidDeliveredSenderEvent": true,
+      "legacyYandex710EventAcceptedByApp": false,
+      "androidForegroundServiceStartedAfterEmulatorRebootWithoutOpeningKia": true,
+      "legacyYandexIgnoredWith2GISSelected": true,
+      "testedApkSha256": "c10f5cd3d4ba4483721667cf9dd76f3ab9aaaea6f05b664278e54e18d3cf7077",
+      "verifiedInstalledApkMatchesReportedHash": true,
+      "verifiedOnFinalReleaseApk": true
+    },
+    {
+      "androidApi": 29,
+      "test": "clean install 394",
+      "coldStartPassed": true,
+      "androidCurrentSignerMatchesRelease": true,
+      "androidReportsPreviousCertInLineage": true,
+      "testedApkSha256": "43b9bd4676f75dd0f6816e20d45f8b6a3f1d4dcb3ae50e7aff8e6923304a5053",
+      "verifiedInstalledApkMatchesReportedHash": true,
+      "verifiedOnFinalReleaseApk": false
+    }
+  ],
+  "scope": "Android 13 (API 33) was tested on the exact release APK. The Android 10 (API 29) in-place update, clean install, cold launch and legacy sender test used an earlier candidate of the same version, identified separately in each case. Its embedded certificate lineage is byte-identical to the final APK. APK signature and rotation verification at minSdk 29 was performed on the final file; runtime behavior on API 29 was not re-tested on those exact bytes. Real legacy navigator callbacks do not demonstrate a live route. These emulator tests do not cover physical USB, cluster output or active mVite publisher authorization.",
+  "android10CandidateApkSha256": "43b9bd4676f75dd0f6816e20d45f8b6a3f1d4dcb3ae50e7aff8e6923304a5053",
+  "embeddedSigningLineageSha256": "64cddbbb8c48a1c3e52b164eb02e5a109df41f962a7c7848de6debe1e3716c0a",
+  "identicalEmbeddedLineageAcrossBothApks": true
+}

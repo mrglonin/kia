@@ -263,7 +263,8 @@ class SunroofOverlayController private constructor(context: Context) {
 
     private fun applyOnMain() {
         if (!running) return
-        val enabled: Boolean = AppSettings.sunroofOverlayEnabled(app)
+        val options = AppSettings.sunroofOptions(app)
+        val enabled: Boolean = options.enabled
         if (realSnapshotTaken && lastEnabled && !enabled) cancelDemo()
         lastEnabled = enabled
         if (enabled && !observerRunning) {
@@ -312,7 +313,7 @@ class SunroofOverlayController private constructor(context: Context) {
             policy.update(
                 Input(
                     enabled,
-                    AppSettings.sunroofParkingWarningEnabled(app),
+                    options.parking,
                     connected,
                     epoch,
                     vehicle.sunroofKnown,
@@ -348,8 +349,8 @@ class SunroofOverlayController private constructor(context: Context) {
                 // CC4PRO delivers ACC OFF and cmd8 sleep almost together. Hide the window
                 // without truncating the finite warning, including sleep-before-ACC order.
                 hideWindow()
-                sound.setEnabled(true)
-                playDecisionAudio(real, false)
+                sound.setEnabled(options.plays(real.kind))
+                if (options.plays(real.kind)) playDecisionAudio(real, false)
             } else {
                 hide()
             }
@@ -419,7 +420,8 @@ class SunroofOverlayController private constructor(context: Context) {
                     (if (next.kind == kia.app.sunroof.SunroofAlertPolicy.Kind.PARKING_WARNING)
                         " · предупреждение"
                     else ""))
-        if (next.kind == kia.app.sunroof.SunroofAlertPolicy.Kind.NONE) {
+        if (!options.shows(next.kind)) {
+            finishUnavailableTransient(next, demo != null)
             hide()
             reportDecision("none", next, enabled, connected, epoch, vehicle)
             return
@@ -595,7 +597,7 @@ class SunroofOverlayController private constructor(context: Context) {
     ) {
         val warning: Boolean =
             decision.kind == kia.app.sunroof.SunroofAlertPolicy.Kind.PARKING_WARNING
-        val allowAudio: Boolean = warning || AppSettings.sunroofTransitionSoundEnabled(app)
+        val allowAudio = AppSettings.sunroofOptions(app).plays(decision.kind)
         sound.setEnabled(allowAudio)
         if (!showWindow) removeOverlay()
         val preserveWarningAudio: Boolean =

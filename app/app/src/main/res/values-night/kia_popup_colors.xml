@@ -1,0 +1,11 @@
+<resources>
+    <color name="kia_popup_surface">#19212A</color>
+    <color name="kia_popup_line">#394651</color>
+    <color name="kia_popup_soft">#232F39</color>
+    <color name="kia_popup_ink">#F2F6F7</color>
+    <color name="kia_popup_muted">#B6C5CB</color>
+    <color name="kia_popup_accent">#76D9CA</color>
+    <color name="kia_popup_accent_ink">#082A27</color>
+    <color name="kia_popup_tint">#203E3F</color>
+    <color name="kia_popup_ripple">#28FFFFFF</color>
+</resources>

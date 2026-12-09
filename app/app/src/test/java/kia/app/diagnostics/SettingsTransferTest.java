@@ -13,7 +13,20 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 
 public final class SettingsTransferTest {
-    private static final int CURRENT_SCHEMA = 55;
+    private static final int CURRENT_SCHEMA = 57;
+
+    @Test
+    public void oldRctaStyleMapsToArrowsAndModernSelectionSurvivesImport() {
+        for (int style : new int[]{0, 1, 2, 3, 99}) {
+            Map<String, Object> app = new LinkedHashMap<>();
+            app.put("schema", 55);
+            app.put("rcta_style", style);
+            SettingsTransfer.ValidatedImport result = SettingsTransfer.validatePreferenceMaps(files(app, null), CURRENT_SCHEMA);
+            assertEquals(style == 3 ? 3 : 2, result.files.get("Kia").get("rcta_style"));
+            assertEquals(style == 3 ? 3 : 2, kia.app.core.settings.AppSettings.normalizeRctaStyle(style));
+        }
+        assertInvalidAppValue("rcta_style", "1");
+    }
 
     @Test
     public void speedLimitModeTransfersBothChoicesAndRequiresBoolean() {
@@ -55,6 +68,19 @@ public final class SettingsTransferTest {
                 files(app, null), CURRENT_SCHEMA);
         assertEquals(app, result.files.get("Kia"));
         assertInvalidAppValue("sunroof_overlay", "true");
+    }
+
+    @Test
+    public void oldBackupsCannotDisableStartup() {
+        Map<String, Object> app = new LinkedHashMap<>();
+        app.put("auto_start", false);
+        app.put("media_tab_visible", false);
+        app.put("expert_mode", true);
+        SettingsTransfer.ValidatedImport result = SettingsTransfer.validatePreferenceMaps(files(app, null), CURRENT_SCHEMA);
+        assertFalse(result.files.get("Kia").containsKey("auto_start"));
+        assertFalse(result.files.get("Kia").containsKey("media_tab_visible"));
+        assertEquals(Boolean.TRUE, result.files.get("Kia").get("expert_mode"));
+        assertInvalidAppValue("auto_start", "false");
     }
 
     @Test
@@ -159,6 +185,26 @@ public final class SettingsTransferTest {
         assertThrows(IllegalArgumentException.class,
                 () -> SettingsTransfer.validatePreferenceMaps(
                         files(app, null), CURRENT_SCHEMA));
+    }
+
+    @Test
+    public void tpmsMasterGovernsBothOutputsForEveryLegacyBackup() {
+        for (boolean master : new boolean[]{false, true}) {
+            for (boolean oldSound : new boolean[]{false, true}) {
+                Map<String, Object> values = new LinkedHashMap<>();
+                values.put("tpms_alerts", master);
+                values.put("tpms_sound_alerts", oldSound);
+                SettingsTransfer.ValidatedImport plan = SettingsTransfer.validatePreferenceMaps(files(values, null), CURRENT_SCHEMA);
+                assertEquals(1, plan.entries);
+                assertEquals(master, plan.files.get("Kia").get("tpms_alerts"));
+                assertFalse(plan.files.get("Kia").containsKey("tpms_sound_alerts"));
+            }
+        }
+        Map<String, Object> soundOnly = new LinkedHashMap<>();
+        soundOnly.put("tpms_sound_alerts", false);
+        assertEquals(0, SettingsTransfer.validatePreferenceMaps(files(soundOnly, null), CURRENT_SCHEMA).entries);
+        soundOnly.put("tpms_sound_alerts", "false");
+        assertThrows(IllegalArgumentException.class, () -> SettingsTransfer.validatePreferenceMaps(files(soundOnly, null), CURRENT_SCHEMA));
     }
 
     private static Map<String, Map<String, ?>> files(

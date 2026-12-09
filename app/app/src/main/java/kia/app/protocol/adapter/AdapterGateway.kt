@@ -49,7 +49,8 @@ class AdapterGateway private constructor(context: Context) {
     // Snapshot port readiness and the session that supplied the replies at a single point in time.
     private fun sessionInfo(): AdapterSessionInfo = synchronized(transport) {
         val epoch = transport.readyEpoch()
-        if (exclusiveUpdateMode) AdapterSessionInfo(epoch > 0L) else infoDiscovery.snapshot(epoch)
+        val identity = if (exclusiveUpdateMode) AdapterSessionInfo(epoch > 0L) else infoDiscovery.snapshot(epoch)
+        identity.copy(lastRxElapsed = if (epoch > 0L) transport.lastRxAtElapsedRealtime() else 0L)
     }
 
     fun usbReady(): Boolean {

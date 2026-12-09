@@ -19,6 +19,7 @@ class NavigatorInstallResultReceiver : BroadcastReceiver() {
             val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
             if (confirm != null) {
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                UpdateOverlayController.suppressForSystemTransition(context)
                 context.startActivity(confirm)
             }
             StateStore.updateUpdates(

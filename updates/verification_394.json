@@ -1,0 +1,53 @@
+{
+  "release": "23.40-sunroof",
+  "versionCode": 394,
+  "package": "kia.app",
+  "date": "2026-12-09",
+  "fileSha256": "c10f5cd3d4ba4483721667cf9dd76f3ab9aaaea6f05b664278e54e18d3cf7077",
+  "bytes": 8883308,
+  "currentCertificateSha256": "6742cd754c4a79b18fd59678d6aa0940aef7f7fdab1655a83bcc835b94fc3df1",
+  "officialBuildTests": {
+    "tests": 593,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "officialLint": {
+    "Warning": 117,
+    "Hint": 28
+  },
+  "publicSourceBuildTests": {
+    "tests": 584,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "publicLint": {
+    "Warning": 117,
+    "Hint": 28
+  },
+  "zipCrcPassed": true,
+  "zipalign16kPassed": true,
+  "apksignerVerifiedApis": [
+    29,
+    30,
+    32,
+    33,
+    34,
+    35,
+    36
+  ],
+  "xiaomiAndroidApi": 36,
+  "xiaomiInstalledHashVerified": true,
+  "xiaomiPrior393DataAndGrantsPreserved": true,
+  "physicalNavigatorUnchanged": true,
+  "supportReport": "One no-adapter report from the Kia 394 emulator received a matching receipt from the support server.",
+  "cloudNavigatorInstallation": "Verified separately with reference mVite 1.4-i using the Android system installer on an emulator. Installed navigator already matched the reference on Xiaomi.",
+  "androidMigrationCases": "verification_394_rotation.json",
+  "overlayChecks": "verification_394_overlay.json",
+  "limitations": [
+    "No licensed USB adapter was connected for this test.",
+    "The publisher has not added kia.app to the distributed navigator used for these checks.",
+    "Live route reception from an allowlisted production navigator and output on a physical instrument cluster were not tested."
+  ]
+}

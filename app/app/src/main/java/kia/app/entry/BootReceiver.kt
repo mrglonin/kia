@@ -27,7 +27,6 @@ class BootReceiver : BroadcastReceiver() {
         ) {
             UpdateRuntimeStore.resetPostedNotification(context)
         }
-        if (!AppSettings.autoStart(context)) return
         AppService.start(context)
     }
 

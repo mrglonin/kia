@@ -1,0 +1,14 @@
+<resources>
+    <style name="KiaAlertTheme" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/kia_popup_frame</item>
+        <item name="android:backgroundDimAmount">0.54</item>
+        <item name="android:colorAccent">@color/kia_popup_accent</item>
+        <item name="android:colorBackground">@color/kia_popup_surface</item>
+        <item name="android:textColorPrimary">@color/kia_popup_ink</item>
+        <item name="android:textColorSecondary">@color/kia_popup_muted</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:windowMinWidthMajor">42%</item>
+        <item name="android:windowMinWidthMinor">88%</item>
+        <item name="android:buttonBarButtonStyle">@style/KiaPopupButton</item>
+    </style>
+</resources>

@@ -1,18 +1,8 @@
 package kia.app.navigation.capture
 
-/**
- * Deterministic route-owner state machine. Time is supplied by the caller, which keeps the class
- * free of Android dependencies and makes complete ingress sequences unit-testable.
- */
-class NavigationSourceArbitrator(ownerFreshMs: Long) {
-    private val ownerFreshMs: Long
+/** Tracks the route owner for the explicitly selected navigator. */
+class NavigationSourceArbitrator {
     private var ownerSource: Int = NavigationSourcePolicy.SOURCE_NONE
-    private var ownerObservedAt: Long = NavigationSourceArbitrator.NO_OBSERVATION
-
-    init {
-        require(ownerFreshMs > 0L) { "ownerFreshMs must be positive" }
-        this.ownerFreshMs = ownerFreshMs
-    }
 
     @kotlin.jvm.Synchronized
     fun accept(
@@ -20,29 +10,19 @@ class NavigationSourceArbitrator(ownerFreshMs: Long) {
         selectedMode: Int,
         incomingSource: Int,
         event: Int,
-        nowMs: Long,
     ): kia.app.navigation.capture.NavigationSourceArbitrator.Result {
-        val safeNow: Long = Math.max(0L, nowMs)
-        val ownerFresh: Boolean =
-            ownerSource != NavigationSourcePolicy.SOURCE_NONE &&
-                ownerObservedAt != NavigationSourceArbitrator.NO_OBSERVATION &&
-                (safeNow < ownerObservedAt || safeNow - ownerObservedAt <= ownerFreshMs)
         val previousOwner: Int = ownerSource
         val decision: Int =
             NavigationSourcePolicy.decide(
                 navigationEnabled,
                 selectedMode,
-                ownerSource,
-                ownerFresh,
                 incomingSource,
                 event,
             )
         if (decision == NavigationSourcePolicy.DECISION_ALLOW_CLAIM) {
             ownerSource = incomingSource
-            ownerObservedAt = safeNow
         } else if (decision == NavigationSourcePolicy.DECISION_ALLOW_RELEASE) {
             ownerSource = NavigationSourcePolicy.SOURCE_NONE
-            ownerObservedAt = NavigationSourceArbitrator.NO_OBSERVATION
         }
         val accepted: Boolean =
             decision == NavigationSourcePolicy.DECISION_ALLOW ||
@@ -61,13 +41,12 @@ class NavigationSourceArbitrator(ownerFreshMs: Long) {
     }
 
     @kotlin.jvm.Synchronized
-    fun seed(source: Int, nowMs: Long) {
+    fun seed(source: Int) {
         if (!NavigationSourcePolicy.validSource(source)) {
             reset()
             return
         }
         ownerSource = source
-        ownerObservedAt = Math.max(0L, nowMs)
     }
 
     @kotlin.jvm.Synchronized
@@ -79,7 +58,6 @@ class NavigationSourceArbitrator(ownerFreshMs: Long) {
     @kotlin.jvm.Synchronized
     fun reset() {
         ownerSource = NavigationSourcePolicy.SOURCE_NONE
-        ownerObservedAt = NavigationSourceArbitrator.NO_OBSERVATION
     }
 
     @kotlin.jvm.Synchronized
@@ -114,7 +92,4 @@ class NavigationSourceArbitrator(ownerFreshMs: Long) {
         }
     }
 
-    companion object {
-        private val NO_OBSERVATION: Long = -1L
-    }
 }

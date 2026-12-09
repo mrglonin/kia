@@ -16,7 +16,7 @@ object AppSettings {
     private const val KEY_SUNROOF_PARKING_WARNING: String = "sunroof_parking_warning"
     private const val KEY_SUNROOF_SOUND: String = "sunroof_sound"
     private const val KEY_SUNROOF_TRANSITION_SOUND: String = "sunroof_transition_sound"
-    private const val KEY_AUTO_START: String = "auto_start"
+    internal const val OBSOLETE_AUTO_START_KEY: String = "auto_start"
     private const val KEY_MEDIA: String = "media_enabled"
     private const val KEY_MEDIA_PROFILE: String = "media_profile"
     private const val KEY_MEDIA_PROFILE_CONFIGURED: String = "media_profile_configured"
@@ -53,7 +53,7 @@ object AppSettings {
     private const val KEY_CANBUS_DEBUG_VISIBLE: String = "canbus_debug_visible"
     private const val KEY_SAS_RATIO: String = "sas_ratio"
     private const val KEY_TPMS_ALERTS: String = "tpms_alerts"
-    private const val KEY_TPMS_SOUND_ALERTS: String = "tpms_sound_alerts"
+    internal const val OBSOLETE_TPMS_SOUND_KEY: String = "tpms_sound_alerts"
     private const val KEY_TEYES_TPMS_WIDGET_FORWARD: String = "teyes_tpms_widget_forward_enabled"
     private const val KEY_TPMS_LOW_PRESSURE: String = "tpms_low_pressure"
     private const val KEY_TPMS_HIGH_PRESSURE: String = "tpms_high_pressure"
@@ -62,7 +62,7 @@ object AppSettings {
     private const val KEY_RCTA_OVERLAY: String = "rcta_overlay"
     private const val KEY_RCTA_SOUND: String = "rcta_sound"
     private const val KEY_RCTA_SOUND_MODE: String = "rcta_sound_mode"
-    private const val KEY_RCTA_STYLE: String = "rcta_style"
+    internal const val KEY_RCTA_STYLE: String = "rcta_style"
     private const val KEY_RCTA_COLOR: String = "rcta_color"
     private const val KEY_RCTA_BG_ALPHA: String = "rcta_bg_alpha"
     private const val KEY_RCTA_ARROW_COUNT: String = "rcta_arrow_count"
@@ -81,7 +81,7 @@ object AppSettings {
     private const val KEY_USB_PERMISSION_KEY: String = "usb_permission_key"
     private const val KEY_USB_PERMISSION_REQUEST_AT: String = "usb_permission_request_at"
     private const val KEY_BATTERY_OPTIMIZATION_REQUESTED: String = "battery_optimization_requested"
-    private const val KEY_MEDIA_TAB_VISIBLE: String = "media_tab_visible"
+    const val OBSOLETE_MEDIA_TAB_VISIBLE: String = "media_tab_visible"
     internal const val KEY_EXPERT_MODE: String = "expert_mode"
     private const val KEY_LAST_UPDATE_CHECK_AT: String = "last_update_check_at"
     private const val KEY_LAST_APP_UPDATE_CHECK_AT: String = "last_app_update_check_at"
@@ -105,7 +105,7 @@ object AppSettings {
     const val CALL_SOURCE_FM: Int = 5
     const val CANBUS_TEMP_OUTSIDE: Int = 0
     const val CANBUS_TEMP_ENGINE: Int = 1
-    const val NAV_SOURCE_AUTO: Int = 0
+    private const val LEGACY_NAV_SOURCE_AUTO: Int = 0
     const val NAV_SOURCE_YANDEX: Int = 1
     const val NAV_SOURCE_2GIS: Int = 2
     const val NAV_SOURCE_MVITE: Int = 3
@@ -115,9 +115,8 @@ object AppSettings {
     const val FIRMWARE_SOURCE_BUNDLED_03: Int = 1
     const val FIRMWARE_SOURCE_BUNDLED_02: Int = 2
     const val FIRMWARE_SOURCE_BUNDLED_04: Int = 3
-    const val RCTA_STYLE_TYPE_1: Int = 1
-    const val RCTA_STYLE_TYPE_2: Int = 2
-    const val RCTA_STYLE_TEYES: Int = 3
+    const val RCTA_STYLE_CLASSIC: Int = 2
+    const val RCTA_STYLE_MODERN: Int = 3
     const val RCTA_SOUND_TONE: Int = 0
     const val RCTA_SOUND_VOICE: Int = 1
     const val RCTA_COLOR_AMBER: Int = -0x3bc5
@@ -130,7 +129,7 @@ object AppSettings {
     const val RCTA_ARROW_COUNT_MIN: Int = 3
     const val RCTA_ARROW_COUNT_MAX: Int = 6
     const val RCTA_ARROW_COUNT_DEFAULT: Int = AppSettings.RCTA_ARROW_COUNT_MIN
-    private const val SCHEMA: Int = 55
+    private const val SCHEMA: Int = 57
     const val MEDIA_SOURCE_DELAY_MIN_MS: Int = 0
     const val MEDIA_SOURCE_DELAY_MAX_MS: Int = 3000
     const val MEDIA_ANDROID_SOURCE_DELAY_DEFAULT_MS: Int = 300
@@ -156,12 +155,17 @@ object AppSettings {
     @JvmStatic
     fun applyDefaults(context: Context) {
         val prefs = AppSettings.prefs(context)
+        // Startup belongs to the Android receiver/service lifecycle in every installation.
+        if (prefs.contains(OBSOLETE_AUTO_START_KEY) || prefs.contains(OBSOLETE_MEDIA_TAB_VISIBLE)) {
+            prefs.edit().remove(OBSOLETE_AUTO_START_KEY).remove(OBSOLETE_MEDIA_TAB_VISIBLE).apply()
+        }
+        // The previous alert master is authoritative, even when an old backup stored a different sound switch.
+        if (prefs.contains(OBSOLETE_TPMS_SOUND_KEY)) prefs.edit().remove(OBSOLETE_TPMS_SOUND_KEY).apply()
         val schema: Int = prefs.getInt(AppSettings.KEY_SCHEMA, 0)
         if (schema >= AppSettings.SCHEMA) return
         val edit = prefs.edit()
         if (schema == 0) {
             edit!!
-                .putBoolean(AppSettings.KEY_AUTO_START, true)
                 .putBoolean(AppSettings.KEY_MEDIA, true)
                 .putInt(AppSettings.KEY_MEDIA_PROFILE, AppSettings.MEDIA_PROFILE_TEYES)
                 .putBoolean(AppSettings.KEY_MEDIA_PROFILE_CONFIGURED, false)
@@ -205,15 +209,14 @@ object AppSettings {
                 .putBoolean(AppSettings.KEY_AMP, false)
                 .putBoolean(AppSettings.KEY_CANBUS_DEBUG_VISIBLE, false)
                 .putInt(AppSettings.KEY_SAS_RATIO, AppSettings.DEFAULT_SAS_RATIO)
-                .putBoolean(AppSettings.KEY_TPMS_ALERTS, true)
-                .putBoolean(AppSettings.KEY_TPMS_SOUND_ALERTS, true)
+                .putBoolean(AppSettings.KEY_TPMS_ALERTS, prefs.getBoolean(AppSettings.KEY_TPMS_ALERTS, true))
                 .putInt(AppSettings.KEY_TPMS_LOW_PRESSURE, AppSettings.DEFAULT_TPMS_LOW_PRESSURE)
                 .putInt(AppSettings.KEY_TPMS_HIGH_PRESSURE, AppSettings.DEFAULT_TPMS_HIGH_PRESSURE)
                 .putInt(AppSettings.KEY_TPMS_LOW_TEMP, AppSettings.DEFAULT_TPMS_LOW_TEMP)
                 .putInt(AppSettings.KEY_TPMS_HIGH_TEMP, AppSettings.DEFAULT_TPMS_HIGH_TEMP)
                 .putBoolean(AppSettings.KEY_RCTA_OVERLAY, true)
                 .putBoolean(AppSettings.KEY_RCTA_SOUND, true)
-                .putInt(AppSettings.KEY_RCTA_STYLE, AppSettings.RCTA_STYLE_TYPE_2)
+                .putInt(AppSettings.KEY_RCTA_STYLE, AppSettings.RCTA_STYLE_CLASSIC)
                 .putInt(AppSettings.KEY_RCTA_COLOR, AppSettings.RCTA_COLOR_RED)
                 .putInt(AppSettings.KEY_RCTA_BG_ALPHA, AppSettings.RCTA_BACKGROUND_ALPHA_DEFAULT)
                 .putInt(AppSettings.KEY_RCTA_ARROW_COUNT, AppSettings.RCTA_ARROW_COUNT_DEFAULT)
@@ -261,8 +264,8 @@ object AppSettings {
                 edit!!.putInt(AppSettings.KEY_NAV_SOURCE_MODE, AppSettings.NAV_SOURCE_YANDEX)
             } else if (
                 schema < 46 &&
-                    prefs.getInt(AppSettings.KEY_NAV_SOURCE_MODE, AppSettings.NAV_SOURCE_AUTO) ==
-                        AppSettings.NAV_SOURCE_AUTO
+                    prefs.getInt(AppSettings.KEY_NAV_SOURCE_MODE, AppSettings.LEGACY_NAV_SOURCE_AUTO) ==
+                        AppSettings.LEGACY_NAV_SOURCE_AUTO
             ) {
                 edit!!.putInt(AppSettings.KEY_NAV_SOURCE_MODE, AppSettings.NAV_SOURCE_YANDEX)
             }
@@ -280,9 +283,6 @@ object AppSettings {
             }
             if (schema < 10) {
                 edit!!.putBoolean(AppSettings.KEY_COMPASS_FORCE, true)
-            }
-            if (schema < 23 || !prefs.contains(AppSettings.KEY_MEDIA_TAB_VISIBLE)) {
-                edit!!.putBoolean(AppSettings.KEY_MEDIA_TAB_VISIBLE, true)
             }
             if (schema < 12 || !prefs.contains(AppSettings.KEY_MEDIA_TEXT_MODE)) {
                 edit!!.putInt(
@@ -363,7 +363,7 @@ object AppSettings {
                     )
                 }
             }
-            if (schema < 17 || !prefs.contains(AppSettings.KEY_TPMS_ALERTS)) {
+            if (!prefs.contains(AppSettings.KEY_TPMS_ALERTS)) {
                 edit!!.putBoolean(AppSettings.KEY_TPMS_ALERTS, true)
             }
             if (schema < 17 || !prefs.contains(AppSettings.KEY_TPMS_LOW_PRESSURE)) {
@@ -384,17 +384,11 @@ object AppSettings {
             if (schema < 17 || !prefs.contains(AppSettings.KEY_TPMS_HIGH_TEMP)) {
                 edit!!.putInt(AppSettings.KEY_TPMS_HIGH_TEMP, AppSettings.DEFAULT_TPMS_HIGH_TEMP)
             }
-            if (schema < 18 || !prefs.contains(AppSettings.KEY_TPMS_SOUND_ALERTS)) {
-                edit!!.putBoolean(AppSettings.KEY_TPMS_SOUND_ALERTS, true)
-            }
             if (schema < 19 || !prefs.contains(AppSettings.KEY_RCTA_OVERLAY)) {
                 edit!!.putBoolean(AppSettings.KEY_RCTA_OVERLAY, true)
             }
             if (schema < 19 || !prefs.contains(AppSettings.KEY_RCTA_SOUND)) {
                 edit!!.putBoolean(AppSettings.KEY_RCTA_SOUND, true)
-            }
-            if (schema < 24 || !prefs.contains(AppSettings.KEY_RCTA_STYLE)) {
-                edit!!.putInt(AppSettings.KEY_RCTA_STYLE, AppSettings.RCTA_STYLE_TYPE_1)
             }
             if (schema < 25 || !prefs.contains(AppSettings.KEY_RCTA_COLOR)) {
                 edit!!.putInt(AppSettings.KEY_RCTA_COLOR, AppSettings.RCTA_COLOR_AMBER)
@@ -423,7 +417,6 @@ object AppSettings {
                     )
                     .putInt(AppSettings.KEY_SAS_RATIO, AppSettings.DEFAULT_SAS_RATIO)
                     .putBoolean(AppSettings.KEY_AMP, false)
-                    .putInt(AppSettings.KEY_RCTA_STYLE, AppSettings.RCTA_STYLE_TYPE_2)
                     .putInt(AppSettings.KEY_RCTA_COLOR, AppSettings.RCTA_COLOR_RED)
                     .putInt(
                         AppSettings.KEY_RCTA_BG_ALPHA,
@@ -536,17 +529,14 @@ object AppSettings {
         if (!prefs.contains(AppSettings.KEY_NAV_SPEED_LIMIT_REPEAT_ENABLED)) {
             edit!!.putBoolean(AppSettings.KEY_NAV_SPEED_LIMIT_REPEAT_ENABLED, false)
         }
+        if (schema in 1..55 && prefs.contains(AppSettings.KEY_NAV_SOURCE_MODE)) {
+            val oldMode = prefs.getInt(AppSettings.KEY_NAV_SOURCE_MODE, AppSettings.NAV_SOURCE_YANDEX)
+            val selected = kia.app.navigation.capture.NavigationSourcePolicy.normalizeStoredMode(oldMode)
+            if (oldMode != selected) edit!!.putInt(AppSettings.KEY_NAV_SOURCE_MODE, selected)
+        }
+        // Normalize the stored choice once, preserving 3 in older installs and converting 1 to classic arrows.
+        edit!!.putInt(KEY_RCTA_STYLE, normalizeRctaStyle(prefs.getInt(KEY_RCTA_STYLE, RCTA_STYLE_CLASSIC)))
         edit!!.remove(OBSOLETE_COMPASS_FORMAT_KEY).putInt(AppSettings.KEY_SCHEMA, AppSettings.SCHEMA).apply()
-    }
-
-    @JvmStatic
-    fun autoStart(context: Context): Boolean {
-        return AppSettings.prefs(context).getBoolean(AppSettings.KEY_AUTO_START, true)
-    }
-
-    @JvmStatic
-    fun setAutoStart(context: Context, value: Boolean) {
-        AppSettings.prefs(context).edit().putBoolean(AppSettings.KEY_AUTO_START, value).apply()
     }
 
     @JvmStatic
@@ -629,6 +619,14 @@ object AppSettings {
     @JvmStatic
     fun setCallEnabled(context: Context, value: Boolean) {
         AppSettings.prefs(context).edit().putBoolean(AppSettings.KEY_CALL, value).apply()
+    }
+
+    @JvmStatic
+    fun updateOverlayEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("update_popup_overlay", false)
+
+    fun setUpdateOverlayEnabled(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean("update_popup_overlay", value).apply()
     }
 
     @JvmStatic
@@ -839,11 +837,8 @@ object AppSettings {
 
     @JvmStatic
     fun navSourceMode(context: Context): Int {
-        return AppSettings.clamp(
-            AppSettings.prefs(context)
-                .getInt(AppSettings.KEY_NAV_SOURCE_MODE, AppSettings.NAV_SOURCE_YANDEX),
-            AppSettings.NAV_SOURCE_AUTO,
-            AppSettings.NAV_SOURCE_MVITE,
+        return kia.app.navigation.capture.NavigationSourcePolicy.normalizeStoredMode(
+            AppSettings.prefs(context).getInt(AppSettings.KEY_NAV_SOURCE_MODE, AppSettings.NAV_SOURCE_YANDEX)
         )
     }
 
@@ -853,7 +848,7 @@ object AppSettings {
             .edit()
             .putInt(
                 AppSettings.KEY_NAV_SOURCE_MODE,
-                AppSettings.clamp(value, AppSettings.NAV_SOURCE_AUTO, AppSettings.NAV_SOURCE_MVITE),
+                kia.app.navigation.capture.NavigationSourcePolicy.normalizeStoredMode(value),
             )
             .apply()
     }
@@ -861,13 +856,13 @@ object AppSettings {
     @JvmStatic
     fun yandexNavigationEnabled(context: Context): Boolean {
         val mode: Int = AppSettings.navSourceMode(context)
-        return mode == AppSettings.NAV_SOURCE_AUTO || mode == AppSettings.NAV_SOURCE_YANDEX
+        return mode == AppSettings.NAV_SOURCE_YANDEX
     }
 
     @JvmStatic
     fun dgisNavigationEnabled(context: Context): Boolean {
         val mode: Int = AppSettings.navSourceMode(context)
-        return mode == AppSettings.NAV_SOURCE_AUTO || mode == AppSettings.NAV_SOURCE_2GIS
+        return mode == AppSettings.NAV_SOURCE_2GIS
     }
 
     @JvmStatic
@@ -876,8 +871,7 @@ object AppSettings {
             AppSettings.NAV_SOURCE_YANDEX -> return "Yandex"
             AppSettings.NAV_SOURCE_2GIS -> return "2GIS"
             AppSettings.NAV_SOURCE_MVITE -> return "MVite"
-            AppSettings.NAV_SOURCE_AUTO -> return "Auto"
-            else -> return "Auto"
+            else -> return "Yandex"
         }
     }
 
@@ -1103,19 +1097,6 @@ object AppSettings {
     }
 
     @JvmStatic
-    fun tpmsSoundAlertsEnabled(context: Context): Boolean {
-        return AppSettings.prefs(context).getBoolean(AppSettings.KEY_TPMS_SOUND_ALERTS, true)
-    }
-
-    @JvmStatic
-    fun setTpmsSoundAlertsEnabled(context: Context, value: Boolean) {
-        AppSettings.prefs(context)
-            .edit()
-            .putBoolean(AppSettings.KEY_TPMS_SOUND_ALERTS, value)
-            .apply()
-    }
-
-    @JvmStatic
     fun teyesTpmsWidgetForwardEnabled(context: Context): Boolean {
         return AppSettings.prefs(context)
             .getBoolean(AppSettings.KEY_TEYES_TPMS_WIDGET_FORWARD, false)
@@ -1206,9 +1187,26 @@ object AppSettings {
         return AppSettings.prefs(context).getBoolean(AppSettings.KEY_RCTA_OVERLAY, true)
     }
 
+    internal fun sunroofOptions(context: Context): kia.app.sunroof.SunroofOptions {
+        val p = prefs(context)
+        return kia.app.sunroof.SunroofOptions.fromLegacy(
+            p.getBoolean(KEY_SUNROOF_OVERLAY, false), p.getBoolean(KEY_SUNROOF_PARKING_WARNING, true),
+            p.getBoolean(KEY_SUNROOF_TRANSITION_SOUND, false))
+    }
+
+    internal fun updateSunroofOptions(context: Context, parking: Boolean? = null, movement: Boolean? = null) {
+        val current = sunroofOptions(context)
+        val next = current.copy(parking = parking ?: current.parking, movement = movement ?: current.movement)
+        // Write in one edit. Existing exports and imports retain the same compatible Boolean keys.
+        prefs(context).edit().putBoolean(KEY_SUNROOF_OVERLAY, next.enabled)
+            .putBoolean(KEY_SUNROOF_PARKING_WARNING, next.parking)
+            .putBoolean(KEY_SUNROOF_TRANSITION_SOUND, next.movement)
+            .putBoolean(KEY_SUNROOF_SOUND, next.movement).apply()
+    }
+
     @JvmStatic
     fun sunroofOverlayEnabled(context: Context): Boolean {
-        return AppSettings.prefs(context).getBoolean(AppSettings.KEY_SUNROOF_OVERLAY, false)
+        return sunroofOptions(context).enabled
     }
 
     @JvmStatic
@@ -1294,7 +1292,7 @@ object AppSettings {
     fun rctaStyle(context: Context): Int {
         return AppSettings.normalizeRctaStyle(
             AppSettings.prefs(context)
-                .getInt(AppSettings.KEY_RCTA_STYLE, AppSettings.RCTA_STYLE_TYPE_2)
+                .getInt(AppSettings.KEY_RCTA_STYLE, AppSettings.RCTA_STYLE_CLASSIC)
         )
     }
 
@@ -1308,11 +1306,7 @@ object AppSettings {
 
     @JvmStatic
     fun rctaStyleLabel(context: Context): String {
-        when (AppSettings.rctaStyle(context)) {
-            AppSettings.RCTA_STYLE_TEYES -> return "TEYES"
-            AppSettings.RCTA_STYLE_TYPE_2 -> return "Тип 2"
-            else -> return "Тип 1"
-        }
+        return if (rctaStyle(context) == RCTA_STYLE_MODERN) "Современный" else "Классический"
     }
 
     @JvmStatic
@@ -1802,19 +1796,6 @@ object AppSettings {
     }
 
     @JvmStatic
-    fun mediaTabVisible(context: Context): Boolean {
-        return AppSettings.prefs(context).getBoolean(AppSettings.KEY_MEDIA_TAB_VISIBLE, true)
-    }
-
-    @JvmStatic
-    fun setMediaTabVisible(context: Context, value: Boolean) {
-        AppSettings.prefs(context)
-            .edit()
-            .putBoolean(AppSettings.KEY_MEDIA_TAB_VISIBLE, value)
-            .apply()
-    }
-
-    @JvmStatic
     fun expertMode(context: Context): Boolean {
         return AppSettings.prefs(context).getBoolean(AppSettings.KEY_EXPERT_MODE, false)
     }
@@ -1949,11 +1930,8 @@ object AppSettings {
         return clean
     }
 
-    private fun normalizeRctaStyle(value: Int): Int {
-        if (value == AppSettings.RCTA_STYLE_TEYES) return AppSettings.RCTA_STYLE_TEYES
-        return if (value == AppSettings.RCTA_STYLE_TYPE_2) AppSettings.RCTA_STYLE_TYPE_2
-        else AppSettings.RCTA_STYLE_TYPE_1
-    }
+    @JvmStatic
+    fun normalizeRctaStyle(value: Int): Int = if (value == RCTA_STYLE_MODERN) RCTA_STYLE_MODERN else RCTA_STYLE_CLASSIC
 
     private fun normalizeRctaSoundMode(value: Int): Int {
         return if (value == AppSettings.RCTA_SOUND_VOICE) AppSettings.RCTA_SOUND_VOICE

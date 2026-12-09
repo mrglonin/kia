@@ -209,7 +209,7 @@ data class MviteNavigationMessage(
             return value.takeIf { it in min..max }
         }
 
-        private fun distanceInMeters(raw: Any?, metric: Any?): Double {
+        internal fun distanceInMeters(raw: Any?, metric: Any?): Double {
             val metersPerUnit = when (metric) {
                 "m", "м" -> 1
                 "km", "км" -> 1000
@@ -221,7 +221,7 @@ data class MviteNavigationMessage(
             return distance.toDouble() * metersPerUnit
         }
 
-        private fun roadText(raw: Any?): String {
+        internal fun roadText(raw: Any?): String {
             if (raw !is String) return ""
             val cleaned = MviteNavigationMessage.ROAD_CONTROLS!!.matcher(raw).replaceAll(" ").trim()
             if (cleaned.equals("null")) return ""

@@ -1,11 +1,12 @@
 {
   "app": {
-    "version_name": "23.39-sunroof",
-    "version_code": 393,
-    "asset_name": "kia_393_sunroof.apk",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.39-393/kia_393_sunroof.apk",
-    "sha256": "90f6cef2b8f18b33753a32c4daf98599008bb150b6abd24fb3af6a0af3a825af",
-    "size": 8740596
+    "version_name": "23.40-sunroof",
+    "version_code": 394,
+    "asset_name": "kia_394_sunroof.apk",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.40-394/kia_394_sunroof.apk",
+    "sha256": "c10f5cd3d4ba4483721667cf9dd76f3ab9aaaea6f05b664278e54e18d3cf7077",
+    "size": 8883308,
+    "release_notes": "mVite подключается напрямую, каталог Навигатора и проверка лицензии доступны в Kia. Сведения об адаптере собраны в «Общее → Состояние». Обновлены кнопки медиа, настройки люка и предупреждения RCTA."
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",

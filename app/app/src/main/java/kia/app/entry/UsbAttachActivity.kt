@@ -9,10 +9,8 @@ class UsbAttachActivity : Activity() {
     protected override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppSettings.applyDefaults(this)
-        if (AppSettings.autoStart(this)) {
-            AppLog.line(this, "USB attach: background service start")
-            AppService.start(this)
-        }
+        AppLog.line(this, "USB attach: background service start")
+        AppService.start(this)
         finish()
     }
 }

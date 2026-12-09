@@ -273,7 +273,13 @@ private constructor(
         )
     }
 
-    fun withManeuverDistance(maneuverDistance: String?, updatedAt: Long): NavigationState {
+    fun withManeuverDistance(maneuverDistance: String?, updatedAt: Long): NavigationState =
+        withManeuverContext(maneuverDistance, nextStreet, updatedAt)
+
+    fun withNextStreet(nextStreet: String, updatedAt: Long): NavigationState =
+        withManeuverContext(maneuverDistance, nextStreet, updatedAt)
+
+    private fun withManeuverContext(maneuverDistance: String?, nextStreet: String, updatedAt: Long): NavigationState {
         return NavigationState(
             active,
             finishReached,

@@ -4,9 +4,19 @@
         <item name="android:fontFamily">sans</item>
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
+        <item name="android:alertDialogTheme">@style/KiaAlertTheme</item>
+        <item name="android:dialogTheme">@style/KiaAlertTheme</item>
         <item name="android:colorAccent">@color/accent</item>
         <item name="android:navigationBarColor">@color/bg</item>
         <item name="android:statusBarColor">@color/bg</item>
+    </style>
+
+    <style name="KiaPopupButton" parent="@android:style/Widget.Material.Button.Borderless">
+        <item name="android:textColor">@color/kia_popup_accent</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
     </style>
 
     <style name="NoDisplayTheme" parent="android:style/Theme.NoDisplay">

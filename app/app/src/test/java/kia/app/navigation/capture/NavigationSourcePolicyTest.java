@@ -1,97 +1,37 @@
 package kia.app.navigation.capture;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
-
+import static org.junit.Assert.*;
 import org.junit.Test;
 
 public final class NavigationSourcePolicyTest {
-    @Test
-    public void globalDisableRejectsEveryIngress() {
-        assertFalse(NavigationSourcePolicy.ingressAllowed(
-                false, NavigationSourcePolicy.MODE_AUTO,
-                NavigationSourcePolicy.SOURCE_YANDEX));
-        assertFalse(NavigationSourcePolicy.ingressAllowed(
-                false, NavigationSourcePolicy.MODE_AUTO,
-                NavigationSourcePolicy.SOURCE_DGIS));
-        assertEquals(NavigationSourcePolicy.DECISION_DENY_DISABLED,
-                NavigationSourcePolicy.decide(
-                        false, NavigationSourcePolicy.MODE_YANDEX,
-                        NavigationSourcePolicy.SOURCE_NONE, false,
-                        NavigationSourcePolicy.SOURCE_YANDEX,
-                        NavigationSourcePolicy.EVENT_ROUTE_ACTIVE));
+    @Test public void oldAutoLoadsAsYandex() {
+        assertEquals(NavigationSourcePolicy.MODE_YANDEX, NavigationSourcePolicy.normalizeStoredMode(0));
     }
-
-    @Test
-    public void strictModesHaveExactlyOneWriter() {
-        assertTrue(NavigationSourcePolicy.ingressAllowed(
-                true, NavigationSourcePolicy.MODE_YANDEX,
-                NavigationSourcePolicy.SOURCE_YANDEX));
-        assertFalse(NavigationSourcePolicy.ingressAllowed(
-                true, NavigationSourcePolicy.MODE_YANDEX,
-                NavigationSourcePolicy.SOURCE_DGIS));
-        assertTrue(NavigationSourcePolicy.ingressAllowed(
-                true, NavigationSourcePolicy.MODE_DGIS,
-                NavigationSourcePolicy.SOURCE_DGIS));
-        assertFalse(NavigationSourcePolicy.ingressAllowed(
-                true, NavigationSourcePolicy.MODE_DGIS,
-                NavigationSourcePolicy.SOURCE_YANDEX));
+    @Test public void preservesAllPreviouslyExplicitChoices() {
+        for (int i = 1; i <= 3; ++i) assertEquals(i, NavigationSourcePolicy.normalizeStoredMode(i));
     }
-
-    @Test
-    public void mviteRequiresExplicitModeAndCannotMixRoutesWithOtherSources() {
-        for (int mode : new int[]{NavigationSourcePolicy.MODE_AUTO,
-                NavigationSourcePolicy.MODE_YANDEX, NavigationSourcePolicy.MODE_DGIS}) {
-            assertFalse(NavigationSourcePolicy.ingressAllowed(
-                    true, mode, NavigationSourcePolicy.SOURCE_MVITE));
+    @Test public void invalidImportedModeGetsTheDefault() {
+        for (int mode : new int[]{-1, 4, Integer.MAX_VALUE})
+            assertEquals(NavigationSourcePolicy.MODE_YANDEX, NavigationSourcePolicy.normalizeStoredMode(mode));
+    }
+    @Test public void exactlyOneSourceCanWrite() {
+        for (int mode = 1; mode <= 3; ++mode) for (int source = 1; source <= 3; ++source) {
+            assertEquals(mode == source, NavigationSourcePolicy.ingressAllowed(true, mode, source));
+            assertFalse(NavigationSourcePolicy.ingressAllowed(false, mode, source));
         }
-        assertFalse(NavigationSourcePolicy.ingressAllowed(false, NavigationSourcePolicy.MODE_MVITE,
-                NavigationSourcePolicy.SOURCE_MVITE));
-        NavigationSourceArbitrator arbiter = new NavigationSourceArbitrator(1000L);
-        assertTrue(arbiter.accept(true, NavigationSourcePolicy.MODE_MVITE,
-                NavigationSourcePolicy.SOURCE_MVITE, NavigationSourcePolicy.EVENT_ROUTE_ACTIVE,
-                100L).claimedOwner());
-        for (int other : new int[]{NavigationSourcePolicy.SOURCE_YANDEX,
-                NavigationSourcePolicy.SOURCE_DGIS}) {
-            assertFalse(arbiter.accept(true, NavigationSourcePolicy.MODE_MVITE, other,
-                    NavigationSourcePolicy.EVENT_ROUTE_END, 200L).accepted);
+    }
+    @Test public void unselectedOrRemovedModeCannotReceive() {
+        for (int incoming = 0; incoming <= 3; ++incoming) {
+            assertFalse(NavigationSourcePolicy.ingressAllowed(true, 0, incoming));
+            assertFalse(NavigationSourcePolicy.ingressAllowed(true, -1, incoming));
         }
-        assertTrue(arbiter.accept(true, NavigationSourcePolicy.MODE_MVITE,
-                NavigationSourcePolicy.SOURCE_MVITE, NavigationSourcePolicy.EVENT_ROUTE_END,
-                300L).accepted);
-        assertEquals(NavigationSourcePolicy.SOURCE_NONE, arbiter.ownerSource());
+        assertFalse(NavigationSourcePolicy.ingressAllowed(true, 2, 0));
     }
-
-    @Test
-    public void freshAutoOwnerRejectsOtherRoute() {
-        assertEquals(NavigationSourcePolicy.DECISION_DENY_FRESH_OWNER,
-                NavigationSourcePolicy.decide(
-                        true, NavigationSourcePolicy.MODE_AUTO,
-                        NavigationSourcePolicy.SOURCE_YANDEX, true,
-                        NavigationSourcePolicy.SOURCE_DGIS,
-                        NavigationSourcePolicy.EVENT_ROUTE_ACTIVE));
-    }
-
-    @Test
-    public void staleAutoOwnerCanBeReplacedOnlyByActiveRouteEvidence() {
-        assertEquals(NavigationSourcePolicy.DECISION_ALLOW_CLAIM,
-                NavigationSourcePolicy.decide(
-                        true, NavigationSourcePolicy.MODE_AUTO,
-                        NavigationSourcePolicy.SOURCE_YANDEX, false,
-                        NavigationSourcePolicy.SOURCE_DGIS,
-                        NavigationSourcePolicy.EVENT_ROUTE_ACTIVE));
-        assertEquals(NavigationSourcePolicy.DECISION_DENY_FRESH_OWNER,
-                NavigationSourcePolicy.decide(
-                        true, NavigationSourcePolicy.MODE_AUTO,
-                        NavigationSourcePolicy.SOURCE_YANDEX, false,
-                        NavigationSourcePolicy.SOURCE_DGIS,
-                        NavigationSourcePolicy.EVENT_PASSIVE));
-        assertEquals(NavigationSourcePolicy.DECISION_DENY_FRESH_OWNER,
-                NavigationSourcePolicy.decide(
-                        true, NavigationSourcePolicy.MODE_AUTO,
-                        NavigationSourcePolicy.SOURCE_YANDEX, false,
-                        NavigationSourcePolicy.SOURCE_DGIS,
-                        NavigationSourcePolicy.EVENT_ROUTE_END));
+    @Test public void passiveAndLifecycleDecisionsStayDistinct() {
+        assertEquals(NavigationSourcePolicy.DECISION_ALLOW, NavigationSourcePolicy.decide(true, 1, 1, 0));
+        assertEquals(NavigationSourcePolicy.DECISION_ALLOW_CLAIM, NavigationSourcePolicy.decide(true, 1, 1, 1));
+        assertEquals(NavigationSourcePolicy.DECISION_ALLOW_RELEASE, NavigationSourcePolicy.decide(true, 1, 1, 2));
+        assertEquals(NavigationSourcePolicy.DECISION_DENY_SELECTED_SOURCE, NavigationSourcePolicy.decide(true, 2, 1, 0));
+        assertEquals(NavigationSourcePolicy.DECISION_DENY_DISABLED, NavigationSourcePolicy.decide(false, 1, 1, 1));
     }
 }

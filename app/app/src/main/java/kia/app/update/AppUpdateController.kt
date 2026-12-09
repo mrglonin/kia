@@ -8,7 +8,6 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import android.text.TextUtils
-import android.util.Base64
 import android.widget.Toast
 import java.io.BufferedInputStream
 import java.io.File
@@ -101,7 +100,7 @@ class AppUpdateController(context: Context) {
                 )
             } catch (e: Exception) {
                 setApp(
-                    "App update: ошибка " + e.javaClass.getSimpleName(),
+                    "App update: не удалось проверить выпуск на GitHub. Проверьте интернет и повторите попытку.",
                     "",
                     "",
                     "",
@@ -348,7 +347,11 @@ class AppUpdateController(context: Context) {
         ) {
             return github!!
         }
-        if (AppUpdateController.releaseReady(manifest)) return manifest!!
+        if (AppUpdateController.releaseReady(manifest)) {
+            if (manifest!!.notes.isEmpty() && github != null && manifest.versionCode == github.versionCode &&
+                manifest.assetName == github.assetName && manifest.sha256.equals(github.sha256, true)) manifest.notes = github.notes
+            return manifest
+        }
         if (AppUpdateController.releaseReady(github)) return github!!
         if (manifestFailure != null) throw manifestFailure
         if (githubFailure != null) throw githubFailure
@@ -357,35 +360,10 @@ class AppUpdateController(context: Context) {
 
     @Throws(Exception::class)
     private fun loadManifestRelease(): kia.app.update.AppUpdateController.ReleaseInfo {
-        val connection =
-            URL(AppUpdateController.LATEST_MANIFEST_URL).openConnection() as HttpURLConnection?
-        connection!!.setConnectTimeout(12000)
-        connection.setReadTimeout(20000)
-        connection.setRequestProperty("Accept", "application/vnd.github.raw")
-        connection.setRequestProperty("User-Agent", "KiaUpdater")
-        val code: Int = connection.getResponseCode()
-        val json =
-            AppUpdateController.readText(
-                if (code >= 200 && code < 300) connection.getInputStream()
-                else connection.getErrorStream()
-            )
-        check(!(code < 200 || code >= 300)) { "manifest HTTP " + code }
-        var appJson: JSONObject? = JSONObject(json).optJSONObject("app")
-        if (appJson == null) {
-            val contents: JSONObject = JSONObject(json)
-            val encoded = contents.optString("content", "")
-            if (!TextUtils.isEmpty(encoded)) {
-                val decoded: String =
-                    String(
-                        Base64.decode(encoded, Base64.DEFAULT),
-                        java.nio.charset.StandardCharsets.UTF_8,
-                    )
-                appJson = JSONObject(decoded).optJSONObject("app")
-            }
-        }
+        val appJson = GithubUpdateManifest.component("app")
         val info: kia.app.update.AppUpdateController.ReleaseInfo =
             kia.app.update.AppUpdateController.ReleaseInfo()
-        if (appJson == null) return info
+        info.notes = UpdateOffers.shortNotes(appJson.opt("release_notes") as? String)
         info.versionName = appJson.optString("version_name", "")
         info.versionCode = appJson.optInt("version_code", 0)
         info.assetName = appJson.optString("asset_name", "")
@@ -414,6 +392,7 @@ class AppUpdateController(context: Context) {
         val assets = root.optJSONArray("assets")
         val info: kia.app.update.AppUpdateController.ReleaseInfo =
             kia.app.update.AppUpdateController.ReleaseInfo()
+        info.notes = UpdateOffers.shortNotes(root.opt("body") as? String)
         info.versionName = root.optString("tag_name", "")
         if (assets == null) return info
         var bestCode: Int = -1
@@ -483,6 +462,7 @@ class AppUpdateController(context: Context) {
     }
 
     private class ReleaseInfo {
+        var notes: String = ""
         @JvmField var versionName: String? = ""
         @JvmField var versionCode: Int = 0
         @JvmField var assetName: String? = ""
@@ -492,8 +472,6 @@ class AppUpdateController(context: Context) {
     }
 
     companion object {
-        private const val LATEST_MANIFEST_URL: String =
-            "https://api.github.com/repos/mrglonin/kia/contents/updates/latest.json?ref=main"
         private const val LATEST_RELEASE_URL: String =
             "https://api.github.com/repos/mrglonin/kia/releases/latest"
         private const val APK_MIME: String = "application/vnd.android.package-archive"
@@ -503,6 +481,13 @@ class AppUpdateController(context: Context) {
         @kotlin.concurrent.Volatile
         private var latest: kia.app.update.AppUpdateController.ReleaseInfo? =
             kia.app.update.AppUpdateController.ReleaseInfo()
+
+        private fun matching(state: UpdateState) = latest?.takeIf {
+            !it.assetName.isNullOrBlank() && it.assetName == state.appAsset && it.sha256.equals(state.appSha256, true)
+        }
+        fun releaseNotesFor(state: UpdateState): String = matching(state)?.notes.orEmpty()
+        fun releaseNameFor(state: UpdateState): String = matching(state)?.versionName?.takeIf { it.isNotBlank() }
+            ?: state.appAsset
 
         @JvmStatic
         fun preferGithubRelease(

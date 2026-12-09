@@ -29,7 +29,7 @@ class BlindSpotOverlayView(context: Context?, attrs: AttributeSet?, defStyleAttr
     private var previewRight: Boolean = true
     private var previewUnknown: Boolean = false
     private var bottomLiftPx: Int = 0
-    private var styleType: Int = 1
+    private var styleType: Int = AppSettings.RCTA_STYLE_CLASSIC
     private var alertColor: Int = BlindSpotOverlayView.COLOR_AMBER
     private var backgroundAlpha: Int = BlindSpotOverlayView.GLOW_ALPHA
     private var arrowCount: Int = BlindSpotOverlayView.CHEVRON_COUNT_MIN
@@ -59,10 +59,8 @@ class BlindSpotOverlayView(context: Context?, attrs: AttributeSet?, defStyleAttr
     }
 
     fun setStyleType(value: Int) {
-        val next: Int =
-            if (value == AppSettings.RCTA_STYLE_TEYES) AppSettings.RCTA_STYLE_TEYES
-            else (if (value == 2) 2 else 1)
-        if (styleType != next && next == AppSettings.RCTA_STYLE_TEYES) resetTeyesPulse()
+        val next = AppSettings.normalizeRctaStyle(value)
+        if (styleType != next && next == AppSettings.RCTA_STYLE_MODERN) resetTeyesPulse()
         styleType = next
         invalidate()
     }
@@ -89,7 +87,7 @@ class BlindSpotOverlayView(context: Context?, attrs: AttributeSet?, defStyleAttr
 
     protected override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (styleType == AppSettings.RCTA_STYLE_TEYES) resetTeyesPulse()
+        if (styleType == AppSettings.RCTA_STYLE_MODERN) resetTeyesPulse()
         postInvalidateOnAnimation()
     }
 
@@ -101,7 +99,7 @@ class BlindSpotOverlayView(context: Context?, attrs: AttributeSet?, defStyleAttr
         if (w <= 0) return
 
         val now: Long = SystemClock.uptimeMillis()
-        if (styleType == AppSettings.RCTA_STYLE_TEYES) {
+        if (styleType == AppSettings.RCTA_STYLE_MODERN) {
             drawTeyesWarnings(canvas, w, h, now)
             postInvalidateOnAnimation()
             return
@@ -162,9 +160,6 @@ class BlindSpotOverlayView(context: Context?, attrs: AttributeSet?, defStyleAttr
     ) {
         val baseColor: Int = if (previewUnknown) BlindSpotOverlayView.COLOR_RED else alertColor
         drawCornerGlow(canvas, w, h, leftSide, baseColor, pulse)
-        if (styleType == 1) {
-            drawCornerRail(canvas, w, h, leftSide, baseColor)
-        }
         drawCornerChevronStack(canvas, w, h, leftSide, baseColor, phase)
     }
 
@@ -209,29 +204,6 @@ class BlindSpotOverlayView(context: Context?, attrs: AttributeSet?, defStyleAttr
         canvas.restore()
     }
 
-    private fun drawCornerRail(canvas: Canvas, w: Int, h: Int, leftSide: Boolean, baseColor: Int) {
-        val cornerX: Float =
-            (if (leftSide) dp(BlindSpotOverlayView.RAIL_MARGIN_X_DP)
-                else w - dp(BlindSpotOverlayView.RAIL_MARGIN_X_DP))
-                .toFloat()
-        val bottomY: Float = (h - dp(BlindSpotOverlayView.RAIL_BOTTOM_DP)).toFloat()
-        val direction: Float = if (leftSide) 1f else -1f
-        val railW: Float = dp(BlindSpotOverlayView.RAIL_HORIZONTAL_WIDTH_DP).toFloat()
-        val railH: Float = dp(BlindSpotOverlayView.RAIL_VERTICAL_HEIGHT_DP).toFloat()
-
-        path.reset()
-        path.moveTo(cornerX, bottomY - railH)
-        path.lineTo(cornerX, bottomY)
-        path.lineTo(cornerX + direction * railW, bottomY)
-        paint.setStyle(Paint.Style.STROKE)
-        paint.setStrokeCap(Paint.Cap.ROUND)
-        paint.setStrokeJoin(Paint.Join.ROUND)
-        paint.setStrokeWidth(dp(BlindSpotOverlayView.RAIL_STROKE_DP).toFloat())
-        paint.setShader(null)
-        paint.setColor(forceOpaque(baseColor))
-        canvas.drawPath(path, paint)
-    }
-
     private fun drawCornerChevronStack(
         canvas: Canvas,
         w: Int,
@@ -241,12 +213,8 @@ class BlindSpotOverlayView(context: Context?, attrs: AttributeSet?, defStyleAttr
         phase: Float,
     ) {
         val size: Float = dp(BlindSpotOverlayView.CHEVRON_SIZE_DP).toFloat()
-        val bottomDp: Int =
-            if (styleType == 2) BlindSpotOverlayView.CHEVRON_BOTTOM_TYPE_2_DP
-            else BlindSpotOverlayView.CHEVRON_BOTTOM_DP
-        val marginStart: Int =
-            if (styleType == 2) BlindSpotOverlayView.CHEVRON_MARGIN_TYPE_2_START_DP
-            else BlindSpotOverlayView.CHEVRON_MARGIN_START_DP
+        val bottomDp = CHEVRON_BOTTOM_DP
+        val marginStart = CHEVRON_MARGIN_START_DP
         val top: Float = h - dp(bottomDp) - size
         val phaseStep: Float = if (arrowCount <= 3) 0.22f else 0.72f / arrowCount
 
@@ -313,18 +281,11 @@ class BlindSpotOverlayView(context: Context?, attrs: AttributeSet?, defStyleAttr
         private const val GLOW_WIDTH_DP: Int = 400
         private const val GLOW_HEIGHT_DP: Int = 300
         private const val GLOW_ALPHA: Int = 75
-        private const val RAIL_MARGIN_X_DP: Int = 32
-        private const val RAIL_BOTTOM_DP: Int = 24
-        private const val RAIL_STROKE_DP: Int = 7
-        private const val RAIL_VERTICAL_HEIGHT_DP: Int = 100
-        private const val RAIL_HORIZONTAL_WIDTH_DP: Int = 150
         private const val CHEVRON_SIZE_DP: Int = 54
-        private const val CHEVRON_BOTTOM_DP: Int = 60
-        private const val CHEVRON_BOTTOM_TYPE_2_DP: Int = 44
+        private const val CHEVRON_BOTTOM_DP: Int = 44
         private const val CHEVRON_STROKE_DP: Int = 7
         private const val CHEVRON_TRAVEL_DP: Int = 10
-        private const val CHEVRON_MARGIN_START_DP: Int = 72
-        private const val CHEVRON_MARGIN_TYPE_2_START_DP: Int = 34
+        private const val CHEVRON_MARGIN_START_DP: Int = 34
         private const val CHEVRON_MARGIN_STEP_DP: Int = 54
         private const val CHEVRON_COUNT_MIN: Int = 3
         private const val CHEVRON_COUNT_MAX: Int = 6

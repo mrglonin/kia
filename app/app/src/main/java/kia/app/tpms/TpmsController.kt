@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import kia.app.core.StateStore
+import kia.app.core.settings.AppSettings
 import kia.app.core.model.TpmsState
 import kia.app.protocol.adapter.AdapterGateway
 import kia.app.protocol.adapter.AdapterProtocol
@@ -106,7 +107,10 @@ class TpmsController private constructor(context: Context) {
     /** Re-evaluate thresholds and alert enablement without waiting for another packet. */
     fun onSettingsChanged() {
         synchronized(lock) {
-            if (!polling) return
+            if (!polling) {
+                if (!AppSettings.tpmsAlertsEnabled(app)) TpmsAlertController.get(app).clear()
+                return
+            }
             TpmsAlertController.get(app).apply(StateStore.tpms())
             scheduleNextLocked()
         }

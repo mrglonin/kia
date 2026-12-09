@@ -1,0 +1,62 @@
+{
+  "release": "23.40-sunroof",
+  "versionCode": 394,
+  "date": "2026-12-09",
+  "environment": {
+    "android": "13",
+    "api": 33,
+    "device": "Android Emulator, stock AOSP tablet",
+    "abi": "arm64-v8a",
+    "display": "1024 × 600, 160 dpi, landscape",
+    "application": "Debug build from release 394 source; the release APK and its signer are covered by the separate signing verification."
+  },
+  "method": "A separate instrumentation APK supplied a local available-update fixture to the regular update controller. Visibility and flags were observed in Android WindowManager. Both Clock and Launcher were normal Android apps. The mVite dialog round trip was performed through real UI interaction.",
+  "checks": [
+    {
+      "scenario": "New update over Clock",
+      "result": "Android posted the update notification. A passive hint appeared. Clock retained focus and its underlying menu accepted a real tap through the hint."
+    },
+    {
+      "scenario": "Timeout and duplicate",
+      "result": "The hint had disappeared by five seconds and a repeated notification token did not show it again."
+    },
+    {
+      "scenario": "Availability changed while visible",
+      "result": "Retiring the available update removed the hint before its normal timeout."
+    },
+    {
+      "scenario": "Opt-out or overlay permission denied",
+      "result": "No hint appeared. The ordinary system update notification remained available."
+    },
+    {
+      "scenario": "Android notification permission denied",
+      "result": "No overlay hint appeared."
+    },
+    {
+      "scenario": "Screen off or protected lock screen",
+      "result": "No new hint appeared while asleep or with the display awake and the PIN keyguard showing. Turning off the screen while a hint was visible removed it."
+    },
+    {
+      "scenario": "Overlay permission revoked during display",
+      "result": "The window disappeared before its normal timeout."
+    },
+    {
+      "scenario": "Own system handoff and foreground guards",
+      "result": "With either guard set, a newly available update did not display over another app."
+    },
+    {
+      "scenario": "Another overlay in the Kia process",
+      "result": "A pre-existing overlay prevented the hint. A second overlay appearing while the hint was showing retired it before the normal timeout."
+    },
+    {
+      "scenario": "Leave and return to a real mVite dialog",
+      "result": "Opened the mVite settings dialog in Kia, pressed Home, observed the generic configuration hint on Launcher, then reopened Kia. The original dialog was still present."
+    }
+  ],
+  "policyUnitTests": [
+    "A selected route, a safety warning and known movement all suppress the hint.",
+    "With a connected adapter, unknown motion suppresses the hint. A disconnected tablet can display the opt-in hint when motion is unknown, no active route or warning is recorded, and the other display checks pass.",
+    "Unexpected dialog labels are replaced with a generic title and do not appear in the hint."
+  ],
+  "limits": "No physical adapter, vehicle speed, real available production update, or mVite sender allowlist was used in this overlay test. It does not establish behavior of every OEM window manager or every third-party permission screen."
+}

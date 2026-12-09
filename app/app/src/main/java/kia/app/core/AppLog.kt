@@ -49,6 +49,7 @@ object AppLog {
     fun navigation(context: Context?, value: String?) {
         val message: String = if (value == null) "" else value
         SupportEvents.appLog(message)
+        if (NavigationLog.privateSession(context)) return
         AppLog.addLine(context, AppLog.stamp().toString() + " " + message)
         if (context == null) return
         var app: Context? = context.getApplicationContext()

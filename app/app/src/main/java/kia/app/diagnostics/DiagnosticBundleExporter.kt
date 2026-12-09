@@ -130,7 +130,7 @@ object DiagnosticBundleExporter {
             .append(Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(context))
             .append('\n')
         out.append("auto_start=")
-            .append(AppSettings.autoStart(context))
+            .append(true)
             .append(" expert_mode=")
             .append(AppSettings.expertMode(context))
             .append('\n')

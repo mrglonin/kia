@@ -48,7 +48,6 @@ object SettingsTransfer {
 
     private val APP_BOOLEAN_KEYS: Set<String?>? =
         SettingsTransfer.names(
-            "auto_start",
             "adas_enabled",
             "sunroof_overlay",
             "sunroof_parking_warning",
@@ -74,12 +73,10 @@ object SettingsTransfer {
             "amp_enabled",
             "canbus_debug_visible",
             "tpms_alerts",
-            "tpms_sound_alerts",
             "teyes_tpms_widget_forward_enabled",
             "rcta_overlay",
             "rcta_sound",
             "media_source_reassert",
-            "media_tab_visible",
             "expert_mode",
         )
 
@@ -255,7 +252,7 @@ object SettingsTransfer {
 
         val acceptedFiles: LinkedHashMap<String?, Map<String?, Any?>?> = LinkedHashMap()
         var entries: Int = 0
-        var hadObsoleteCompassChoice = false
+        var hadRetiredChoice = false
         for (file in preferenceFiles.entries) {
             val fileName = file.key
             require(SettingsTransfer.ALLOWED_FILES!!.contains(fileName)) {
@@ -290,9 +287,18 @@ object SettingsTransfer {
                     }
                     continue
                 }
+                if (fileName == PREFS_APP && (key == AppSettings.OBSOLETE_AUTO_START_KEY || key == AppSettings.OBSOLETE_MEDIA_TAB_VISIBLE)) {
+                    require(value is Boolean) { "Неверный тип параметра: $fileName.$key" }
+                    continue // Read legacy backups without restoring switches that no longer exist.
+                }
+                if (fileName == PREFS_APP && key == AppSettings.OBSOLETE_TPMS_SOUND_KEY) {
+                    require(value is Boolean) { "Неверный тип параметра: $fileName.$key" }
+                    hadRetiredChoice = true
+                    continue // Only tpms_alerts controls the banner and sound, including after import.
+                }
                 if (fileName == PREFS_APP && key == AppSettings.OBSOLETE_COMPASS_FORMAT_KEY) {
                     require(value is Boolean) { "Неверный тип параметра: $fileName.$key" }
-                    hadObsoleteCompassChoice = true
+                    hadRetiredChoice = true
                     continue
                 }
                 if (
@@ -309,6 +315,11 @@ object SettingsTransfer {
                     continue
                 }
 
+                if (fileName == PREFS_APP && key == AppSettings.KEY_RCTA_STYLE) {
+                    accepted[key] = AppSettings.normalizeRctaStyle(requireInt(value, "$fileName.$key"))
+                    entries++
+                    continue
+                }
                 val expected = SettingsTransfer.expectedType(fileName, key)
                 requireNotNull(expected) {
                     "Неизвестный параметр: " +
@@ -326,7 +337,7 @@ object SettingsTransfer {
             }
             if (!accepted.isEmpty()) acceptedFiles.put(fileName, accepted)
         }
-        require(entries != 0 || hadObsoleteCompassChoice) { "Файл настроек пуст" }
+        require(entries != 0 || hadRetiredChoice) { "Файл настроек пуст" }
         return ValidatedImport(acceptedFiles, entries)
     }
 

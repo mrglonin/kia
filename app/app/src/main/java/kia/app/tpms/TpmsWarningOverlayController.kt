@@ -61,14 +61,6 @@ class TpmsWarningOverlayController private constructor(context: Context) {
     }
 
     @kotlin.jvm.Synchronized
-    fun stopSound() {
-        val generation: Long = lifecycleGeneration
-        handler.post({
-            synchronized(this) { if (generation == lifecycleGeneration) stopSoundOnMain() }
-        })
-    }
-
-    @kotlin.jvm.Synchronized
     fun dismissCurrent() {
         val generation: Long = lifecycleGeneration
         handler.post({ synchronized(this) { if (generation == lifecycleGeneration) dismiss() } })
@@ -100,6 +92,12 @@ class TpmsWarningOverlayController private constructor(context: Context) {
     }
 
     private fun applyOnMain(levels: IntArray?, details: String?) {
+        if (!AppSettings.tpmsAlertsEnabled(app)) {
+            lifecycle.reset()
+            hide()
+            stopSoundOnMain()
+            return
+        }
         lifecycle.observe(levels, SystemClock.elapsedRealtime())
         if (!lifecycle.shouldShow()) {
             hide()
@@ -112,11 +110,7 @@ class TpmsWarningOverlayController private constructor(context: Context) {
             permissionLogged = true
             AppLog.line(app, "TPMS overlay: нужно разрешение поверх окон")
         }
-        if (AppSettings.tpmsSoundAlertsEnabled(app)) {
-            startSoundOnMain()
-        } else {
-            stopSoundOnMain()
-        }
+        startSoundOnMain()
     }
 
     @kotlin.jvm.Synchronized

@@ -14,7 +14,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.regex.Pattern
-import kia.app.core.AppLog
+import kia.app.core.NavigationLog as AppLog
 import kia.app.core.StateStore
 import kia.app.core.model.NavigationState
 import kia.app.core.settings.AppSettings
@@ -34,10 +34,11 @@ class NavigationFeature private constructor(context: Context) {
     private val sender: NavigationClusterSender
     private val clusterTx: NavigationClusterTxController
     private val sourceArbitrator: NavigationSourceArbitrator =
-        NavigationSourceArbitrator(NavigationFeature.AUTO_SOURCE_OWNER_FRESH_MS)
+        NavigationSourceArbitrator()
     private var navigationEnabledSynced: Boolean = false
     private var lastNavigationEnabled: Boolean = false
     private val handler: Handler = Handler(Looper.getMainLooper())
+    private val mviteText = DirectRouteText()
     private var mviteExitNumber: Int = 0
     private var mviteRoundabout: MviteNavigationMessage? = null
     private var mviteOverspeed: Boolean = false
@@ -55,6 +56,15 @@ class NavigationFeature private constructor(context: Context) {
         synchronized(this@NavigationFeature) {
             mviteCameraDistance = ""
             sendConfiguredText()
+        }
+    }
+    private val mviteSignalExpiry = Runnable {
+        synchronized(this@NavigationFeature) {
+            if (activeEventSource == MVITE_SOURCE && state.source == MVITE_SOURCE) {
+                clearEventHintHold()
+                state = state.withEventHint("", "", System.currentTimeMillis())
+                publishNavigationState()
+            }
         }
     }
     private var state: NavigationState = NavigationState.empty()
@@ -347,7 +357,7 @@ class NavigationFeature private constructor(context: Context) {
                     source,
                 )
         ) {
-            sourceArbitrator.seed(source, SystemClock.elapsedRealtime())
+            sourceArbitrator.seed(source)
         } else {
             sourceArbitrator.reset()
         }
@@ -362,7 +372,6 @@ class NavigationFeature private constructor(context: Context) {
                 AppSettings.navSourceMode(app),
                 source,
                 event,
-                SystemClock.elapsedRealtime(),
             )
         if (!result.accepted) {
             logSourceGate(source, result.decision, reason)
@@ -632,9 +641,11 @@ class NavigationFeature private constructor(context: Context) {
     fun handle(intent: Intent?) {
         if (intent == null || intent.getAction() == null) return
         val action = intent.getAction()
-        val raw = NavigationFeature.rawExtras(intent)
-        Log.i(NavigationFeature.TAG, action.toString() + " " + raw)
-        AppLog.line(app, "Navigation raw: " + NavigationFeature.shortRaw(action, raw))
+        if (!AppLog.privateSession(app)) {
+            val raw = NavigationFeature.rawExtras(intent)
+            Log.i(NavigationFeature.TAG, action.toString() + " " + raw)
+            AppLog.line(app, "Navigation raw: " + NavigationFeature.shortRaw(action, raw))
+        }
         if (!NavigationFeature.isYandexNavigationIntent(intent)) {
             AppLog.line(
                 app,
@@ -785,7 +796,8 @@ class NavigationFeature private constructor(context: Context) {
                     val minutes: Int = message.value % 60
                     eta.putExtra(
                         "route_time",
-                        if (hours > 0) hours.toString() + " ч " + minutes + " мин"
+                        if (message.value < 0) message.text.orEmpty()
+                        else if (hours > 0) hours.toString() + " ч " + minutes + " мин"
                         else minutes.toString() + " мин",
                     )
                     eta.putExtra("arrival_time", state.arrivalTime)
@@ -816,10 +828,77 @@ class NavigationFeature private constructor(context: Context) {
         }
     }
 
+    @Synchronized
+    internal fun handleDirectNavigationUpdate(update: kia.app.navigation.capture.DirectNavigationUpdate, grant: MviteSubscriptionGrant) {
+        if (update.speedKmh == null && !update.replaceRoad && !update.replaceSignal && update.panelStatus == null && update.afterRoad == null) return
+        discardRevokedMvite()
+        if (grant !== AdapterGateway.get(app).mviteSubscriptionGrant() ||
+            !NavigationSourcePolicy.ingressAllowed(AppSettings.navigationEnabled(app),
+                AppSettings.navSourceMode(app), NavigationSourcePolicy.SOURCE_MVITE)) return
+        if (state.active && state.source != MVITE_SOURCE) return
+        if (!acceptNavigationSource(NavigationSourcePolicy.SOURCE_MVITE, NavigationSourcePolicy.EVENT_PASSIVE, "direct")) return
+        if (sender.mviteGrant !== grant) {
+            sender.mviteGrant = grant
+            handler.postDelayed(mviteSessionCheck, 750L)
+        }
+        update.speedKmh?.let {
+            handleSpeed(Intent(ACTION_SPEED).putExtra("source", MVITE_SOURCE).putExtra("current_speed", it.toString()))
+        }
+        if (!state.active || state.finishReached || state.source != MVITE_SOURCE) return
+        val now = System.currentTimeMillis()
+        if (update.panelStatus != null || update.afterRoad != null) {
+            val changed = mviteText.update(update.panelStatus, update.afterRoad)
+            if (update.afterRoad != null && state.nextStreet != mviteText.afterRoad) {
+                state = state.withNextStreet(mviteText.afterRoad, now)
+                publishNavigationState()
+            }
+            if (changed) sendConfiguredText()
+        }
+        if (update.replaceSignal) {
+            handler.removeCallbacks(mviteSignalExpiry)
+            if (update.description.isBlank()) clearEventHintHold() else {
+                rememberEventHint(update.description, MVITE_SOURCE, now)
+                handler.postDelayed(mviteSignalExpiry, 3500L)
+            }
+            state = state.withEventHint(update.description, MVITE_SOURCE, now)
+            publishNavigationState()
+        }
+        if (update.replaceRoad) {
+            val road = update.road
+            val distance = distanceMeters(state.maneuverDistance)
+            val nearMain = road?.accompanies(distance) == true
+            val gray = if (nearMain && road != null) grayRoadFromBasicDirections(road.straight, road.left, road.right) else ""
+            if (gray.isNotEmpty()) {
+                rememberGrayRoad(gray, "", update.description, MVITE_SOURCE, now)
+                refreshFallbackGrayRoadVisualIfNeeded(now)
+            } else {
+                val hadGray = !activeGrayRoadId.isNullOrEmpty() || state.grayRoadId.isNotEmpty()
+                clearGrayRoadHold()
+                state = state.withNavigationDebug(state.mainManeuverId, state.routeActionId, state.microManeuverId,
+                    state.microDistance, state.microStatus, "", "", now)
+                if (hadGray && distance > 0f && canMergeGrayRoad(state.maneuver)) {
+                    sendManeuverIfChanged(state.maneuver, distanceValue(state.maneuverDistance), isKm(state.maneuverDistance),
+                        maneuverProgressBucket(state.maneuver, state.maneuverDistance), true)
+                }
+            }
+            if (road == null) {
+                activeLaneHint = ""
+                activeLaneSource = ""
+                laneHintUntil = 0L
+            } else rememberRoadHint(update.description, MVITE_SOURCE, now)
+            state = state.withLaneHint(if (road != null) update.description else "", MVITE_SOURCE, now)
+            publishNavigationState()
+        }
+    }
+
     private fun applyMviteManeuver(message: MviteNavigationMessage) {
         if (!state.active && !NavigationFeature.isFinishManeuver(message.maneuver))
             setActive(true, NavigationFeature.MVITE_SOURCE)
         if (!state.active) return
+        mviteText.update(null, message.text.orEmpty())
+        if (state.nextStreet != mviteText.afterRoad) {
+            state = state.withNextStreet(mviteText.afterRoad, System.currentTimeMillis())
+        }
         touchYandexWatchdog(NavigationFeature.MVITE_SOURCE)
         val guidance: Intent =
             Intent(NavigationFeature.ACTION_MANEUVER)
@@ -835,11 +914,14 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun resetMviteRouteContext() {
+        mviteText.clear()
         mviteExitNumber = 0
         mviteRoundabout = null
         mviteOverspeed = false
         mviteCameraDistance = ""
         handler.removeCallbacks(mviteCameraExpiry)
+        handler.removeCallbacks(mviteSignalExpiry)
+        if (activeEventSource == MVITE_SOURCE) clearEventHintHold()
     }
 
     /** Called with the navigation lock. Never cancels callbacks belonging to another source. */
@@ -961,9 +1043,11 @@ class NavigationFeature private constructor(context: Context) {
         ) {
             return
         }
-        val raw = NavigationFeature.rawExtras(intent)
-        Log.i(NavigationFeature.TAG, intent.getAction() + " " + raw)
-        AppLog.line(app, "Navigation raw: " + NavigationFeature.shortRaw(intent.getAction(), raw))
+        val raw = if (AppLog.privateSession(app)) "" else NavigationFeature.rawExtras(intent)
+        if (raw.isNotEmpty()) {
+            Log.i(NavigationFeature.TAG, intent.getAction() + " " + raw)
+            AppLog.line(app, "Navigation raw: " + NavigationFeature.shortRaw(intent.getAction(), raw))
+        }
         if (NavigationFeature.isOffState(stateText)) {
             AppLog.line(app, "Navigation: ignored TEYES close state")
             return
@@ -8888,7 +8972,7 @@ class NavigationFeature private constructor(context: Context) {
 
     private fun sendNavigationText(text: String?) {
         val cleanText = NavigationFeature.clean(text)
-        if (cleanText.isNullOrEmpty()) return
+        if (cleanText.isEmpty() && state.source != MVITE_SOURCE) return
         if (cleanText.equals(lastSentNavigationText)) return
         lastSentNavigationText = cleanText
         sender.sendText(cleanText)
@@ -10188,6 +10272,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun markFinishReached(source: String?) {
+        if (state.source == MVITE_SOURCE) mviteText.clear()
         val now: Long = System.currentTimeMillis()
         val preserveRoadContext: Boolean = shouldPreserveRoadContext(source, now)
         val retainedSpeedLimit: String? = if (preserveRoadContext) state.speedLimit else ""
@@ -10510,6 +10595,9 @@ class NavigationFeature private constructor(context: Context) {
     private fun textForMode(mode: Int): String? {
         val finishStreet = NavigationFeature.validFinishStreet(state.finishStreet)
         val routeText = routeMetricsText()
+        if (state.active && !state.finishReached && state.source == MVITE_SOURCE) {
+            return mviteText.forMode(mode, speedLimitText(), routeText.orEmpty())
+        }
         when (mode) {
             1 ->
                 return NavigationFeature.first(
@@ -10611,6 +10699,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun startFinishHold() {
+        if (state.source == MVITE_SOURCE) mviteText.clear()
         yandexFinishSuppressed = true
         waitingForRoute = false
         routeStartedAt = 0L
@@ -11027,7 +11116,6 @@ class NavigationFeature private constructor(context: Context) {
         private const val YANDEX_WATCHDOG_NO_GPS_GRACE_MS: Long = 300000L
         private const val YANDEX_WATCHDOG_RETRY_MS: Long = 15000L
         private const val RESTORED_ROUTE_CONFIRM_MS: Long = 2500L
-        private const val AUTO_SOURCE_OWNER_FRESH_MS: Long = 15000L
 
         private var instance: NavigationFeature? = null
 

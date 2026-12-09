@@ -33,6 +33,7 @@ object StateStore {
     private var lastLog: String = ""
     private var pendingBroadcast: Boolean = false
     private var lastNavigationTxPersistAt: Long = 0
+    private var privateNavigationCacheCleared = false
 
     @JvmStatic
     @kotlin.jvm.Synchronized
@@ -121,8 +122,11 @@ object StateStore {
     @kotlin.jvm.Synchronized
     fun setNavigation(context: Context?, value: NavigationState?) {
         var next: NavigationState = if (value == null) NavigationState.empty() else value
+        val switchingTrust = navigation.source != next.source &&
+            (navigation.source == NavigationState.MVITE_SOURCE || next.source == NavigationState.MVITE_SOURCE)
+        if (switchingTrust) next = next.withClusterTxText("", next.updatedAt)
         if (
-            StateStore.navigation != null &&
+            !switchingTrust && StateStore.navigation != null &&
                 StateStore.navigation.clusterTx != null &&
                 !StateStore.navigation.clusterTx.isEmpty()
         ) {
@@ -136,7 +140,7 @@ object StateStore {
             }
         }
         if (
-            next.active &&
+            !switchingTrust && next.active &&
                 !StateStore.hasNavigationDebug(next) &&
                 StateStore.navigation != null &&
                 StateStore.hasNavigationDebug(StateStore.navigation)
@@ -154,7 +158,7 @@ object StateStore {
                 )
         }
         if (
-            next.active &&
+            !switchingTrust && next.active &&
                 !StateStore.hasNavigationRaw(next) &&
                 StateStore.navigation != null &&
                 StateStore.hasNavigationRaw(StateStore.navigation)
@@ -279,9 +283,17 @@ object StateStore {
 
     private fun persistNavigation(context: Context?, value: NavigationState?) {
         if (context == null || value == null) return
-        context
-            .getSharedPreferences(StateStore.PREFS, Context.MODE_PRIVATE)
-            .edit()
+        val prefs = context.getSharedPreferences(StateStore.PREFS, Context.MODE_PRIVATE)
+        if (NavigationLog.sessionOnly(kia.app.core.settings.AppSettings.navSourceMode(context), value.source)) {
+            if (!privateNavigationCacheCleared) {
+                val keys = prefs.all.keys.filter { it.startsWith(NAV_PREFIX) }
+                if (keys.isNotEmpty()) prefs.edit().apply { keys.forEach(::remove) }.apply()
+                privateNavigationCacheCleared = true
+            }
+            return
+        }
+        privateNavigationCacheCleared = false
+        prefs.edit()
             .putBoolean(StateStore.NAV_PREFIX + "active", value.active)
             .putBoolean(StateStore.NAV_PREFIX + "finishReached", value.finishReached)
             .putBoolean(StateStore.NAV_PREFIX + "speedExceeded", value.speedExceeded)

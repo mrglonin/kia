@@ -11,8 +11,6 @@ import java.util.ArrayList
 import java.util.Collections
 import java.util.Locale
 import kia.app.core.AppLog
-import kia.app.core.StateStore
-import kia.app.core.model.NavigationState
 import kia.app.core.settings.AppSettings
 import kia.app.entry.AppService
 import kia.app.navigation.domain.NavigationFeature
@@ -30,27 +28,15 @@ class NavBroadcastReceiver : BroadcastReceiver() {
             )
             return
         }
-        val extras: Bundle? = intent.getExtras()
-        val invalidReason: String = NavBroadcastReceiver.invalidCoreBridgeEnvelope(extras)
-        if (!invalidReason.isEmpty()) {
-            AppLog.navigation(context, "Yandex Core Bridge broadcast rejected: " + invalidReason)
-            return
-        }
-        if (
-            !NavBroadcastReceiver.sourceIngressAllowed(
-                context,
-                NavigationSourcePolicy.SOURCE_YANDEX,
-            )
-        ) {
-            AppLog.navigation(
-                context,
-                "Yandex Core Bridge broadcast ignored: navigation/source disabled",
-            )
-            return
-        }
+        if (!sourceIngressAllowed(context, NavigationSourcePolicy.SOURCE_YANDEX)) return
+        val uid = if (android.os.Build.VERSION.SDK_INT >= 34) sentFromUid else -1
+        if (!LegacyYandexBridgeTrust.permitted(context, uid)) return
+        val extras = try { intent.extras } catch (_: BadParcelableException) { return }
+        val invalidReason = try { invalidCoreBridgeEnvelope(extras) }
+            catch (_: BadParcelableException) { return }
+        if (invalidReason.isNotEmpty()) return
         NavBroadcastReceiver.prepareService(context)
         if (NavBroadcastReceiver.duplicate(intent)) return
-        NavBroadcastReceiver.lastCoreBridgeSnapshotAt = SystemClock.elapsedRealtime()
         YandexCoreBridgeClient.get(context).acceptBroadcastSnapshot(extras)
     }
 
@@ -58,64 +44,32 @@ class NavBroadcastReceiver : BroadcastReceiver() {
         private const val DUPLICATE_WINDOW_MS: Long = 120L
         private const val SERVICE_START_MIN_INTERVAL_MS: Long = 5000L
         private const val NAV_WAKE_MS: Long = 12000L
-        private const val CORE_BRIDGE_FALLBACK_SUPPRESS_MS: Long = 5000L
         private const val CORE_BRIDGE_MAX_ENVELOPE_AGE_MS: Long = 2500L
         private const val SUPPRESSED_LOG_MS: Long = 10000L
 
         private var lastSignature: String = ""
         private var lastSignatureAt: Long = 0
         private var lastServiceStartAt: Long = 0
-        private var lastCoreBridgeSnapshotAt: Long = 0
         private var lastSuppressedLogAt: Long = 0
-        private val mviteReception = MviteRouteReception<MviteSubscriptionGrant>()
         private var wakeLock: PowerManager.WakeLock? = null
 
-        private fun liveMviteRoute(): Boolean = StateStore.navigation().let {
-            it.active && !it.finishReached && it.source == NavigationState.MVITE_SOURCE
-        }
+        internal fun resetMviteReception() = DirectMviteIngress.clear()
 
-        internal fun resetMviteReception() { mviteReception.reset() }
+        fun mviteDiagnostics(context: Context): String? =
+            if (AppSettings.navSourceMode(context) == AppSettings.NAV_SOURCE_MVITE)
+                DirectMviteIngress.diagnostics(context)
+            else null
 
-        @JvmStatic
-        fun mviteRouteReception(context: Context): String {
-            if (!sourceIngressAllowed(context, NavigationSourcePolicy.SOURCE_MVITE)) {
-                mviteReception.reset()
-                return if (!AppSettings.navigationEnabled(context)) "Данные маршрута: навигация Kia выключена"
-                    else "Данные маршрута: источник MVite не выбран"
-            }
-            val gateway = AdapterGateway.get(context)
-            return mviteReception.text(
-                if (gateway.usbReady()) gateway.connectionEpoch() else 0L,
-                gateway.mviteSubscriptionGrant(), SystemClock.elapsedRealtime(), liveMviteRoute(),
-            )
-        }
-
-        fun mviteDiagnostics(context: Context): String? {
-            if (AppSettings.navSourceMode(context) != AppSettings.NAV_SOURCE_MVITE) return null
-            return mviteRouteReception(context) + "\nПодписка адаптера: " +
-                AdapterGateway.get(context).mviteSubscriptionStatusText()
-        }
-
-        internal fun receiveMviteEnvelope(context: Context, intent: Intent) {
+        internal fun receiveDirect(context: Context, update: DirectNavigationUpdate, expected: MviteSubscriptionGrant) {
             if (!sourceIngressAllowed(context, NavigationSourcePolicy.SOURCE_MVITE)) return
             val gateway = AdapterGateway.get(context)
-            val now = SystemClock.elapsedRealtime()
-            mviteReception.envelope(if (gateway.usbReady()) gateway.connectionEpoch() else 0L, now)
-            val grant = gateway.mviteSubscriptionGrant()
-            if (grant == null) {
-                if (!AppService.isRunning()) ensureServiceStarted(context)
-                return
+            if (gateway.mviteSubscriptionGrant() !== expected) return
+            if (!AppService.isRunning()) prepareService(context)
+            val feature = NavigationFeature.get(context)
+            update.base?.let { message ->
+                feature.handleMvite(message, expected)
             }
-            val payload = try { intent.getStringExtra("payload") } catch (_: BadParcelableException) { return }
-            val message = MviteNavigationMessage.parse(payload) ?: return
-            val repeated = duplicate(MviteNavigationMessage.ACTION + '|' + payload) && mviteReception.seenWith(grant)
-            if (!repeated) {
-                prepareService(context)
-                NavigationFeature.get(context).handleMvite(message, grant)
-            }
-            if (gateway.mviteSubscriptionGrant() === grant) {
-                mviteReception.valid(grant, message, now, liveMviteRoute())
-            }
+            feature.handleDirectNavigationUpdate(update, expected)
         }
 
         @JvmStatic
@@ -123,7 +77,7 @@ class NavBroadcastReceiver : BroadcastReceiver() {
             if (context == null || intent == null) return
             val action = intent.getAction()
             if (MviteNavigationMessage.ACTION.equals(action)) {
-                receiveMviteEnvelope(context, intent)
+                // Direct navigation must enter through an authenticated, dedicated component.
                 return
             }
             if (!NavBroadcastReceiver.knownLegacyAction(action)) {
@@ -312,13 +266,7 @@ class NavBroadcastReceiver : BroadcastReceiver() {
         private fun legacyFallbackSuppressed(context: Context?, action: String?): Boolean {
             val mode: Int = AppSettings.navSourceMode(context!!)
             val now: Long = SystemClock.elapsedRealtime()
-            val strictYandex: Boolean = mode == AppSettings.NAV_SOURCE_YANDEX
-            val recentCoreBridge: Boolean =
-                mode == AppSettings.NAV_SOURCE_AUTO &&
-                    NavBroadcastReceiver.lastCoreBridgeSnapshotAt > 0L &&
-                    now - NavBroadcastReceiver.lastCoreBridgeSnapshotAt <
-                        NavBroadcastReceiver.CORE_BRIDGE_FALLBACK_SUPPRESS_MS
-            if (!strictYandex && !recentCoreBridge) return false
+            if (mode != AppSettings.NAV_SOURCE_YANDEX) return false
             if (
                 now - NavBroadcastReceiver.lastSuppressedLogAt >=
                     NavBroadcastReceiver.SUPPRESSED_LOG_MS
@@ -327,7 +275,7 @@ class NavBroadcastReceiver : BroadcastReceiver() {
                 AppLog.navigation(
                     context,
                     ("Navigation legacy fallback suppressed: " +
-                        (if (strictYandex) "strict_yandex" else "core_bridge_recent") +
+                        "strict_yandex" +
                         " action=" +
                         action),
                 )

@@ -3,15 +3,6 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
 
-    <permission
-        android:name="kia.app.permission.NAV_BRIDGE"
-        android:protectionLevel="signature" />
-
-    <permission
-        android:name="kia.app.permission.RELAY_MVITE_TO_KIA"
-        android:protectionLevel="signature" />
-
-    <uses-permission android:name="kia.app.permission.RELAY_MVITE_TO_KIA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
@@ -53,8 +44,6 @@
         <package android:name="com.teyes.adas" />
         <package android:name="com.teyes.assistant" />
         <package android:name="ru.yandex.yandexnavi" />
-        <package android:name="com.sorento.navi" />
-        <package android:name="kia.app.mvite.service" />
         <package android:name="ru.dublgis.dgismobile" />
         <package android:name="ru.dublgis.dgismobile4preview" />
         <provider android:authorities="ru.yandex.yandexnavi.kia.bridge" />
@@ -142,7 +131,7 @@
             android:directBootAware="true"
             android:enabled="true"
             android:exported="true"
-            android:permission="kia.app.permission.NAV_BRIDGE">
+            android:permission="com.yandex.permission.READ_CREDENTIALS_STR">
             <intent-filter>
                 <action android:name="kia.yandex.v2.NAV_SNAPSHOT" />
             </intent-filter>
@@ -167,25 +156,18 @@
                 <action android:name="com.yf.navinfo" />
                 <action android:name="com.teyes.MapAssistantService" />
                 <action android:name="android.action.MOBILE_NAVIGATION" />
-                <action android:name="ssa.labs.monjaro.YN_HOOK" />
             </intent-filter>
         </receiver>
 
-        <receiver
-            android:name=".navigation.capture.MvitePartnerRelayReceiver"
-            android:exported="true"
-            android:permission="kia.app.permission.RELAY_MVITE_TO_KIA" />
-
-        <!-- Binder UID, package and publisher certificate are checked on every read. -->
-        <provider android:name=".navigation.capture.PublisherRouteProvider"
-            android:authorities="kia.app.mvite.route" android:exported="true"
-            android:grantUriPermissions="false" />
-
-        <provider
-            android:name=".update.MviteAdapterProvider"
-            android:authorities="${applicationId}.mvite.adapter"
-            android:directBootAware="false"
-            android:exported="true"
+        <receiver android:name=".NaviReceiver" android:exported="true"
+            android:permission="ru.yandex.yandexnavi.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION">
+            <intent-filter><action android:name="ssa.labs.monjaro.YN_HOOK" /></intent-filter>
+        </receiver>
+        <receiver android:name=".AttributedNaviReceiver" android:exported="true">
+            <intent-filter><action android:name="ssa.labs.monjaro.YN_HOOK" /></intent-filter>
+        </receiver>
+        <provider android:name=".navigation.capture.DirectMviteProvider"
+            android:authorities="kia.app.mvite.input" android:exported="true"
             android:grantUriPermissions="false" />
 
         <provider

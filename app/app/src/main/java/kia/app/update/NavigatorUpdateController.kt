@@ -10,7 +10,6 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import android.text.TextUtils
-import android.util.Base64
 import android.widget.Toast
 import java.io.BufferedInputStream
 import java.io.File
@@ -41,8 +40,11 @@ class NavigatorUpdateController(context: Context) {
         this.app = context.applicationContext ?: context
     }
 
+    private fun mviteSelected() = AppSettings.navSourceMode(app) == AppSettings.NAV_SOURCE_MVITE
+
     @kotlin.jvm.JvmOverloads
     fun checkAsync(activity: Activity? = null) {
+        if (activity == null && mviteSelected()) return
         if (busy || !NavigatorUpdateController.CHECK_BUSY.compareAndSet(false, true)) {
             if (activity != null)
                 Toast.makeText(activity, "Проверка Navigator уже идёт", Toast.LENGTH_SHORT).show()
@@ -68,11 +70,13 @@ class NavigatorUpdateController(context: Context) {
                 NavigatorUpdateController.latest = info
                 val installed = installedNavigator(info.packageName)
                 val manifestReady: Boolean = info.installable()
+                val otherNavigator = installed.installed && hasMviteSigner()
                 val canInstall: Boolean =
-                    manifestReady && NavigatorUpdateController.shouldInstall(info, installed)
+                    manifestReady && !otherNavigator && NavigatorUpdateController.shouldInstall(info, installed)
                 val downloaded: Boolean = canInstall && allDownloaded(info)
                 val status: String?
                 if (!manifestReady) status = "Navigator update: APK не найден"
+                else if (otherNavigator) status = "Navigator update: установлен mVite с другой подписью. Замена недоступна"
                 else if (!installed.installed)
                     status = "Navigator update: можно установить " + info.version
                 else if (NavigatorUpdateController.sameVersionDifferentArchive(info, installed)) {
@@ -128,7 +132,7 @@ class NavigatorUpdateController(context: Context) {
             } catch (e: Exception) {
                 NavigatorUpdateController.installAfterCheckActivity = WeakReference(null)
                 setNavigator(
-                    "Navigator update: ошибка " + e.javaClass.getSimpleName(),
+                    "Navigator update: не удалось проверить выпуск на GitHub. Проверьте интернет и повторите попытку.",
                     "",
                     NavigatorUpdateController.DEFAULT_PACKAGE,
                     "",
@@ -380,9 +384,13 @@ class NavigatorUpdateController(context: Context) {
     }
 
     private fun install(source: NavigatorInfo) {
+        // Only an explicit selection in Kia starts this installation. Picking a navigation source alone never does.
         NavigatorUpdateController.EXEC!!.execute({
             try {
                 val root = navigatorDir()
+                if (hasMviteSigner()) throw IllegalStateException("Установлен mVite с другой подписью. Замена недоступна")
+                require(source.packageName == DEFAULT_PACKAGE && allDownloaded(source)) { "Сборка не прошла проверку" }
+                verifyNavigatorIdentity(source, root!!)
                 val installer = app.getPackageManager().getPackageInstaller()
                 val params: PackageInstaller.SessionParams =
                     PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -425,7 +433,8 @@ class NavigatorUpdateController(context: Context) {
                 }
             } catch (e: Exception) {
                 setNavigator(
-                    "Navigator update: установщик не открылся",
+                    if (e is IllegalStateException || e is IllegalArgumentException) "Navigator update: " + e.message
+                    else "Navigator update: установщик не открылся",
                     source.version,
                     source.packageName,
                     source.displayAsset(),
@@ -459,35 +468,8 @@ class NavigatorUpdateController(context: Context) {
 
     @Throws(Exception::class)
     private fun loadManifestNavigator(): NavigatorInfo {
-        val connection =
-            URL(NavigatorUpdateController.LATEST_MANIFEST_URL).openConnection()
-                as HttpURLConnection?
-        connection!!.setConnectTimeout(12000)
-        connection.setReadTimeout(20000)
-        connection.setRequestProperty("Accept", "application/vnd.github.raw")
-        connection.setRequestProperty("User-Agent", "KiaUpdater")
-        val code: Int = connection.getResponseCode()
-        val json =
-            NavigatorUpdateController.readText(
-                if (code >= 200 && code < 300) connection.getInputStream()
-                else connection.getErrorStream()
-            )
-        check(!(code < 200 || code >= 300)) { "manifest HTTP " + code }
-        var navJson: JSONObject? = JSONObject(json).optJSONObject("navigator")
-        if (navJson == null) {
-            val contents: JSONObject = JSONObject(json)
-            val encoded = contents.optString("content", "")
-            if (!TextUtils.isEmpty(encoded)) {
-                val decoded: String =
-                    String(
-                        Base64.decode(encoded, Base64.DEFAULT),
-                        java.nio.charset.StandardCharsets.UTF_8,
-                    )
-                navJson = JSONObject(decoded).optJSONObject("navigator")
-            }
-        }
+        val navJson = GithubUpdateManifest.component("navigator")
         val info: NavigatorInfo = NavigatorInfo()
-        if (navJson == null) return info
         info.name = navJson.optString("name", "Yandex Navigator Kia hook")
         info.version = navJson.optString("version", "")
         info.versionCode = navJson.optInt("version_code", 0)
@@ -535,6 +517,29 @@ class NavigatorUpdateController(context: Context) {
             info.files.add(file)
         }
         return info
+    }
+
+    private fun hasMviteSigner(): Boolean = try {
+        app.packageManager.hasSigningCertificate(DEFAULT_PACKAGE,
+            kia.app.update.mvite.MviteNavigatorCatalog.TRUSTED_SIGNER.chunked(2).map { it.toInt(16).toByte() }.toByteArray(),
+            android.content.pm.PackageManager.CERT_INPUT_SHA256)
+    } catch (_: RuntimeException) { false }
+
+    @Suppress("DEPRECATION")
+    private fun verifyNavigatorIdentity(source: NavigatorInfo, root: File) {
+        val pm = app.packageManager
+        val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES or android.content.pm.PackageManager.GET_SIGNATURES
+        val archive = source.files.asSequence().filterNotNull().mapNotNull { pm.getPackageArchiveInfo(File(root, it.name).path, flags) }
+            .firstOrNull { it.packageName == DEFAULT_PACKAGE && it.signingInfo != null }
+            ?: throw IllegalStateException("Пакет Навигатора не прошёл проверку")
+        val installed = try { pm.getPackageInfo(DEFAULT_PACKAGE, flags) }
+            catch (_: android.content.pm.PackageManager.NameNotFoundException) { return }
+        val current = installed.signingInfo?.apkContentsSigners?.toSet().orEmpty()
+        val desired = archive.signingInfo!!.apkContentsSigners.toSet()
+        val history = archive.signingInfo!!.signingCertificateHistory?.toSet().orEmpty()
+        check(current.isNotEmpty() && (current == desired || (current.size == 1 && desired.size == 1 && current.first() in history))) {
+            "Другие подписи Навигатора. Замена недоступна"
+        }
     }
 
     private fun allDownloaded(info: NavigatorInfo?): Boolean {
@@ -668,7 +673,7 @@ class NavigatorUpdateController(context: Context) {
         }
 
         fun installable(): Boolean {
-            if (versionCode <= 0 || files.isEmpty() || !filesMetadataValid) return false
+            if (packageName != DEFAULT_PACKAGE || versionCode <= 0 || files.isEmpty() || !filesMetadataValid) return false
             for (file: NavFile? in files) {
                 if (
                     !NavigatorUpdateController.validFileMetadata(
@@ -740,8 +745,6 @@ class NavigatorUpdateController(context: Context) {
     }
 
     companion object {
-        private const val LATEST_MANIFEST_URL: String =
-            "https://api.github.com/repos/mrglonin/kia/contents/updates/latest.json?ref=main"
         private const val RAW_ROOT: String = "https://raw.githubusercontent.com/mrglonin/kia/main/"
         private const val DEFAULT_PACKAGE: String = "ru.yandex.yandexnavi"
         private val EXEC: ExecutorService? = Executors.newSingleThreadExecutor()
