@@ -24,6 +24,7 @@ import kia.app.navigation.domain.NavigationFeature
 import kia.app.protocol.adapter.AdapterCommand
 import kia.app.protocol.adapter.AdapterGateway
 import kia.app.protocol.adapter.AdapterProtocol
+import kia.app.protocol.adapter.AdapterTxOutcome
 import org.json.JSONObject
 
 class FirmwareUpdateController private constructor(context: Context) {
@@ -195,64 +196,69 @@ class FirmwareUpdateController private constructor(context: Context) {
         })
     }
 
-    fun flashFile(uri: Uri?, label: String?) {
-        if (busy) {
-            AppLog.line(app, "Firmware update: busy")
-            return
+    internal class PreparedFirmwareFile(
+        val name: String,
+        val uri: Uri,
+        internal val bytes: ByteArray,
+    ) {
+        val size: Int get() = bytes.size
+    }
+
+    internal fun prepareFile(
+        uri: Uri,
+        name: String,
+        onReady: (Result<PreparedFirmwareFile>) -> Unit,
+    ) {
+        EXEC!!.execute {
+            val result = try {
+                require(name.endsWith(".bin", ignoreCase = true)) {
+                    "Выберите файл с расширением .bin."
+                }
+                val bytes = readUri(uri) ?: throw IllegalStateException("file open failed")
+                require(bytes.isNotEmpty()) { "empty firmware" }
+                Result.success(PreparedFirmwareFile(name, uri, bytes))
+            } catch (error: Exception) {
+                Result.failure(error)
+            }
+            Handler(Looper.getMainLooper()).post { onReady(result) }
         }
-        if (uri == null) {
-            setFirmware(
-                "Firmware update: файл не выбран",
-                "",
-                "",
-                "",
-                0,
-                0,
-                false,
-                false,
-                false,
-                false,
-            )
-            return
-        }
+    }
+
+    @Synchronized
+    internal fun flashPreparedFile(
+        file: PreparedFirmwareFile,
+        epoch: Long,
+        onComplete: (Result<Unit>) -> Unit,
+    ): Boolean {
+        val gateway = AdapterGateway.get(app)
+        if (busy || gateway.exclusiveUpdateMode() || epoch <= 0L ||
+            gateway.firmwareConnectionEpoch() != epoch
+        ) return false
         busy = true
-        val assetName = if (TextUtils.isEmpty(label)) "manual.bin" else label
-        val source: kia.app.update.FirmwareUpdateController.ReleaseInfo =
-            kia.app.update.FirmwareUpdateController.ReleaseInfo()
-        source.assetName = assetName
-        source.downloadUrl = uri.toString()
+        val source = ReleaseInfo().apply {
+            assetName = file.name
+            downloadUrl = file.uri.toString()
+            assetSize = file.size.toLong()
+        }
         setFirmware(
-            "Firmware update: чтение файла " + assetName,
-            assetName,
+            "Firmware update: подготовка к записи",
+            source.assetName,
             source.downloadUrl,
             "",
             0,
-            0,
+            source.assetSize,
             false,
             false,
             true,
             false,
         )
-        FirmwareUpdateController.EXEC!!.execute({
-            try {
-                val data = readUri(uri)
-                source.assetSize = data!!.size.toLong()
+        EXEC!!.execute {
+            val result = try {
+                flashBlocking(file.bytes, source, epoch)
+                Result.success(Unit)
+            } catch (error: Exception) {
                 setFirmware(
-                    "Firmware update: файл готов " + assetName,
-                    source.assetName,
-                    source.downloadUrl,
-                    "",
-                    data.size.toLong(),
-                    data.size.toLong(),
-                    false,
-                    false,
-                    true,
-                    false,
-                )
-                flashBlocking(data, source)
-            } catch (e: Exception) {
-                setFirmware(
-                    "Firmware update: ошибка файла " + e.javaClass.getSimpleName(),
+                    "Firmware update: " + manualErrorMessage(error),
                     source.assetName,
                     source.downloadUrl,
                     "",
@@ -265,13 +271,27 @@ class FirmwareUpdateController private constructor(context: Context) {
                 )
                 AppLog.line(
                     app,
-                    "Firmware file update: " + e.javaClass.getSimpleName() + " " + e.message,
+                    "Firmware file update: " + error.javaClass.getSimpleName() + " " + error.message,
                 )
+                Result.failure(error)
             } finally {
+                if (gateway.exclusiveUpdateMode()) endExclusiveUpdateAndResync()
                 busy = false
-                endExclusiveUpdateAndResync()
             }
-        })
+            Handler(Looper.getMainLooper()).post { onComplete(result) }
+        }
+        return true
+    }
+
+    internal fun manualErrorMessage(error: Throwable): String = when (val message = error.message) {
+        "empty firmware", "firmware too large" -> "Размер файла BIN должен быть от 1 байта до 112 КБ."
+        "file open failed" -> "Не удалось прочитать выбранный файл."
+        "adapter connection changed" -> "USB-соединение с адаптером изменилось."
+        "adapter did not enter firmware mode" -> "Адаптер не ответил на запрос входа в режим прошивки."
+        "firmware finish not written" -> "Не удалось передать команду завершения прошивки."
+        "Выберите файл с расширением .bin." -> message
+        else -> if (message.orEmpty().startsWith("no ack") || message.orEmpty().startsWith("adapter cancelled"))
+            "Адаптер не подтвердил запись блока прошивки." else "Не удалось обработать прошивку. Проверьте файл и USB."
     }
 
     fun handleAck(frame: ByteArray?) {
@@ -499,13 +519,23 @@ class FirmwareUpdateController private constructor(context: Context) {
     private fun flashBlocking(
         firmware: ByteArray?,
         source: kia.app.update.FirmwareUpdateController.ReleaseInfo,
+        expectedEpoch: Long? = null,
     ) {
         require(!(firmware == null || firmware.size == 0)) { "empty firmware" }
         require(firmware.size <= FirmwareUpdateController.MAX_FIRMWARE_SIZE) {
             "firmware too large"
         }
         val gateway = AdapterGateway.get(app)
-        gateway!!.beginExclusiveUpdate()
+        if (expectedEpoch != null) check(gateway.firmwareConnectionEpoch() == expectedEpoch) {
+            "adapter connection changed"
+        }
+        gateway.beginExclusiveUpdate()
+        fun sendFirmware(command: AdapterCommand): AdapterTxOutcome? {
+            if (expectedEpoch == null) return gateway.send(command)
+            val result = gateway.sendFirmwareForConnection(command, expectedEpoch)
+            check(result == AdapterTxOutcome.WRITTEN) { "adapter connection changed" }
+            return result
+        }
         setFirmware(
             "Firmware update: вход в bootloader",
             source.assetName,
@@ -522,7 +552,7 @@ class FirmwareUpdateController private constructor(context: Context) {
         var attempt: Int = 1
         while (attempt <= 10 && !started) {
             resetAck()
-            gateway.send(
+            sendFirmware(
                 AdapterCommand.firmware("firmware start", AdapterProtocol.firmwareStart(), false)
             )
             started = waitForAck(1, 1200)
@@ -539,7 +569,7 @@ class FirmwareUpdateController private constructor(context: Context) {
             var attempt: Int = 1
             while (attempt <= 3 && !accepted) {
                 resetAck()
-                gateway.send(
+                sendFirmware(
                     AdapterCommand.firmware(
                         "firmware block",
                         AdapterProtocol.firmwareBlock(offset, block),
@@ -569,9 +599,10 @@ class FirmwareUpdateController private constructor(context: Context) {
             }
         }
         resetAck()
-        gateway.send(
+        val finish = sendFirmware(
             AdapterCommand.firmware("firmware finish", AdapterProtocol.firmwareFinish(), false)
         )
+        check(finish == AdapterTxOutcome.WRITTEN) { "firmware finish not written" }
         setFirmware(
             "Firmware update: отправлено, адаптер перезапускается",
             source.assetName,

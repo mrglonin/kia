@@ -34,6 +34,20 @@ public final class MviteSubscriptionProbeTest {
     }
 
     @Test
+    public void aTabletOnlyTokenCannotSendAfterTheAdapterConfirmsItsLicense() {
+        MviteSubscriptionProbe probe = new MviteSubscriptionProbe();
+        MviteSubscriptionGrant tablet = new MviteSubscriptionGrant(0);
+        assertTrue(probe.begin(6, true, 100));
+        probe.observe(reply(1), 6, 150);
+        MviteSubscriptionGrant granted = probe.grant(6);
+        assertNotNull(granted);
+        assertEquals(AdapterTxOutcome.BLOCKED, probe.withGrant(tablet, () -> {
+            throw new AssertionError("Tablet route attempted a USB write");
+        }));
+        assertEquals(AdapterTxOutcome.WRITTEN, probe.withGrant(granted, () -> AdapterTxOutcome.WRITTEN));
+    }
+
+    @Test
     public void reselectingOnTheSamePortDoesNotRestoreThePreviousGrant() {
         MviteSubscriptionProbe probe = new MviteSubscriptionProbe();
         assertTrue(probe.begin(7, true, 1000));

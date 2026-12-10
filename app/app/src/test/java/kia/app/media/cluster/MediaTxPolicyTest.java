@@ -6,6 +6,7 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import kia.app.core.model.MediaState;
 import kia.app.core.settings.AppSettings;
 import kia.app.protocol.adapter.MediaSourceKind;
 
@@ -69,6 +70,33 @@ public final class MediaTxPolicyTest {
         assertFalse(MediaTxPolicy.isPhysicalRadioSource(
                 "Network Radio", "com.example.player"));
         assertTrue(MediaTxPolicy.isPhysicalRadioSource("FM", "com.spd.radio"));
+    }
+
+    @Test
+    public void streamingRadioDoesNotSwitchTheClusterToFm() {
+        MediaSourceKind yandex = MediaTxPolicy.detectUniversalSource("Яндекс Музыка", "ru.yandex.radio");
+        assertSame(MediaSourceKind.CLOUD_MUSIC, yandex);
+        assertSame(MediaSourceKind.MY_MUSIC,
+                MediaTxPolicy.resolveOtherSource(yandex, AppSettings.OTHER_SOURCE_MY_MUSIC));
+        assertSame(MediaSourceKind.CLOUD_MUSIC,
+                MediaTxPolicy.detectUniversalSource("Яндекс Радио", "com.example.player"));
+        assertSame(MediaSourceKind.CLOUD_MUSIC,
+                MediaTxPolicy.detectUniversalSource(null, "com.example.onlineradio"));
+        assertFalse(MediaTxPolicy.isPhysicalRadioSource("Яндекс Музыка", "ru.yandex.radio"));
+        assertTrue(new MediaState("Яндекс Музыка", "ru.yandex.radio", "Artist", "Song", 1L, 2L)
+                .summary().startsWith("Мультимедиа: OTHER | "));
+    }
+
+    @Test
+    public void universalKeepsKnownTunerAndUnqualifiedRadioSources() {
+        assertSame(MediaSourceKind.FM_RADIO,
+                MediaTxPolicy.detectUniversalSource("FM", "com.spd.radio"));
+        assertSame(MediaSourceKind.AM_RADIO,
+                MediaTxPolicy.detectUniversalSource("AM", "com.spd.radio"));
+        assertSame(MediaSourceKind.FM_RADIO,
+                MediaTxPolicy.detectUniversalSource("FM", "ru.yandex.radio"));
+        assertSame(MediaSourceKind.FM_RADIO,
+                MediaTxPolicy.detectUniversalSource("FM радио", "com.redpower.radio"));
     }
 
     @Test

@@ -475,7 +475,8 @@ class NavigationFeature private constructor(context: Context) {
 
     @kotlin.jvm.Synchronized
     fun finishDirectionHeadingNeeded(): Boolean {
-        return state.active &&
+        return finishDirectionAvailable() &&
+            state.active &&
             !state.finishReached &&
             finishPointKnown() &&
             gpsPointKnown() &&
@@ -8739,6 +8740,7 @@ class NavigationFeature private constructor(context: Context) {
 
     @kotlin.jvm.Synchronized
     fun setFinishCompassAuto(enabled: Boolean) {
+        if (!AppSettings.navFinishDirectionAvailable(app)) return
         AppSettings.setNavFinishCompassAuto(app, enabled)
         if (!enabled) {
             clearFinalSegmentFinishDirection("finish compass auto disabled")
@@ -8957,7 +8959,7 @@ class NavigationFeature private constructor(context: Context) {
                 return
             }
             if (state.maneuver.isNullOrEmpty()) {
-                if (routeLoadingFallbackReady()) {
+                if (finishDirectionAvailable() && routeLoadingFallbackReady()) {
                     if (!sendDirectionToFinishForLoading(false))
                         sendFinishDirectionPlaceholder(false)
                 } else {
@@ -9736,6 +9738,10 @@ class NavigationFeature private constructor(context: Context) {
                         forceInactive("route_loading_no_metrics")
                         return@postDelayed
                     }
+                    if (!finishDirectionAvailable()) {
+                        sendConfiguredText()
+                        return@postDelayed
+                    }
                     if (sendDirectionToFinishForLoading(true)) {
                         AppLog.line(app, "Navigation loading fallback: direction to finish")
                     } else {
@@ -9749,6 +9755,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun sendFinishDirectionPlaceholder(force: Boolean) {
+        if (!finishDirectionAvailable()) return
         targetFinishDirectionStep = NavigationFeature.normalizeCompassStep(0)
         activeFinishDirectionDistance = 0f
         activeFinishDirectionKm = false
@@ -9776,7 +9783,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun sendDirectionToFinishFrame(force: Boolean, reason: String?): Boolean {
-        if (!finishPointKnown() || !gpsPointKnown()) return false
+        if (!finishDirectionAvailable() || !finishPointKnown() || !gpsPointKnown()) return false
         val now: Long = System.currentTimeMillis()
         if (!force && now - lastFinishDirectionAt < 700L) return true
         val absoluteBearing: Float = bearingToFinish()
@@ -9928,8 +9935,12 @@ class NavigationFeature private constructor(context: Context) {
         lastFinishDirectionAt = 0L
     }
 
+    private fun finishDirectionAvailable(): Boolean =
+        state.source != MVITE_SOURCE && AppSettings.navFinishDirectionAvailable(app)
+
     private fun finishDirectionShouldOverride(): Boolean {
-        return state.active &&
+        return finishDirectionAvailable() &&
+            state.active &&
             !state.finishReached &&
             (NavigationModeSettings.isFinishDirection(app) ||
                 (AppSettings.navFinishCompassAuto(app) && finalSegmentFinishDirectionActive))
@@ -9965,7 +9976,7 @@ class NavigationFeature private constructor(context: Context) {
         if (!state.active || state.finishReached || NavigationModeSettings.isFinishDirection(app)) {
             return false
         }
-        if (!AppSettings.navFinishCompassAuto(app)) {
+        if (!finishDirectionAvailable() || !AppSettings.navFinishCompassAuto(app)) {
             clearFinalSegmentFinishDirection(
                 "finish compass auto off " + NavigationFeature.clean(source)
             )
@@ -10844,6 +10855,7 @@ class NavigationFeature private constructor(context: Context) {
     private fun stableSourceForSpeed(incoming: String?): String? {
         val current = NavigationFeature.clean(state.source)
         val next = NavigationFeature.clean(incoming)
+        if (MVITE_SOURCE == next) return next
         if (current.isNullOrEmpty()) return NavigationFeature.first(next, "gps_speed")
         if (
             !state.active &&

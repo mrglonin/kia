@@ -84,6 +84,7 @@ object SettingsTransfer {
         SettingsTransfer.names(
             "media_profile",
             "nav_output_mode",
+            AppSettings.KEY_NAV_MVITE_OUTPUT_MODE,
             "nav_finish_direction_lead_meters",
             "nav_text_mode",
             "nav_maneuver_text_seconds",

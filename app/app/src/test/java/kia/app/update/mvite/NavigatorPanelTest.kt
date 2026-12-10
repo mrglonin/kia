@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NavigatorPanelTest {
+    @Test fun managementRequiresTheCurrentMviteSigner() {
+        assertEquals(
+            MviteNavigatorInstallation.VERIFIED,
+            MviteNavigatorInstallation.fromSigner(MviteNavigatorCatalog.TRUSTED_SIGNER),
+        )
+        assertEquals(MviteNavigatorInstallation.OTHER, MviteNavigatorInstallation.fromSigner("aa".repeat(32)))
+        assertEquals(MviteNavigatorInstallation.UNKNOWN, MviteNavigatorInstallation.fromSigner(null))
+    }
+
     @Test fun modVersionIsNotInferredFromNavigatorVersion() {
         assertEquals("Не установлен", NavigatorPanel.installationLabel(InstalledApkInfo(false,"",""),null))
         val reference = InstalledApkInfo(true, "28.5.1", MviteNavigatorCatalog.REFERENCE_SHA)

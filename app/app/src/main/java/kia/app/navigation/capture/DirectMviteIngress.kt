@@ -31,6 +31,11 @@ internal object MviteSenderPolicy {
     fun sameCaller(uid: Int, name: String?, installed: Int, packages: Array<String>?): Boolean =
         uid >= 0 && uid == installed && name == PACKAGE && packages?.toList() == listOf(PACKAGE)
 
+    /** Installation alone allows the tablet compatibility path. */
+    fun trustedNavigatorInstalled(pm: PackageManager): Boolean = try {
+        currentSigner(pm)
+    } catch (_: PackageManager.NameNotFoundException) { false } catch (_: SecurityException) { false }
+
     fun sender(pm: PackageManager, uid: Int, name: String?): Boolean = try {
         sameCaller(uid, name, pm.getPackageUid(PACKAGE, 0), pm.getPackagesForUid(uid)) &&
             currentSigner(pm)
@@ -54,8 +59,9 @@ internal class DirectMviteHistory<G : Any> {
     private var lastAt = 0L
     private val fields = LinkedHashMap<String, String>()
     @Synchronized fun clear() { owner = null; total = 0; lastAt = 0; fields.clear() }
+    @Synchronized fun hasEvents(): Boolean = fields.isNotEmpty()
     @Synchronized fun keep(grant: G, event: Event, now: Long = 0L) {
-        if (owner !== grant) clear()
+        if (owner != grant) clear()
         owner = grant
         total++
         lastAt = now
@@ -64,7 +70,7 @@ internal class DirectMviteHistory<G : Any> {
         fields[event.name] = event.raw.take(2048).ifBlank { "нет" }
     }
     @Synchronized fun text(grant: G?, now: Long = 0L): String {
-        if (owner !== grant || grant == null) clear()
+        if (owner != grant || grant == null) clear()
         if (fields.isEmpty()) return "В этом подключении ещё нет событий mVite."
         return "Принято: $total · последнее ${age(lastAt, now)}\n" + fields.entries.toList().asReversed().joinToString("\n") { (k,v) -> "$k — $v" }
     }
@@ -100,6 +106,7 @@ internal class DirectMviteHistory<G : Any> {
 
 internal object DirectMviteIngress {
     private val history = DirectMviteHistory<MviteSubscriptionGrant>()
+    private val unattributedHistory = DirectMviteHistory<Long>()
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private val queued = AtomicInteger()
     private val unverified = AtomicInteger()
@@ -114,7 +121,11 @@ internal object DirectMviteIngress {
     private fun enabled(ctx: Context): Boolean = NavigationSourcePolicy.ingressAllowed(
         AppSettings.navigationEnabled(ctx), AppSettings.navSourceMode(ctx), NavigationSourcePolicy.SOURCE_MVITE)
     internal fun clear() {
-        history.clear(); unverified.set(0); lastUnverified.set(-1L); lastVerified.set(-1L)
+        history.clear()
+        unattributedHistory.clear()
+        unverified.set(0)
+        lastUnverified.set(-1L)
+        lastVerified.set(-1L)
     }
     fun diagnostics(context: Context): String {
         if (!enabled(context)) { clear(); return "mVite · навигация Kia выключена" }
@@ -123,7 +134,7 @@ internal object DirectMviteIngress {
         val now = SystemClock.elapsedRealtime()
         val info = history.text(grant, now)
         val state = when {
-            !gateway.usbReady() -> "адаптер не подключён"
+            !gateway.usbReady() -> if (grant != null) "адаптер не подключён, маршрут читается без лицензии" else "адаптер не подключён"
             grant != null -> "лицензия активна"
             gateway.mviteSubscriptionStatus() == false -> "лицензия не активна"
             else -> "ожидание ответа адаптера"
@@ -131,31 +142,56 @@ internal object DirectMviteIngress {
         val from = lastVerified.get()
         val rejected = lastUnverified.get()
         val status = mutableListOf("mVite · $state")
-        if (grant != null) status += info
-        else if (from >= 0) status += "Источник подтверждён ${DirectMviteHistory.age(from, now)}. Данные маршрута не читались без лицензии."
+        val unattributed = unattributedHistory.text(gateway.connectionEpoch(), now)
+        val hasUnattributed = unattributedHistory.hasEvents()
+        if (hasUnattributed) {
+            status += "Получено без подтверждения отправителя · на приборку не передаётся\n$unattributed"
+        }
+        if (grant != null) {
+            if (history.hasEvents() || !hasUnattributed) status += info
+        } else if (from >= 0) {
+            status += "Источник подтверждён ${DirectMviteHistory.age(from, now)}. Данные маршрута не читались без лицензии."
+        }
         if (rejected >= 0) status += "Источник не подтверждён: ${unverified.get()} · ${DirectMviteHistory.age(rejected, now)}. Сообщения пропущены."
         return status.joinToString("\n")
     }
 
-    /** Do not access extras/ContentValues before selection and the active USB entitlement. */
-    fun accept(ctx: Context, raw: () -> Any?): Boolean {
+    fun accept(ctx: Context, raw: () -> Any?): Boolean = accept(ctx, true, raw)
+
+    /** The tablet-only token cannot authorize a USB write, including during reconnection. */
+    fun acceptUnattributed(ctx: Context, raw: () -> Any?): Boolean = accept(ctx, false, raw)
+
+    /** Do not access verified extras/ContentValues before selection and the applicable entitlement. */
+    private fun accept(ctx: Context, verified: Boolean, raw: () -> Any?): Boolean {
         if (!enabled(ctx)) return false
         val gateway = AdapterGateway.get(ctx)
         val stamp = SystemClock.elapsedRealtime()
-        lastVerified.set(stamp)
-        val grant = gateway.mviteSubscriptionGrant() ?: return false
+        val epoch = gateway.connectionEpoch()
+        val grant = if (verified) {
+            lastVerified.set(stamp)
+            gateway.mviteSubscriptionGrant() ?: return false
+        } else gateway.mviteTabletGrant()
         val event = try { DirectMviteHistory.event(raw() as? String) }
             catch (_: BadParcelableException) { null } catch (_: ClassCastException) { null } ?: return false
         if (queued.incrementAndGet() > 32) { queued.decrementAndGet(); return false }
         val task = Runnable {
             try {
-                if (enabled(ctx) && gateway.mviteSubscriptionGrant() === grant && SystemClock.elapsedRealtime() - stamp <= 2500L) {
-                    val update = MviteDecoder.read(event.raw)
-                    if (update != null) {
-                        if (update.base?.kind == MviteNavigationMessage.Kind.ROUTE_ACTIVE && !update.base.active) history.clear()
-                        history.keep(grant, DirectMviteHistory.Event(update.label, update.diagnosticDescription), stamp)
-                        NavBroadcastReceiver.receiveDirect(ctx, update, grant)
-                    } else history.keep(grant, DirectMviteHistory.Event("Прочие сообщения", "получено событие без отображения"), stamp)
+                if (!enabled(ctx) || SystemClock.elapsedRealtime() - stamp > 2500L) return@Runnable
+                if (verified && gateway.mviteSubscriptionGrant() !== grant) return@Runnable
+                if (!verified && gateway.connectionEpoch() != epoch) return@Runnable
+                val update = MviteDecoder.read(event.raw)
+                val routeEnded = update?.base?.let { it.kind == MviteNavigationMessage.Kind.ROUTE_ACTIVE && !it.active } == true
+                val entry = if (update == null) DirectMviteHistory.Event("Прочие сообщения", "получено событие без отображения")
+                    else DirectMviteHistory.Event(update.label, update.diagnosticDescription)
+                if (verified) {
+                    if (routeEnded) history.clear()
+                    history.keep(requireNotNull(grant), entry, stamp)
+                } else {
+                    if (routeEnded) unattributedHistory.clear()
+                    unattributedHistory.keep(epoch, entry, stamp)
+                }
+                if (update != null && grant != null) {
+                    NavBroadcastReceiver.receiveDirect(ctx, update, grant)
                 }
             } finally { queued.decrementAndGet() }
         }

@@ -1,6 +1,8 @@
 package kia.app.media.capture;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -45,6 +47,15 @@ public final class MediaSessionSelectionPolicyTest {
                 candidate("music.preferred", false));
 
         assertEquals(1, select(candidates, "music.preferred", Collections.emptySet()));
+    }
+
+    @Test
+    public void pausedMetadataStaysOnlyForTheLastPlayingPackageWhileAudioIsIdle() {
+        String poweramp = "com.maxmpz.audioplayer";
+        assertTrue(MediaSessionSelectionPolicy.retainPaused(poweramp, poweramp, false));
+        assertFalse(MediaSessionSelectionPolicy.retainPaused(poweramp, poweramp, true));
+        assertFalse(MediaSessionSelectionPolicy.retainPaused(null, poweramp, false));
+        assertFalse(MediaSessionSelectionPolicy.retainPaused("music.other", poweramp, false));
     }
 
     @Test

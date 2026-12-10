@@ -1,6 +1,5 @@
 package kia.app.media.cluster
 
-import java.util.Locale
 import kia.app.core.settings.AppSettings
 import kia.app.protocol.adapter.MediaSourceKind
 
@@ -29,20 +28,7 @@ object MediaTxPolicy {
 
     @JvmStatic
     fun detectUniversalSource(source: String?, packageName: String?): MediaSourceKind? {
-        val text: String? =
-            (((if (source == null) "" else source) +
-                    " " +
-                    (if (packageName == null) "" else packageName)))
-                .lowercase(Locale.US)
-        if (
-            text!!.contains("интернет") ||
-                text.contains("network radio") ||
-                text.contains("net radio") ||
-                text.contains("s-radio") ||
-                text.contains("s radio")
-        ) {
-            return MediaSourceKind.CLOUD_MUSIC
-        }
+        if (MediaSourceKind.isStreamingRadio(source, packageName)) return MediaSourceKind.CLOUD_MUSIC
         return MediaSourceKind.from(source, packageName)
     }
 

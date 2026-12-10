@@ -4,7 +4,7 @@ package kia.app.update
 internal object MviteLicensePresentation {
     fun text(state: String, uid: String?): String {
         val status = when (state) {
-            "disconnected" -> "Адаптер не подключён. Навигатор можно скачать сейчас."
+            "disconnected" -> "Адаптер не подключён. Подключите его для вывода маршрута на приборку."
             "waiting_usb" -> "Адаптер подключён. Ждём доступа к USB."
             "usb_unknown" -> "Не удалось определить состояние USB."
             "changing", "checking" -> "Проверяем лицензию адаптера…"

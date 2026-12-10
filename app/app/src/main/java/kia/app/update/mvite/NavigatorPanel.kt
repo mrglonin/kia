@@ -7,23 +7,36 @@ import android.content.Context
 import java.util.concurrent.Executors
 
 /** Installed identity is read offline; loading the cloud catalogue requires a button press. */
-internal class NavigatorPanel(private val activity: Activity, dialog: KiaDialog) {
+internal class NavigatorPanel(
+    private val activity: Activity,
+    private val dialog: KiaDialog,
+    private val onInstallation: (MviteNavigatorInstallation) -> Unit,
+) {
     private val status = dialog.card("Яндекс Навигатор").apply { text = "Проверяем версию…" }
     private var generation = 0
     fun refresh() {
         val seq = ++generation
         val app = activity.applicationContext
         reader.execute {
-            val result = try {
-                val info = InstalledApkInfo.read(app, MviteNavigatorCatalog.NAV_PACKAGE)
-                val saved = app.getSharedPreferences("navigator-build", Context.MODE_PRIVATE)
-                val name = if (info.sourceSha256.isNotEmpty() && saved.getString("sha", "") == info.sourceSha256)
-                    saved.getString("name", null) else null
-                installationLabel(info, name)
-            } catch (_: Exception) { "Версия не определена" }
+            val installation = MviteNavigatorInstallation.read(app.packageManager)
+            val result = when (installation) {
+                MviteNavigatorInstallation.MISSING -> "mVite не установлен"
+                MviteNavigatorInstallation.OTHER -> "Установлена другая сборка Яндекс Навигатора"
+                MviteNavigatorInstallation.UNKNOWN -> "Не удалось проверить подпись Навигатора"
+                MviteNavigatorInstallation.VERIFIED -> runCatching {
+                    val info = InstalledApkInfo.read(app, MviteNavigatorCatalog.NAV_PACKAGE)
+                    val saved = app.getSharedPreferences("navigator-build", Context.MODE_PRIVATE)
+                    val name = saved.getString("name", null)?.takeIf {
+                        info.sourceSha256.isNotEmpty() && saved.getString("sha", "") == info.sourceSha256
+                    }
+                    check(info.installed)
+                    installationLabel(info, name)
+                }.getOrDefault("Подпись mVite подтверждена · версия не определена")
+            }
             activity.runOnUiThread {
-                if (seq == generation && !activity.isFinishing && !activity.isDestroyed) {
+                if (seq == generation && dialog.isShowing && !activity.isFinishing && !activity.isDestroyed) {
                     status.text = result
+                    onInstallation(installation)
                 }
             }
         }

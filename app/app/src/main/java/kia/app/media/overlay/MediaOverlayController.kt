@@ -327,10 +327,7 @@ class MediaOverlayController private constructor(context: Context) {
         if (!AppSettings.callEnabled(app)) return "BT звонок: выключен"
         val call: CallState? = StateStore.call()
         if (call == null || !call.active) {
-            return ("BT звонок: нет активного звонка" +
-                "\nШильдик: " +
-                AppSettings.callSourceLabel(app) +
-                "\nTEYES CC4 Pro")
+            return "BT звонок: нет активного звонка\nШильдик: " + AppSettings.callSourceLabel(app)
         }
         val now: Long = System.currentTimeMillis()
         return ("BT звонок: активен" +
@@ -371,7 +368,7 @@ class MediaOverlayController private constructor(context: Context) {
         val profile: Int = AppSettings.mediaProfile(app)
         if (profile == AppSettings.MEDIA_PROFILE_TEYES) return "TEYES widget + SPD media/radio/bt"
         if (profile == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID)
-            return "MediaSession + радио по базе Kia"
+            return "MediaSession + радио + штатный плеер SPD"
         if (profile == AppSettings.MEDIA_PROFILE_UART_REAL)
             return "MediaSession, source 0x7A не трогаем"
         return "нет"
@@ -381,7 +378,9 @@ class MediaOverlayController private constructor(context: Context) {
         val frequency: String? = RadioStationStore.currentFrequency(media)
         if (frequency == null || frequency.isEmpty()) return
         val band: String = RadioStationStore.currentBand(media)!!
-        val station: String? = RadioStationStore.resolve(app, band, frequency, "")
+        val station =
+            if (AppSettings.universalMediaProfile(app)) media?.title
+            else RadioStationStore.resolve(app, band, frequency, "")
         out.append("\nРадио: ").append(band).append(' ').append(frequency)
         if (station != null && !station.isEmpty()) out.append(" -> ").append(station)
         out.append("\nБаза станций: ").append(RadioStationStore.summary(app, 3))

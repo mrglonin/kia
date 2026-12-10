@@ -155,7 +155,10 @@ internal class UniversalMediaTxCoordinator(context: Context) {
         val modeChanged: Boolean = transition.modeChanged
         val sourceChanged: Boolean = transition.sourceChanged
 
-        if (!transition.sendText && !resumed) return
+        if (!transition.sendText && !resumed) {
+            if (desiredMediaKey != mediaKey) beginGeneration(mediaKey)
+            return
+        }
         if (resumed || !TextUtils.equals(desiredMediaKey, mediaKey)) {
             beginGeneration(mediaKey)
         }
@@ -177,14 +180,18 @@ internal class UniversalMediaTxCoordinator(context: Context) {
             }
             lastModeKey = modeKey
             lastSourceKey = sourceKey
-            settleUntilElapsed =
-                (SystemClock.elapsedRealtime() + AppSettings.mediaSourceDelayMs(app, profile))
+            // Frequency and text travel separately. Finishing the current mode's settle delay
+            // is enough for a retune within FM/AM, even if the user advances a few stations.
+            if (!radioLike || modeChanged || profile != AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID) {
+                settleUntilElapsed =
+                    SystemClock.elapsedRealtime() + AppSettings.mediaSourceDelayMs(app, profile)
+            }
             reassertNextText = AppSettings.mediaSourceReassertEnabled(app)
             appendJournal(
                 ("SCHEDULE source=" +
                     kind.name +
                     " delay=" +
-                    AppSettings.mediaSourceDelayMs(app, profile) +
+                    (settleUntilElapsed - SystemClock.elapsedRealtime()).coerceAtLeast(0L) +
                     "ms")
             )
         }
@@ -644,7 +651,7 @@ internal class UniversalMediaTxCoordinator(context: Context) {
                     !TextUtils.isEmpty(state.title))
         }
 
-        private fun textCommand(kind: MediaSourceKind?): Int {
+        internal fun textCommand(kind: MediaSourceKind?): Int {
             if (UniversalMediaTxCoordinator.isRadioKind(kind)) return AdapterProtocol.CMD_RADIO_TEXT
             if (kind == MediaSourceKind.USB_MUSIC) return AdapterProtocol.CMD_USB_TEXT
             if (kind == MediaSourceKind.ANDROID_AUTO) return AdapterProtocol.CMD_ANDROID_AUTO_TEXT

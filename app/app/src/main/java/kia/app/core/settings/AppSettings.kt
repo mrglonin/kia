@@ -28,6 +28,7 @@ object AppSettings {
     private const val KEY_COMPASS_FORCE: String = "compass_force"
     internal const val OBSOLETE_COMPASS_FORMAT_KEY: String = "compass_kia_navi_format"
     private const val KEY_NAV_OUTPUT_MODE: String = "nav_output_mode"
+    internal const val KEY_NAV_MVITE_OUTPUT_MODE: String = "nav_mvite_output_mode"
     private const val KEY_NAV_TBT: String = "nav_tbt"
     private const val KEY_NAV_FINISH_DIRECTION: String = "nav_finish_direction"
     private const val KEY_NAV_FINISH_DIRECTION_LEAD_METERS: String =
@@ -712,17 +713,32 @@ object AppSettings {
     @JvmStatic
     fun navOutputMode(context: Context): Int {
         val p = AppSettings.prefs(context)
-        if (!p.contains(AppSettings.KEY_NAV_OUTPUT_MODE)) return AppSettings.legacyNavOutputMode(p)
-        return NavigationOutputMode.normalize(
-            p.getInt(AppSettings.KEY_NAV_OUTPUT_MODE, NavigationOutputMode.NORMAL)
-        )
+        val storedMode = if (p.contains(AppSettings.KEY_NAV_OUTPUT_MODE)) {
+            NavigationOutputMode.normalize(
+                p.getInt(AppSettings.KEY_NAV_OUTPUT_MODE, NavigationOutputMode.NORMAL)
+            )
+        } else {
+            AppSettings.legacyNavOutputMode(p)
+        }
+        if (AppSettings.navFinishDirectionAvailable(context)) return storedMode
+        return if (NavigationOutputMode.isTbt(p.getInt(KEY_NAV_MVITE_OUTPUT_MODE, storedMode))) {
+            NavigationOutputMode.TBT
+        } else {
+            NavigationOutputMode.NORMAL
+        }
     }
 
     @JvmStatic
     fun setNavOutputMode(context: Context, mode: Int) {
         val normalized: Int = NavigationOutputMode.normalize(mode)
-        AppSettings.prefs(context)
-            .edit()
+        val edit = AppSettings.prefs(context).edit()
+        if (!AppSettings.navFinishDirectionAvailable(context)) {
+            if (!NavigationOutputMode.isFinishDirection(normalized)) {
+                edit.putInt(KEY_NAV_MVITE_OUTPUT_MODE, normalized).apply()
+            }
+            return
+        }
+        edit
             .putInt(AppSettings.KEY_NAV_OUTPUT_MODE, normalized)
             .putBoolean(AppSettings.KEY_NAV_TBT, NavigationOutputMode.isTbt(normalized))
             .putBoolean(
@@ -731,6 +747,10 @@ object AppSettings {
             )
             .apply()
     }
+
+    @JvmStatic
+    fun navFinishDirectionAvailable(context: Context): Boolean =
+        AppSettings.navSourceMode(context) != AppSettings.NAV_SOURCE_MVITE
 
     @JvmStatic
     fun navFinishDirectionLeadMeters(context: Context?): Int {
@@ -747,11 +767,13 @@ object AppSettings {
 
     @JvmStatic
     fun navFinishCompassAuto(context: Context): Boolean {
-        return AppSettings.prefs(context).getBoolean(AppSettings.KEY_NAV_FINISH_COMPASS_AUTO, true)
+        return AppSettings.navFinishDirectionAvailable(context) &&
+            AppSettings.prefs(context).getBoolean(AppSettings.KEY_NAV_FINISH_COMPASS_AUTO, true)
     }
 
     @JvmStatic
     fun setNavFinishCompassAuto(context: Context, value: Boolean) {
+        if (!AppSettings.navFinishDirectionAvailable(context)) return
         AppSettings.prefs(context)
             .edit()
             .putBoolean(AppSettings.KEY_NAV_FINISH_COMPASS_AUTO, value)

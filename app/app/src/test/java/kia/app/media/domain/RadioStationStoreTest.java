@@ -15,7 +15,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import kia.app.core.model.MediaState;
+
 public class RadioStationStoreTest {
+    @Test
+    public void numericStreamingMetadataDoesNotBecomeATunerFrequency() {
+        MediaState stream = new MediaState("Яндекс Радио", "ru.yandex.radio", "98.5", "Track", -1, 1);
+        MediaState tuner = new MediaState("FM", "com.spd.radio", "98.5", "Station", -1, 1);
+
+        assertEquals("", RadioStationStore.currentFrequency(stream));
+        assertEquals("98.5", RadioStationStore.currentFrequency(tuner));
+    }
+
     @Test
     public void manualNameSurvivesAutomaticLearningAndLegacyTeyesUpdate() {
         TestContext context = new TestContext();
@@ -46,6 +57,18 @@ public class RadioStationStoreTest {
                 context, "FM", "99.9", "Station Two"));
         assertEquals("Station Two", RadioStationStore.entries(context).get(0).name);
         assertFalse(RadioStationStore.entries(context).get(0).manual);
+    }
+
+    @Test
+    public void liveNameUsesFrequencyUntilTunerSuppliesNewNameEvenWithOldLearnedEntry() {
+        TestContext context = new TestContext();
+
+        RadioStationStore.resolveUniversal(context, "FM", "100.5", "Old learned name");
+        assertEquals("FM 100.5", RadioStationStore.resolveUniversal(context, "FM", "100.5", ""));
+        assertEquals("FM 100.5", RadioStationStore.resolveUniversal(context, "FM", "100.5", "100.5 MHz"));
+        assertEquals("Old learned name", RadioStationStore.entries(context).get(0).name);
+        assertEquals("Current name", RadioStationStore.resolveUniversal(
+                context, "FM", "100.5", "Current name"));
     }
 
     @Test

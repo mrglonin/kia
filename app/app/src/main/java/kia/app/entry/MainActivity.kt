@@ -85,6 +85,8 @@ import kia.app.diagnostics.DiagnosticBundleExporter
 import kia.app.diagnostics.SupportReportDialog
 import kia.app.diagnostics.SettingsTransfer
 import kia.app.media.capture.MediaNotificationListener
+import kia.app.media.cluster.MediaTxPolicy
+import kia.app.media.cluster.UniversalMediaTxCoordinator
 import kia.app.media.domain.CallFeature
 import kia.app.media.domain.MediaFeature
 import kia.app.media.domain.MediaSettingsVisibilityPolicy
@@ -113,6 +115,7 @@ import kia.app.update.AppUpdateCheckPolicy
 import kia.app.update.MviteSetup
 import kia.app.update.AppUpdateController
 import kia.app.update.FirmwareUpdateController
+import kia.app.update.ManualFirmwareDialog
 import kia.app.update.NavigatorUpdateController
 import kia.app.update.UpdateNotificationController
 import kia.app.update.UpdateOffers
@@ -169,6 +172,7 @@ class MainActivity : Activity() {
     private var updatesPanelView: LinearLayout? = null
     private var firmwareStatus: TextView? = null
     private var firmwareActionButton: FrameLayout? = null
+    private var firmwarePickAnother: View? = null
     private var firmwareProgressFill: View? = null
     private var firmwareActionText: TextView? = null
     private var firmwareActionHintText: TextView? = null
@@ -198,7 +202,9 @@ class MainActivity : Activity() {
     private val ampInputs: ArrayList<EditText?> = ArrayList()
     private val tpmsInputs: ArrayList<EditText?> = ArrayList()
     private var pendingFirmwareUri: Uri? = null
-    private var pendingFirmwareLabel: String? = ""
+    private var pendingFirmwareLabel = ""
+    private var manualFirmwareDialog: ManualFirmwareDialog? = null
+    private var confirmFirmwareAfterResume = false
     private var appUpdater: AppUpdateController? = null
     private var navigatorUpdater: NavigatorUpdateController? = null
     private var firmwareUpdater: FirmwareUpdateController? = null
@@ -213,8 +219,9 @@ class MainActivity : Activity() {
     private var renderedTpmsWarningKey: String? = ""
     private var mainScrollY: Int = 0
     private var settingsScrollY: Int = 0
-    private var experimentalExpanded = false
     private var focusExperimentalAfterRender = false
+    private var focusNavigationDiagnosticsAfterRender = false
+    private var focusFirmwareAfterRender = false
     private var focusUpdatesAfterRender: Boolean = false
     private var radioStationManagerScrollY: Int = 0
     private var restoreRadioStationManagerScroll: Boolean = false
@@ -779,6 +786,10 @@ class MainActivity : Activity() {
         applyImmersiveMode()
         if ((settingsMode || selectedTab == MainActivity.TAB_SETTINGS) && tabContent != null)
             renderTab()
+        if (confirmFirmwareAfterResume) {
+            confirmFirmwareAfterResume = false
+            runManualFirmwareAction()
+        }
     }
 
     override protected fun onNewIntent(intent: Intent?) {
@@ -789,6 +800,7 @@ class MainActivity : Activity() {
 
     override protected fun onPause() {
         activityVisible = false
+        manualFirmwareDialog?.dismiss()
         handler.removeCallbacks(refreshTick)
         handler.removeCallbacks(pendingStateRefresh)
         cancelRctaDemoSequence()
@@ -890,6 +902,7 @@ class MainActivity : Activity() {
         pendingFirmwareLabel = label
         renderTab()
         refresh()
+        if (activityVisible) runManualFirmwareAction() else confirmFirmwareAfterResume = true
     }
 
     private fun handleUserFileResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -962,6 +975,7 @@ class MainActivity : Activity() {
 
     override protected fun onDestroy() {
         MviteSetup.onDestroy(this)
+        manualFirmwareDialog?.dismiss()
         KiaPopupPresenter.destroyed(this)
         handler.removeCallbacksAndMessages(null)
         supportReportDialog?.dismiss()
@@ -1679,6 +1693,7 @@ class MainActivity : Activity() {
         updatesPanelView = null
         firmwareStatus = null
         firmwareActionButton = null
+        firmwarePickAnother = null
         firmwareProgressFill = null
         firmwareActionText = null
         firmwareActionHintText = null
@@ -2907,7 +2922,7 @@ class MainActivity : Activity() {
     private fun showSettingsSearch() {
         val input: EditText = EditText(android.view.ContextThemeWrapper(this, R.style.KiaAlertTheme))
         input.setSingleLine(true)
-        input.setHint("Например: Yandex, давление, радио, обновление")
+        input.setHint("Например: диагностика, прошивка, радио")
         input.setInputType(InputType.TYPE_CLASS_TEXT)
         input.setImeOptions(EditorInfo.IME_ACTION_SEARCH)
         val pad: Int = dp(18)
@@ -2929,9 +2944,13 @@ class MainActivity : Activity() {
                     return@setOnClickListener
                 }
                 if (target == MainActivity.SETTINGS_GENERAL && query.orEmpty().contains("разреш", ignoreCase = true)) focusPermissionsAfterRender = true
-                if (isExperimentalQuery(query)) {
-                    experimentalExpanded = true
-                    focusExperimentalAfterRender = true
+                if (target == MainActivity.SETTINGS_GENERAL) {
+                    if (isExperimentalQuery(query)) focusExperimentalAfterRender = true
+                    val queryText = query.orEmpty().lowercase(Locale.ROOT)
+                    if (queryText.contains("прошив")) focusFirmwareAfterRender = true
+                    if (queryText.contains("диагност") &&
+                        MainActivity.containsAny(queryText, "навиг", "маршрут", "mvite", "yandex", "яндекс")
+                    ) focusNavigationDiagnosticsAfterRender = true
                 }
                 settingsTab = target
                 settingsScrollY = 0
@@ -2959,6 +2978,7 @@ class MainActivity : Activity() {
     private fun settingsTabForQuery(query: String?): Int {
         val value: String? = if (query == null) "" else query.trim { it <= ' ' }.lowercase(Locale.ROOT)
         if (value!!.isEmpty()) return settingsTab
+        if (value.contains("прошив")) return MainActivity.SETTINGS_GENERAL
         if (MainActivity.containsAny(value, "отчёт", "отчет", "поддержк", "обращени", "диагност", "панель диагностики")) return MainActivity.SETTINGS_GENERAL
         if (isExperimentalQuery(value) || value.contains("разреш") || GeneralAdapterStatus.isSearchTarget(value)) return MainActivity.SETTINGS_GENERAL
         if (MainActivity.containsAny(value, "угол руля", "угла руля", "руль", "руля", "парковоч", "sas", "люк", "sunroof")) return MainActivity.SETTINGS_CANBUS
@@ -4792,7 +4812,7 @@ class MainActivity : Activity() {
         addSection(
             root,
             "Источник",
-            "Выберите источник подсказок. Нажмите mVite, чтобы проверить адаптер и выбрать версию Навигатора.",
+            "Выберите источник подсказок. Нажмите mVite, чтобы открыть его настройки.",
             navSourceAction(AppSettings.NAV_SOURCE_YANDEX, "Yandex", "только Yandex Core Bridge"),
             navSourceAction(AppSettings.NAV_SOURCE_2GIS, "2GIS", "только dashboard 2GIS"),
             navSourceAction(AppSettings.NAV_SOURCE_MVITE, "mVite", "прямой приём от Навигатора"),
@@ -5088,7 +5108,7 @@ class MainActivity : Activity() {
     private fun navigationTextOutputText(mode: Int): String {
         when (mode) {
             1 -> return "после манёвра"
-            2 -> return "финиш"
+            2 -> return if (usingMvite()) "остаток маршрута" else "финиш"
             0 -> return "текущая улица"
             else -> return "текущая улица"
         }
@@ -5117,28 +5137,32 @@ class MainActivity : Activity() {
         )
         addSettingsSubHeader(panel, "Режим маршрута", "активен только один режим")
         val normalMode: Boolean = navNormalSettingsEnabled()
-        addActionGridColumns(
-            panel,
-            3,
+        val finishDirectionAvailable = AppSettings.navFinishDirectionAvailable(this)
+        val routeModes = mutableListOf(
             navRouteModeAction(NavigationOutputMode.NORMAL, "Обычный", "манёвр + серая дорога"),
             navRouteModeAction(NavigationOutputMode.TBT, "TBT", "отдельные TBT-иконки"),
-            navRouteModeAction(
-                NavigationOutputMode.FINISH_DIRECTION,
-                "К флагу",
-                "стрелка к точке финиша",
-            ),
         )
-        finishCompassAutoToggle =
-            addInlineSwitch(
+        if (finishDirectionAvailable) {
+            routeModes.add(
+                navRouteModeAction(
+                    NavigationOutputMode.FINISH_DIRECTION,
+                    "К флагу",
+                    "стрелка к точке финиша",
+                )
+            )
+        }
+        addActionGridColumns(panel, routeModes.size, *routeModes.toTypedArray())
+        if (finishDirectionAvailable) {
+            finishCompassAutoToggle = addInlineSwitch(
                 panel,
                 "Компас к финишу",
                 "300 м всегда, до 1 км после последнего манёвра",
                 AppSettings.navFinishCompassAuto(this),
-                CompoundButton.OnCheckedChangeListener { button: CompoundButton?, enabled: Boolean
-                    ->
-                    this.toggleFinishCompassAuto(button, enabled)
+                CompoundButton.OnCheckedChangeListener { button, enabled ->
+                    toggleFinishCompassAuto(button, enabled)
                 },
             )
+        }
         panel.addView(settingsDivider())
         addSettingsSubHeader(
             panel,
@@ -5175,7 +5199,8 @@ class MainActivity : Activity() {
                 normalMode,
             ),
             navSettingsAction(
-                navAddressAction(2, "Улица финиша", "адрес или место назначения"),
+                if (usingMvite()) navAddressAction(2, "Остаток маршрута", "расстояние и время до финиша")
+                else navAddressAction(2, "Улица финиша", "адрес или место назначения"),
                 normalMode,
             ),
             navSettingsAction(navEtaTimeModeAction()!!, normalMode),
@@ -5384,26 +5409,11 @@ class MainActivity : Activity() {
 
     private fun experimentalFeaturesPanel(): LinearLayout {
         val panel = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val toggle = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; minimumHeight = dp(60) }
-        addSettingsPanelHeader(toggle, "Экспериментальные функции", null, MainActivity.COLOR_ACCENT_BLUE)
-        val state = roleText("", KiaTextRole.CAPTION, MainActivity.COLOR_MUTED)
-        state.setPadding(dp(14), dp(5), 0, dp(8))
-        toggle.addView(state)
-        fun updateExpansion() {
-            content.visibility = if (experimentalExpanded) View.VISIBLE else View.GONE
-            state.text = if (experimentalExpanded) "Виджет давления TEYES · Свернуть" else "Виджет давления TEYES · Раскрыть"
-            toggle.contentDescription = experimentalSectionDescription()
-        }
-        toggle.isFocusable = true
-        toggle.setOnClickListener { experimentalExpanded = !experimentalExpanded; updateExpansion() }
-        updateExpansion()
-        panel.addView(toggle)
-        panel.addView(content)
+        addSettingsPanelHeader(panel, "Экспериментальные функции", null, MainActivity.COLOR_ACCENT_BLUE)
         addInlineSwitch(
-            content,
-            "Передавать давление в виджет TEYES",
-            "Давление в барах. Температура не передаётся.",
+            panel,
+            "Виджет давления TEYES",
+            "Показывать давление с USB-адаптера Kia в штатном виджете.",
             AppSettings.teyesTpmsWidgetForwardEnabled(this),
             CompoundButton.OnCheckedChangeListener { button, checked ->
                 AppSettings.setTeyesTpmsWidgetForwardEnabled(this, checked)
@@ -5412,21 +5422,13 @@ class MainActivity : Activity() {
                 refresh()
             },
         )
-        val hint: TextView =
-            text(
-                ("Пока включено, источник виджета — USB-адаптер KIA. " +
-                    "Добавьте штатный виджет TEYES на главный экран. " +
-                    "При принудительной остановке KIA последнее значение может остаться в виджете."),
-                if (isCompact()) 13 else 15,
-                MainActivity.COLOR_MUTED,
-            )
-        val hintLp: LinearLayout.LayoutParams =
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-        hintLp.setMargins(0, dp(10), 0, 0)
-        content.addView(hint, hintLp)
+        val hint = roleText(
+            "Добавьте штатный виджет TEYES на главный экран. Передаётся только давление, в барах. " +
+                "При принудительной остановке Kia в виджете может остаться последнее значение.",
+            KiaTextRole.CAPTION,
+            MainActivity.COLOR_MUTED,
+        )
+        panel.addView(hint, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         if (focusExperimentalAfterRender) {
             focusExperimentalAfterRender = false
             panel.post { if (panel.isAttachedToWindow) activeScrollView?.scrollTo(0, panel.top) }
@@ -5434,11 +5436,24 @@ class MainActivity : Activity() {
         return panel
     }
 
-    private fun experimentalSectionDescription(): String =
-        if (experimentalExpanded) "Экспериментальные функции. Свернуть" else "Экспериментальные функции. Раскрыть"
-
     private fun renderGeneralSettingsTab(root: LinearLayout) {
         root.addView(generalHealthPanel())
+        val navigationDiagnostics = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
+        navigationDebugToggle = addInlineSwitch(
+            navigationDiagnostics,
+            "Диагностика навигации",
+            "Показывать полученные данные и команды приборке поверх карты.",
+            AppSettings.navOverlayEnabled(this),
+            CompoundButton.OnCheckedChangeListener { button, enabled -> toggleNavDebug(button, enabled) },
+        )
+        root.addView(navigationDiagnostics)
+        if (AppSettings.expertMode(this)) root.addView(navigationLivePanel())
+        if (focusNavigationDiagnosticsAfterRender) {
+            focusNavigationDiagnosticsAfterRender = false
+            navigationDiagnostics.post {
+                if (navigationDiagnostics.isAttachedToWindow) activeScrollView?.scrollTo(0, navigationDiagnostics.top)
+            }
+        }
         addPermissionSection(root)
         updatesPanelView = generalUpdatesPanel()
         root.addView(updatesPanelView)
@@ -5473,10 +5488,13 @@ class MainActivity : Activity() {
         root.addView(generalDataPanel())
         root.addView(generalAppPanel())
         root.addView(experimentalFeaturesPanel())
-        if (AppSettings.expertMode(this)) {
-            root.addView(firmwarePanel())
-        }
         root.addView(generalVersionFooter())
+        val firmware = firmwarePanel()
+        root.addView(firmware)
+        if (focusFirmwareAfterRender) {
+            focusFirmwareAfterRender = false
+            firmware.post { if (firmware.isAttachedToWindow) activeScrollView?.scrollTo(0, firmware.top) }
+        }
     }
 
     private fun sunroofSettingsPanel(): LinearLayout {
@@ -5678,12 +5696,6 @@ class MainActivity : Activity() {
                 Runnable { copyShortDiagnostic() }))
         addInlineSwitch(panel, "Проверка RCTA", "Показать предупреждение слева и справа.", rctaDiagnosticsActive,
             CompoundButton.OnCheckedChangeListener { button, enabled -> toggleRctaDiagnostics(button, enabled) })
-        if (AppSettings.expertMode(this)) {
-            navigationDebugToggle = addInlineSwitch(panel, "Диагностика навигации",
-                "Показывать служебные данные поверх карты.", AppSettings.navOverlayEnabled(this),
-                CompoundButton.OnCheckedChangeListener { button, enabled -> toggleNavDebug(button, enabled) })
-            panel.addView(navigationLivePanel())
-        }
         return panel
     }
 
@@ -6194,6 +6206,7 @@ class MainActivity : Activity() {
         updateTpmsAlertsToggle()
         updateTpmsInputs()
         updateAmpInputs()
+        manualFirmwareDialog?.refresh()
         updateFirmwareActionButton()
         if (log != null) log!!.setText(AppLog.lastLines(36))
     }
@@ -6638,11 +6651,19 @@ class MainActivity : Activity() {
         if (profile == AppSettings.MEDIA_PROFILE_TEYES) return "teyes_widget+spd"
         if (profile == AppSettings.MEDIA_PROFILE_UART_REAL)
             return "media_session+uart_real_text_only"
-        if (profile == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID) return "media_session+radio_db"
+        if (profile == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID) return "media_session+spd_radio+spd_media"
         return "off"
     }
 
     private fun mediaTextCommandDebug(media: MediaState?): String {
+        if (AppSettings.mediaProfile(this) == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID) {
+            if (media == null || media.source.isEmpty()) return "-"
+            val detected = MediaTxPolicy.detectUniversalSource(media.source, media.packageName)
+            val kind = MediaTxPolicy.resolveOtherSource(detected, AppSettings.otherMediaSourceMode(this))
+            return String.format(
+                Locale.US, "0x%02X %s", UniversalMediaTxCoordinator.textCommand(kind), kind?.defaultLabel(),
+            )
+        }
         val text: String? =
             (((if (media == null) "" else media.source) +
                     " " +
@@ -6948,11 +6969,11 @@ class MainActivity : Activity() {
 
     private fun setNavSourceMode(mode: Int) {
         AppService.start(this)
+        val previousMode = AppSettings.navSourceMode(this)
         NavigationFeature.get(this).setSourceMode(mode)
-        updateNavSourceModeButtons()
+        if (previousMode != AppSettings.navSourceMode(this)) renderTab()
         refresh()
         UpdateNotificationController.refresh(this)
-        if (mode == AppSettings.NAV_SOURCE_MVITE) MviteSetup.show(this)
     }
 
     private fun setNavRouteOutputMode(mode: Int) {
@@ -7007,7 +7028,11 @@ class MainActivity : Activity() {
             title,
             hint,
             AppSettings.navSourceMode(this) == mode,
-            Runnable { setNavSourceMode(mode) },
+            Runnable {
+                if (mode == AppSettings.NAV_SOURCE_MVITE) {
+                    MviteSetup.show(this) { setNavSourceMode(mode) }
+                } else setNavSourceMode(mode)
+            },
             navSourceModeViews,
             navSourceModeChecks,
             mode,
@@ -7286,8 +7311,7 @@ class MainActivity : Activity() {
 
     private fun navTextModeText(mode: Int): String {
         when (mode) {
-            1 -> return "после манёвра"
-            2 -> return "финиш"
+            1, 2 -> return navigationTextOutputText(mode)
             0 -> return "текущая"
             else -> return "текущая"
         }
@@ -7492,7 +7516,7 @@ class MainActivity : Activity() {
         addSettingsPanelHeader(
             panel,
             "Прошивка адаптера",
-            "ручной BIN-файл; после выбора кнопка меняется на прошивку",
+            null,
             MainActivity.COLOR_ACCENT_BLUE,
         )
 
@@ -7507,6 +7531,11 @@ class MainActivity : Activity() {
         panel.addView(firmwareStatus, statusLp)
 
         panel.addView(firmwareManualAction(), singleActionLayout())
+        firmwarePickAnother = action("Выбрать другой BIN", null, MainActivity.COLOR_ACCENT_BLUE) {
+            openManualFirmwarePicker()
+        }
+        panel.addView(firmwarePickAnother, singleActionLayout())
+        updateFirmwareActionButton()
         return panel
     }
 
@@ -7590,100 +7619,29 @@ class MainActivity : Activity() {
     }
 
     private fun runManualFirmwareAction() {
-        if (firmwareUpdater!!.busy()) return
-        if (pendingFirmwareUri == null) {
+        val updater = firmwareUpdater ?: return
+        if (manualFirmwareDialog?.isShowing() == true || updater.busy()) return
+        val uri = pendingFirmwareUri
+        if (uri == null) {
             openManualFirmwarePicker()
             return
         }
-        if (!StateStore.adapter().usbConnected) {
-            KiaAlertBuilder(this)
-                .setTitle("Адаптер не подключён")
-                .setMessage("Подключите USB-адаптер и дождитесь появления UID и версии FW.")
-                .setPositiveButton("Понятно", null)
-                .show()
-            return
-        }
-        if (
-            pendingFirmwareLabel == null ||
-                !pendingFirmwareLabel!!.lowercase(Locale.ROOT).endsWith(".bin")
-        ) {
-            KiaAlertBuilder(this)
-                .setTitle("Неверный тип файла")
-                .setMessage("Для ручной прошивки нужен файл с расширением .bin.")
-                .setPositiveButton(
-                    "Выбрать другой",
-                    { dialog, which ->
-                        pendingFirmwareUri = null
-                        pendingFirmwareLabel = ""
-                        openManualFirmwarePicker()
-                    },
-                )
-                .setNegativeButton("Отмена", null)
-                .show()
-            return
-        }
-        val size: Long = firmwareFileSize(pendingFirmwareUri)
-        if (size == 0L || size > 112L * 1024L) {
-            KiaAlertBuilder(this)
-                .setTitle("Файл прошивки не подходит")
-                .setMessage(
-                    ("Допустимый размер BIN: от 1 байта до 112 КБ. Выбранный файл: " +
-                        MainActivity.formatFileSize(size) +
-                        ".")
-                )
-                .setPositiveButton(
-                    "Выбрать другой",
-                    { dialog, which ->
-                        pendingFirmwareUri = null
-                        pendingFirmwareLabel = ""
-                        openManualFirmwarePicker()
-                    },
-                )
-                .setNegativeButton("Отмена", null)
-                .show()
-            return
-        }
-        val uri: Uri? = pendingFirmwareUri
-        val label: String? = pendingFirmwareLabel
-        val message: String =
-            ("Файл: " +
-                label +
-                "\nРазмер: " +
-                MainActivity.formatFileSize(size) +
-                "\nАдаптер: UID " +
-                MainActivity.emptyDash(StateStore.adapter().uid) +
-                " · FW " +
-                MainActivity.emptyDash(StateStore.adapter().firmware) +
-                "\n\nНе выключайте питание и не отсоединяйте USB до завершения.")
-        KiaAlertBuilder(this, PopupPurpose.PRIVATE)
-            .setTitle("Начать прошивку адаптера?")
-            .setMessage(message)
-            .setPositiveButton(
-                "Начать прошивку",
-                { dialog, which ->
+        val name = pendingFirmwareLabel
+        manualFirmwareDialog = ManualFirmwareDialog(
+            this,
+            updater,
+            uri,
+            name,
+            canStart = { activityVisible && pendingFirmwareUri == uri && pendingFirmwareLabel == name },
+            onChange = { if (activityVisible) refresh() },
+            onSuccess = {
+                if (pendingFirmwareUri == uri && pendingFirmwareLabel == name) {
                     pendingFirmwareUri = null
                     pendingFirmwareLabel = ""
-                    firmwareUpdater!!.flashFile(uri, label)
-                    refresh()
-                },
-            )
-            .setNegativeButton("Отмена", null)
-            .show()
-    }
-
-    private fun firmwareFileSize(uri: Uri?): Long {
-        if (uri == null) return -1L
-        try {
-            getContentResolver()
-                .query(uri, arrayOf<String?>(OpenableColumns.SIZE), null, null, null)
-                .use { cursor ->
-                    if (cursor != null && cursor.moveToFirst()) {
-                        val index: Int = cursor.getColumnIndex(OpenableColumns.SIZE)
-                        if (index >= 0 && !cursor.isNull(index)) return cursor.getLong(index)
-                    }
                 }
-        } catch (ignored: Exception) {}
-        return -1L
+            },
+        ).also { it.show() }
+        refresh()
     }
 
     private fun generalAppPanel(): LinearLayout {
@@ -8731,13 +8689,18 @@ class MainActivity : Activity() {
             )
             firmwareActionHintText!!.setText(MainActivity.displayStatus(s.firmwareStatus))
         } else if (pendingFirmwareUri != null) {
-            firmwareActionText!!.setText("Прошить BIN")
+            firmwareActionText!!.setText("Подготовить выбранный BIN")
             firmwareActionHintText!!.setText(pendingFirmwareLabel)
         } else {
             firmwareActionText!!.setText("Выбрать BIN")
-            firmwareActionHintText!!.setText("ручной файл прошивки до 112 KB")
+            firmwareActionHintText!!.setText("Файл прошивки до 112 КБ")
         }
-        firmwareActionButton!!.setEnabled(!busy)
+        val canChooseFile = !busy && manualFirmwareDialog?.isShowing() != true
+        firmwareActionButton!!.isEnabled = canChooseFile
+        firmwarePickAnother?.apply {
+            visibility = if (pendingFirmwareUri != null) View.VISIBLE else View.GONE
+            isEnabled = canChooseFile
+        }
         firmwareActionButton!!.setBackground(
             settingsButtonBackground(busy || pendingFirmwareUri != null)
         )

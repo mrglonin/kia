@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.40-sunroof",
-    "version_code": 394,
-    "asset_name": "Kia_CANBUS_394.apk",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.40-394/Kia_CANBUS_394.apk",
-    "sha256": "c10f5cd3d4ba4483721667cf9dd76f3ab9aaaea6f05b664278e54e18d3cf7077",
-    "size": 8883308,
-    "release_notes": "mVite подключается напрямую, каталог Навигатора и проверка лицензии доступны в Kia. Сведения об адаптере собраны в «Общее → Состояние». Обновлены кнопки медиа, настройки люка и предупреждения RCTA."
+    "version_name": "23.42-sunroof",
+    "version_code": 396,
+    "asset_name": "Kia_CANBUS_396.apk",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.42-396/Kia_CANBUS_396.apk",
+    "sha256": "2ab7c6a9177c37339324fc066af72ea38b5606725b40330a2fa9844b4afca1c4",
+    "size": 8911980,
+    "release_notes": "Настройка mVite и лицензия в отдельном окне, диагностика в разделе «Общее». Обновлены переключение источников медиа и прошивка адаптера с отсчётом 10 секунд."
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",

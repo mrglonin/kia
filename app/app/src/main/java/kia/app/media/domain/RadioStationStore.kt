@@ -6,6 +6,7 @@ import java.util.ArrayList
 import java.util.Collections
 import java.util.Locale
 import kia.app.core.model.MediaState
+import kia.app.media.cluster.MediaTxPolicy
 
 object RadioStationStore {
     private val PREFS: String = "kia_radio_stations"
@@ -75,8 +76,8 @@ object RadioStationStore {
             }
             return learned
         }
-        if (stored != null && !RadioStationStore.empty(stored.name)) return stored.name
-
+        // Older clients could learn an RDS text against the next frequency during a scan.
+        // Only a manual entry or the current tuner reading can supply the live title.
         val fallback: String = RadioStationStore.defaultLabel(band, normalized)!!
         RadioStationStore.ensureStation(
             context,
@@ -91,7 +92,7 @@ object RadioStationStore {
     @JvmStatic
     fun currentFrequency(media: MediaState?): String {
         if (media == null) return ""
-        if (!RadioStationStore.isRadio(media.source, media.packageName)) return ""
+        if (!MediaTxPolicy.isPhysicalRadioSource(media.source, media.packageName)) return ""
         return RadioStationStore.normalizeFrequency(media.source, media.artist)
     }
 
@@ -366,16 +367,6 @@ object RadioStationStore {
             edit!!.remove(RadioStationStore.manualKey(cleanBand, normalized))
         }
         edit.apply()
-    }
-
-    private fun isRadio(source: String?, packageName: String?): Boolean {
-        val text: String? =
-            RadioStationStore.clean(source.toString() + " " + packageName)!!.lowercase(Locale.US)
-        return text!!.contains("fm") ||
-            text.contains("am") ||
-            text.contains("radio") ||
-            text.contains("радио") ||
-            text.contains("com.spd.radio")
     }
 
     private fun band(source: String?, frequency: String?): String {

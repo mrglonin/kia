@@ -12,6 +12,11 @@ import java.util.Locale
 internal object MediaSessionSelectionPolicy {
     const val NONE: Int = -1
 
+    // A cached paused session cannot describe audio from a different active player.
+    @JvmStatic
+    fun retainPaused(lastPlayingPackage: String?, pausedPackage: String?, audioPlaying: Boolean): Boolean =
+        !audioPlaying && !lastPlayingPackage.isNullOrEmpty() && lastPlayingPackage == pausedPackage
+
     @JvmStatic
     fun selectIndex(
         candidates: List<Candidate?>?,

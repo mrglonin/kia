@@ -164,9 +164,10 @@ class MediaFeature private constructor(context: Context) {
     }
 
     @kotlin.jvm.Synchronized
-    fun reportIdle(packageName: String?, reason: String?) {
+    @JvmOverloads
+    fun reportIdle(packageName: String?, reason: String?, clearMetadata: Boolean = false) {
         if (!AppSettings.mediaEnabled(app)) return
-        val current: MediaState? = StateStore.media()
+        val current = if (clearMetadata) MediaState.empty() else StateStore.media()
         val state: MediaState =
             MediaState(
                 current!!.source,

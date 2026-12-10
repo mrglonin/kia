@@ -7,7 +7,6 @@ import android.app.Dialog
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -16,7 +15,6 @@ import android.os.storage.StorageManager
 import android.provider.Settings
 import java.io.File
 import java.io.IOException
-import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
@@ -127,7 +125,7 @@ object MviteNavigatorInstaller {
                     val info = listOfNotNull(abi, mib(entry.size), if (entry == same) "Установлена" else null).joinToString("  ·  ")
                     val action = when {
                         !supported -> "Не подходит для этого устройства"
-                        entry == same -> "Загрузить повторно"
+                        entry == same -> "Переустановить"
                         else -> "Скачать"
                     }
                     dialog.version(title, info, action, supported) { dialog.dismiss(); prepare(a, entry) }
@@ -236,18 +234,13 @@ object MviteNavigatorInstaller {
         }) { install(a, sha) }
     }
 
-    private fun currentSigner(i: PackageInfo): String? {
-        val cert = i.signingInfo?.apkContentsSigners?.singleOrNull()?.toByteArray() ?: return null
-        return MviteNavigatorDownload.hex(MessageDigest.getInstance("SHA-256").digest(cert))
-    }
-
     private fun verifyArchive(a: Activity, file: File, checkInstalled: Boolean = false): String {
         val pm = a.packageManager
         // Older Android package parsers collect archive certificates only when both flags are present.
         // The identity comparison still uses only the current, single APK signer.
         val flags = PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
         val archive = pm.getPackageArchiveInfo(file.absolutePath, flags) ?: throw IOException("Android не смог проверить APK.")
-        MviteNavigatorCatalog.archiveIdentityError(archive.packageName, currentSigner(archive))?.let { throw IOException(it) }
+        MviteNavigatorCatalog.archiveIdentityError(archive.packageName, currentNavigatorSigner(archive))?.let { throw IOException(it) }
         if ((archive.applicationInfo?.minSdkVersion ?: Int.MAX_VALUE) > Build.VERSION.SDK_INT) throw IOException("Этот APK требует более новой версии Android.")
         val abis = ZipFile(file).use { zip ->
             val lib = Regex("^lib/([^/]+)/[^/]+\\.so$")
@@ -256,7 +249,7 @@ object MviteNavigatorInstaller {
         if (abis.isNotEmpty() && abis.none { it in Build.SUPPORTED_ABIS }) throw IOException("Архитектура библиотек APK не подходит этому устройству.")
         val installed = if (checkInstalled) try { pm.getPackageInfo(NAV_PACKAGE, flags) } catch (_: PackageManager.NameNotFoundException) { null } else null
         if (installed != null) {
-            MviteNavigatorCatalog.compatibilityError(currentSigner(installed) == MviteNavigatorCatalog.TRUSTED_SIGNER, installed.longVersionCode, archive.longVersionCode)?.let { throw IOException(it) }
+            MviteNavigatorCatalog.compatibilityError(currentNavigatorSigner(installed) == MviteNavigatorCatalog.TRUSTED_SIGNER, installed.longVersionCode, archive.longVersionCode)?.let { throw IOException(it) }
         }
         return archive.versionName ?: archive.longVersionCode.toString()
     }
@@ -294,10 +287,10 @@ object MviteNavigatorInstaller {
             store.edit().clear().apply()
             when {
                 requestCode == PERMISSION -> message(a, "Разрешение на установку приложений из Kia не выдано. APK сохранён в кэше.")
+                resultCode == Activity.RESULT_CANCELED -> message(a, "Установка отменена или отклонена Android.")
                 else -> runTask(a, "Проверяем установленную версию", work = { InstalledApkInfo.read(a, NAV_PACKAGE) }) { current ->
                     message(a, when {
-                        current.installed && current.sourceSha256.equals(sha, true) -> "Навигатор ${current.versionName} установлен. SHA-256 совпадает с выбранным APK."
-                        resultCode == Activity.RESULT_CANCELED -> "Установка отменена или отклонена Android. Выбранная сборка не установлена."
+                        resultCode == Activity.RESULT_OK && current.installed && current.sourceSha256.equals(sha, true) -> "Навигатор ${current.versionName} установлен. SHA-256 совпадает с выбранным APK."
                         else -> "Android вернул управление. Установку выбранного APK по SHA-256 подтвердить не удалось."
                     })
                 }

@@ -8,19 +8,39 @@ import org.junit.Test;
 
 public class SpdRadioServiceClientTest {
     @Test
-    public void universalStationNameNeverUsesRdsRadioText() {
-        assertEquals("", SpdRadioServiceClient.selectUniversalStationName(
-                "", "", "", "Current song title"));
+    public void universalStationNameRejectsPreviousStationsPsDuringAndAfterRetune() {
+        SpdRadioServiceClient.UniversalStationNames names =
+                new SpdRadioServiceClient.UniversalStationNames();
+
+        assertEquals("First", names.read("FM", 99500, false, "First", "FIRST", "First"));
+        assertEquals("", names.read("FM", 99800, true, "", "FIRST", "First"));
+        assertEquals("", names.read("FM", 99800, false, "", "FIRST", "First"));
+        assertEquals("", names.read("FM", 99800, false, "", "FIRST", "First"));
+        assertEquals("", names.read("FM", 99800, false, "", "Second", "First"));
+        assertEquals("Second", names.read("FM", 99800, false, "", "Second", "First"));
+        assertEquals("Second", names.read("FM", 99800, false, "", "", ""));
     }
 
     @Test
-    public void universalStationNameUsesStableSourcesInPriorityOrder() {
-        assertEquals("Saved station", SpdRadioServiceClient.selectUniversalStationName(
-                "Saved station", "Frequency PS", "RDS PS", "RDS RT"));
-        assertEquals("Frequency PS", SpdRadioServiceClient.selectUniversalStationName(
-                "", "Frequency PS", "RDS PS", "RDS RT"));
-        assertEquals("RDS PS", SpdRadioServiceClient.selectUniversalStationName(
-                "", "", "RDS PS", "RDS RT"));
+    public void exactTunerListEntryIsImmediateAndOutranksUnscopedPs() {
+        SpdRadioServiceClient.UniversalStationNames names =
+                new SpdRadioServiceClient.UniversalStationNames();
+
+        assertEquals("First", names.read("FM", 99500, false, "First", "", ""));
+        assertEquals("First", names.read("FM", 99800, false, "First", "Stale", "Stale"));
+        assertEquals("First", names.read("FM", 99800, false, "", "Stale", "Stale"));
+        assertEquals("AM station", names.read("AM", 1584, false, "AM station", "", ""));
+    }
+
+    @Test
+    public void tuningBackCanConfirmThePreviousStationAgain() {
+        SpdRadioServiceClient.UniversalStationNames names =
+                new SpdRadioServiceClient.UniversalStationNames();
+
+        assertEquals("First", names.read("FM", 99500, false, "First", "First", "First"));
+        assertEquals("", names.read("FM", 99800, false, "", "First", "First"));
+        assertEquals("", names.read("FM", 99500, false, "", "First", "First"));
+        assertEquals("First", names.read("FM", 99500, false, "", "First", "First"));
     }
 
     @Test

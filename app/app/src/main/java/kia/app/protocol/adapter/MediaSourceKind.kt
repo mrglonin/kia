@@ -31,6 +31,25 @@ enum class MediaSourceKind {
     }
 
     companion object {
+        private val streamingRadioMarkers = listOf(
+            "интернет", "онлайн радио", "онлайн-радио", "internet radio", "internetradio",
+            "network radio", "networkradio", "net radio", "netradio", "online radio",
+            "onlineradio", "web radio", "webradio", "s-radio", "s radio",
+        )
+        private val streamingProviders = listOf("яндекс", "yandex", "spotify", "youtube")
+
+        internal fun isStreamingRadio(source: String?, packageName: String?): Boolean {
+            val label = source.orEmpty().trim().lowercase(Locale.US)
+            val packageId = packageName.orEmpty().trim().lowercase(Locale.US)
+            if (label == "fm" || label == "am" || packageId == "com.spd.radio") return false
+
+            val metadata = "$label $packageId"
+            if (streamingRadioMarkers.any { it in metadata }) return true
+            val radioLabel = metadata.contains("radio") || metadata.contains("радио") ||
+                metadata.contains("fm")
+            return radioLabel && streamingProviders.any { it in metadata }
+        }
+
         @JvmStatic
         fun from(source: String?, packageName: String?): MediaSourceKind {
             val text =

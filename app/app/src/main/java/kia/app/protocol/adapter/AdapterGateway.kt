@@ -15,6 +15,8 @@ class AdapterGateway private constructor(context: Context) {
     private val router: FrameRouter
     private val infoDiscovery: AdapterInfoDiscoveryPolicy = AdapterInfoDiscoveryPolicy()
     private val mviteSubscription = MviteSubscriptionProbe()
+    /** Route access while no adapter is connected. Never authorizes a write to the adapter. */
+    private val offlineMviteGrant = MviteSubscriptionGrant(0L)
     @kotlin.concurrent.Volatile private var exclusiveUpdateMode: Boolean = false
 
     init {
@@ -55,6 +57,14 @@ class AdapterGateway private constructor(context: Context) {
 
     fun usbReady(): Boolean {
         return transport.ready()
+    }
+
+    internal fun firmwareConnectionEpoch(): Long = transport.readyEpoch()
+
+    internal fun sendFirmwareForConnection(command: AdapterCommand, epoch: Long): AdapterTxOutcome? {
+        val frame = command.frame ?: return AdapterTxOutcome.BLOCKED
+        if (!exclusiveUpdateMode || !command.firmwareUpdate) return AdapterTxOutcome.BLOCKED
+        return transport.writeQuietIfConnected(frame, epoch)
     }
 
     fun connectionEpoch(): Long {
@@ -159,8 +169,15 @@ class AdapterGateway private constructor(context: Context) {
         }
     }
 
-    fun mviteSubscriptionGrant(): MviteSubscriptionGrant? =
-        if (!exclusiveUpdateMode && mviteSelected()) mviteSubscription.grant(transport.readyEpoch()) else null
+    /** A connected adapter must confirm its mVite license in the current USB session. */
+    fun mviteSubscriptionGrant(): MviteSubscriptionGrant? {
+        if (exclusiveUpdateMode || !mviteSelected()) return null
+        val epoch = transport.readyEpoch()
+        return if (epoch > 0L) mviteSubscription.grant(epoch) else offlineMviteGrant
+    }
+
+    internal fun mviteTabletGrant(): MviteSubscriptionGrant? =
+        offlineMviteGrant.takeIf { !exclusiveUpdateMode && mviteSelected() && transport.readyEpoch() == 0L }
 
     internal fun sendMviteNavigation(command: AdapterCommand, grant: MviteSubscriptionGrant): AdapterTxOutcome? {
         val frame = command.frame ?: return AdapterTxOutcome.BLOCKED
@@ -171,7 +188,7 @@ class AdapterGateway private constructor(context: Context) {
     }
 
     internal fun clearMviteNavigation(grant: MviteSubscriptionGrant) {
-        if (!exclusiveUpdateMode) transport.writeQuietIfConnected(AdapterProtocol.navOn(false)!!, grant.usbEpoch)
+        if (!exclusiveUpdateMode && grant !== offlineMviteGrant) transport.writeQuietIfConnected(AdapterProtocol.navOn(false)!!, grant.usbEpoch)
     }
 
     fun invalidateMviteSubscription() = mviteSubscription.clear()

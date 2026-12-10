@@ -1,6 +1,7 @@
 package kia.app.core.model
 
 import java.util.Locale
+import kia.app.protocol.adapter.MediaSourceKind
 
 class MediaState(
     source: String?,
@@ -73,6 +74,7 @@ class MediaState(
     }
 
     private fun sourceCode(): String {
+        if (MediaSourceKind.isStreamingRadio(source, packageName)) return "OTHER"
         val value: String? = (source + " " + packageName).lowercase(Locale.ROOT)
         val sourceValue = source.lowercase(Locale.ROOT)
         if (value!!.contains("usb") || value.contains("local_music") || value.contains("spd.media"))

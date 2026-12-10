@@ -1,0 +1,43 @@
+{
+  "release": "23.42-sunroof",
+  "versionCode": 396,
+  "package": "kia.app",
+  "date": "2026-12-10",
+  "fileSha256": "2ab7c6a9177c37339324fc066af72ea38b5606725b40330a2fa9844b4afca1c4",
+  "bytes": 8911980,
+  "currentCertificateSha256": "6742cd754c4a79b18fd59678d6aa0940aef7f7fdab1655a83bcc835b94fc3df1",
+  "officialBuildTests": {
+    "tests": 603,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "officialLint": {
+    "Warning": 123,
+    "Hint": 28
+  },
+  "publicSourceBuildTests": {
+    "tests": 594,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "publicLint": {
+    "Warning": 123,
+    "Hint": 28
+  },
+  "zipCrcPassed": true,
+  "zipalign16kPassed": true,
+  "apksignerVerifiedApis": [
+    29,
+    30,
+    32,
+    33,
+    34,
+    35,
+    36
+  ],
+  "limitations": [
+    "No physical USB firmware flash or cluster test was performed for build 396."
+  ]
+}

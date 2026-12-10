@@ -18,6 +18,7 @@ internal class SpdRadioServiceClient private constructor(context: Context) {
     private var bound: Boolean = false
     private var lastBindAt: Long = 0
     private var lastError: String? = ""
+    private var stationNames = UniversalStationNames()
 
     private val deathRecipient: IBinder.DeathRecipient =
         object : IBinder.DeathRecipient {
@@ -33,6 +34,7 @@ internal class SpdRadioServiceClient private constructor(context: Context) {
         object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
                 binder = service
+                stationNames = UniversalStationNames()
                 bound = true
                 binding = false
                 lastError = ""
@@ -72,6 +74,7 @@ internal class SpdRadioServiceClient private constructor(context: Context) {
         binder = null
         bound = false
         binding = false
+        stationNames = UniversalStationNames()
     }
 
     fun readSnapshot(): SpdRadioServiceClient.Snapshot? {
@@ -87,7 +90,16 @@ internal class SpdRadioServiceClient private constructor(context: Context) {
         if (freqInfo == null && status == null && TextUtils.isEmpty(listName)) {
             return null
         }
-        return SpdRadioServiceClient.Snapshot(freqInfo, status, listName, rdsPs, rdsRt)
+        val universalName =
+            if (freqInfo != null && freqInfo.freq > 0 && status != null &&
+                (status.playState == PLAY_STATE_PLAYING || status.isSearching())
+            ) {
+                // Radio Text contains programme/track metadata rather than a station name.
+                stationNames.read(
+                    sourceFor(freqInfo), freqInfo.freq, status.isSearching(), listName, freqInfo.ps, rdsPs,
+                )
+            } else ""
+        return SpdRadioServiceClient.Snapshot(freqInfo, status, listName, rdsPs, rdsRt, universalName)
     }
 
     private fun readFreqInfo(remote: IBinder): RadioFreqInfo? {
@@ -215,6 +227,7 @@ internal class SpdRadioServiceClient private constructor(context: Context) {
         listName: String?,
         rdsPs: String?,
         rdsRt: String?,
+        private val universalName: String,
     ) {
         private val freqInfo: RadioFreqInfo?
         private val status: RadioStatus?
@@ -265,16 +278,63 @@ internal class SpdRadioServiceClient private constructor(context: Context) {
             )
         }
 
-        fun stationNameForUniversal(): String? {
-            // RDS RT is programme/song text and changes while listening. It must not be learned
-            // as the persistent station name. TEYES keeps the legacy method above unchanged.
-            return SpdRadioServiceClient.selectUniversalStationName(
-                listName,
-                if (freqInfo == null) "" else freqInfo.ps,
-                rdsPs,
-                rdsRt,
-            )
+        fun stationNameForUniversal(): String = universalName
+    }
+
+    internal class UniversalStationNames {
+        private var tuning: Pair<String?, Int>? = null
+        private var previousTuning: Pair<String?, Int>? = null
+        private var previousNames = emptySet<String>()
+        private var observedNames = emptySet<String>()
+        private var pendingName = ""
+        private var confirmedName = ""
+        private var exactName = ""
+
+        fun read(
+            band: String?,
+            frequency: Int,
+            searching: Boolean,
+            listName: String?,
+            frequencyPs: String?,
+            rdsPs: String?,
+        ): String {
+            val station = band to frequency
+            if (tuning != station) {
+                val names = observedNames + nameKey(exactName.ifEmpty { confirmedName })
+                if (names.any(String::isNotEmpty)) {
+                    previousTuning = tuning
+                    previousNames = names
+                }
+                observedNames = emptySet()
+                pendingName = ""
+                confirmedName = ""
+                exactName = ""
+                tuning = station
+            }
+
+            // List entries already matched the tuned frequency. PS reads can lag during a tune.
+            val exact = clean(listName).orEmpty()
+            if (exact.isNotEmpty()) exactName = exact
+            if (searching) {
+                pendingName = ""
+                return exactName.ifEmpty { confirmedName }
+            }
+
+            val candidates = listOf(clean(frequencyPs).orEmpty(), clean(rdsPs).orEmpty()).filter {
+                it.isNotEmpty() && (station == previousTuning || nameKey(it) !in previousNames)
+            }
+            observedNames = candidates.map(::nameKey).toSet()
+            if (exactName.isNotEmpty()) return exactName
+
+            val candidate = candidates.firstOrNull().orEmpty()
+            if (candidate.isNotEmpty() && nameKey(candidate) == nameKey(pendingName)) {
+                confirmedName = candidate
+            }
+            pendingName = candidate
+            return confirmedName
         }
+
+        private fun nameKey(name: String): String = name.lowercase(Locale.ROOT)
     }
 
     internal class RadioFreqInfo(band: String?, freq: Int, ps: String?) {
@@ -366,21 +426,6 @@ internal class SpdRadioServiceClient private constructor(context: Context) {
             if (SpdRadioServiceClient.instance == null)
                 SpdRadioServiceClient.instance = SpdRadioServiceClient(context)
             return SpdRadioServiceClient.instance!!
-        }
-
-        @JvmStatic
-        fun selectUniversalStationName(
-            listName: String?,
-            frequencyPs: String?,
-            rdsPs: String?,
-            ignoredRdsRt: String?,
-        ): String? {
-            val candidates: kotlin.Array<String?> = arrayOf<String?>(listName, frequencyPs, rdsPs)
-            for (candidate: String? in candidates) {
-                val value: String? = SpdRadioServiceClient.clean(candidate)
-                if (!value!!.isEmpty()) return value
-            }
-            return ""
         }
 
         private fun formatFrequency(source: String?, freq: Int): String? {

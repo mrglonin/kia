@@ -9,10 +9,55 @@ import android.content.SharedPreferences;
 import java.util.Collections;
 import java.util.Map;
 import kia.app.diagnostics.SettingsTransfer;
+import kia.app.navigation.domain.NavigationOutputMode;
 import org.json.JSONObject;
 import org.junit.Test;
 
 public final class AppSettingsNavigationValuesTest {
+    @Test
+    public void mviteHidesFinishModesAndKeepsOutputChoiceForOtherSources() {
+        Context context = new AppSettingsMediaSessionPreferencesTest.TestContext();
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_YANDEX);
+        AppSettings.setNavOutputMode(context, NavigationOutputMode.FINISH_DIRECTION);
+        AppSettings.setNavFinishCompassAuto(context, true);
+
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_MVITE);
+        assertFalse(AppSettings.navFinishDirectionAvailable(context));
+        assertEquals(NavigationOutputMode.NORMAL, AppSettings.navOutputMode(context));
+        assertFalse(AppSettings.navFinishCompassAuto(context));
+
+        AppSettings.setNavOutputMode(context, NavigationOutputMode.TBT);
+        AppSettings.setNavOutputMode(context, NavigationOutputMode.FINISH_DIRECTION);
+        AppSettings.setNavFinishCompassAuto(context, false);
+        assertEquals(NavigationOutputMode.TBT, AppSettings.navOutputMode(context));
+
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_YANDEX);
+        assertTrue(AppSettings.navFinishDirectionAvailable(context));
+        assertEquals(NavigationOutputMode.FINISH_DIRECTION, AppSettings.navOutputMode(context));
+        assertTrue(AppSettings.navFinishCompassAuto(context));
+
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_MVITE);
+        assertEquals(NavigationOutputMode.TBT, AppSettings.navOutputMode(context));
+    }
+
+    @Test
+    public void importingMviteWithSavedFinishModesKeepsTheirPreferenceButDisablesTheirEffect() {
+        Context context = new AppSettingsMediaSessionPreferencesTest.TestContext();
+        Map<String, ?> saved = Map.of(
+                "nav_source_mode", AppSettings.NAV_SOURCE_MVITE,
+                "nav_output_mode", NavigationOutputMode.FINISH_DIRECTION,
+                "nav_mvite_output_mode", NavigationOutputMode.FINISH_DIRECTION,
+                "nav_finish_compass_auto", true);
+        SettingsTransfer.applyValidated(context, SettingsTransfer.validatePreferenceMaps(
+                Collections.singletonMap("Kia", saved), 55));
+        assertEquals(NavigationOutputMode.NORMAL, AppSettings.navOutputMode(context));
+        assertFalse(AppSettings.navFinishCompassAuto(context));
+
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_2GIS);
+        assertEquals(NavigationOutputMode.FINISH_DIRECTION, AppSettings.navOutputMode(context));
+        assertTrue(AppSettings.navFinishCompassAuto(context));
+    }
+
     @Test
     public void upgradingDiscardsOldCompassFormatAndKeepsFinishCompassChoice() throws Exception {
         Context context = new AppSettingsMediaSessionPreferencesTest.TestContext();
