@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.46-sunroof",
-    "version_code": 400,
-    "asset_name": "Kia_CANBUS_400.apk",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.46-400/Kia_CANBUS_400.apk",
-    "sha256": "0c74d26748c385a8395ad594e7f126f6f251b392375d3b198de813b26ec3fbc4",
-    "size": 8920172,
-    "release_notes": "Исправлены запуск маршрута mVite и передача трека Яндекс Музыки на приборку в профиле TEYES / CC4 Pro. В ручном отчёте теперь видны версии связанных приложений, источник названия трека и причина переключения навигации в компас."
+    "version_name": "23.47-sunroof",
+    "version_code": 401,
+    "asset_name": "Kia_CANBUS_401.apk",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.47-401/Kia_CANBUS_401.apk",
+    "sha256": "dc4fb27e7c28d1e731d2310375d4b1cf293bf33904c5901157933eef4a399667",
+    "size": 8928364,
+    "release_notes": "В профиле TEYES / CC4 Pro можно открыть доступ Kia к уведомлениям плееров. После автоматического переподключения того же USB-адаптера mVite может продолжить активный маршрут по свежим данным, не дожидаясь следующего поворота."
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
