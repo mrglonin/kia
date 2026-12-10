@@ -1,9 +1,102 @@
 package kia.app.protocol.adapter;
 
 import static org.junit.Assert.*;
+import java.util.HashSet;
+import java.util.Set;
+import kotlin.Unit;
 import org.junit.Test;
 
 public final class MviteSubscriptionProbeTest {
+    private static final String FIRST_UID = "0123456789ABCDEF01234567";
+    private static final String SECOND_UID = "76543210FEDCBA9876543210";
+
+    @Test
+    public void remembersConfirmedLicenseAcrossReconnectAndRestartForTheSameAdapter() {
+        Set<String> stored = new HashSet<>();
+        MviteSubscriptionProbe probe = rememberedProbe(stored);
+        assertTrue(probe.begin(1, true, 100, FIRST_UID));
+        probe.observe(reply(1), 1, 150);
+        MviteSubscriptionGrant first = probe.grant(1);
+        assertNotNull(first);
+        assertEquals(Set.of(FIRST_UID), stored);
+        assertFalse(probe.begin(1, true, 40_000, FIRST_UID));
+        assertSame(first, probe.grant(1));
+
+        assertNull(probe.grant(2));
+        assertFalse(probe.begin(2, true, 40_100, FIRST_UID));
+        MviteSubscriptionGrant reconnected = probe.grant(2);
+        assertNotNull(reconnected);
+        assertNotSame(first, reconnected);
+        assertEquals(AdapterTxOutcome.BLOCKED, probe.withGrant(first, () -> {
+            throw new AssertionError("Prior USB session attempted to send");
+        }));
+
+        MviteSubscriptionProbe restarted = rememberedProbe(stored);
+        assertFalse(restarted.inspect(1, 100, FIRST_UID));
+        assertEquals(Boolean.TRUE, restarted.status(1));
+        assertNull(restarted.grant(1));
+        assertFalse(restarted.begin(1, true, 200, FIRST_UID));
+        assertNotNull(restarted.grant(1));
+    }
+
+    @Test
+    public void doesNotApplyRememberedLicenseToUnknownOrDifferentHardware() {
+        Set<String> stored = new HashSet<>(Set.of(FIRST_UID));
+        MviteSubscriptionProbe probe = rememberedProbe(stored);
+        assertTrue(probe.begin(1, true, 100, null));
+        assertNull(probe.grant(1));
+
+        assertTrue(probe.begin(2, true, 200, SECOND_UID));
+        probe.observe(reply(1), 1, 250);
+        assertNull(probe.grant(2));
+        assertEquals(Set.of(FIRST_UID), stored);
+        probe.observe(reply(0), 2, 300);
+        assertEquals(Boolean.FALSE, probe.status(2));
+        assertNull(probe.grant(2));
+        assertEquals(Set.of(FIRST_UID), stored);
+    }
+
+    @Test
+    public void savesCurrentConfirmationWhenTheFirstHardwareUidArrivesLater() {
+        Set<String> stored = new HashSet<>();
+        MviteSubscriptionProbe probe = rememberedProbe(stored);
+        assertTrue(probe.begin(1, true, 100, null));
+        probe.observe(reply(1), 1, 150);
+        assertTrue(stored.isEmpty());
+
+        assertFalse(probe.begin(1, true, 200, FIRST_UID));
+        assertEquals(Set.of(FIRST_UID), stored);
+        assertNotNull(probe.grant(1));
+    }
+
+    @Test
+    public void explicitHardwareDenialRemovesRememberedLicense() {
+        Set<String> stored = new HashSet<>();
+        MviteSubscriptionProbe probe = rememberedProbe(stored);
+        assertTrue(probe.begin(1, true, 100, FIRST_UID));
+        probe.observe(reply(1), 1, 150);
+        assertEquals(Set.of(FIRST_UID), stored);
+
+        assertFalse(probe.begin(2, true, 200, FIRST_UID));
+        assertNotNull(probe.grant(2));
+        probe.observe(reply(0), 2, 8_000);
+        assertEquals(Boolean.FALSE, probe.status(2));
+        assertNull(probe.grant(2));
+        assertTrue(stored.isEmpty());
+
+        MviteSubscriptionProbe restarted = rememberedProbe(stored);
+        assertTrue(restarted.begin(1, true, 100, FIRST_UID));
+        assertNull(restarted.grant(1));
+    }
+
+    private static MviteSubscriptionProbe rememberedProbe(Set<String> stored) {
+        return new MviteSubscriptionProbe(stored::contains, (uid, allowed) -> {
+            if (allowed) stored.add(uid);
+            else stored.remove(uid);
+            return Unit.INSTANCE;
+        });
+    }
+
     @Test
     public void deniesQueuedNavigationAfterRevocationOrReconnection() {
         MviteSubscriptionProbe probe = new MviteSubscriptionProbe();

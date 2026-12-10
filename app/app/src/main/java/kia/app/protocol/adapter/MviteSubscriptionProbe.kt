@@ -3,9 +3,13 @@ package kia.app.protocol.adapter
 /** Identifies one affirmative hardware reply. Cleared grants never become valid again. */
 class MviteSubscriptionGrant internal constructor(internal val usbEpoch: Long)
 
-/** A status belongs only to the USB session and source selection that requested it. */
-internal class MviteSubscriptionProbe {
+/** A grant belongs to this USB session, even when the adapter's approval was saved earlier. */
+internal class MviteSubscriptionProbe(
+    private val hasRememberedLicense: (String) -> Boolean = { false },
+    private val rememberLicense: (String, Boolean) -> Unit = { _, _ -> },
+) {
     private var epoch = 0L
+    private var adapterUid: String? = null
     private var requestedAt = -1L
     private var nextRequestAt = 0L
     private var inspectionOnly = false
@@ -15,14 +19,17 @@ internal class MviteSubscriptionProbe {
     private var lastReplyAt = -1L
 
     @Synchronized
-    fun begin(currentEpoch: Long, enabled: Boolean, now: Long): Boolean =
-        beginRead(currentEpoch, enabled, now, false)
+    @JvmOverloads
+    fun begin(currentEpoch: Long, enabled: Boolean, now: Long, uid: String? = null): Boolean =
+        beginRead(currentEpoch, enabled, now, false, uid)
 
     /** A status-screen request may read the hardware reply, never authorize route output. */
     @Synchronized
-    fun inspect(currentEpoch: Long, now: Long): Boolean = beginRead(currentEpoch, true, now, true)
+    @JvmOverloads
+    fun inspect(currentEpoch: Long, now: Long, uid: String? = null): Boolean =
+        beginRead(currentEpoch, true, now, true, uid)
 
-    private fun beginRead(currentEpoch: Long, enabled: Boolean, now: Long, inspection: Boolean): Boolean {
+    private fun beginRead(currentEpoch: Long, enabled: Boolean, now: Long, inspection: Boolean, uid: String?): Boolean {
         if (currentEpoch <= 0 || currentEpoch < epoch) return false
         if (currentEpoch != epoch) {
             epoch = currentEpoch
@@ -38,8 +45,19 @@ internal class MviteSubscriptionProbe {
             clear()
             inspectionOnly = inspection
         }
-        // One successful answer per session. A lost/failed read can be retried after a quiet interval.
-        if (now < nextRequestAt || (requestedAt >= 0L && (status != null || now - requestedAt < 30_000L))) return false
+        val liveUid = uid?.takeIf { HARDWARE_UID.matches(it) && it != ZERO_UID && it != ERASED_UID }
+        if (liveUid != adapterUid) {
+            if (adapterUid != null) clear()
+            adapterUid = liveUid
+            // The identity reply may arrive after the license reply on the same USB connection.
+            if (liveUid != null) status?.let { rememberLicense(liveUid, it) }
+        }
+        if (status == null && liveUid != null && hasRememberedLicense(liveUid)) {
+            awaiting = false
+            status = true
+            grant = if (inspectionOnly) null else MviteSubscriptionGrant(epoch)
+        }
+        if (status != null || now < nextRequestAt || (requestedAt >= 0L && now - requestedAt < 30_000L)) return false
         requestedAt = now
         // Replies carry no request ID. Keep successive response windows on this port separate.
         nextRequestAt = now + RESPONSE_WINDOW_MS
@@ -49,6 +67,7 @@ internal class MviteSubscriptionProbe {
 
     @Synchronized
     fun clear() {
+        adapterUid = null
         requestedAt = -1L
         awaiting = false
         status = null
@@ -67,7 +86,8 @@ internal class MviteSubscriptionProbe {
 
     @Synchronized
     fun observe(frame: ByteArray, receivedEpoch: Long, receivedAt: Long) {
-        if (receivedEpoch != epoch || requestedAt < 0 || receivedAt < requestedAt || receivedAt < lastReplyAt) return
+        if (receivedEpoch != epoch || (requestedAt < 0 && status != true) ||
+            receivedAt < requestedAt || receivedAt < lastReplyAt) return
         // Kia Navi 4.6 accepts BB A1 41 from the adapter. The outgoing query carries a zero
         // in the same byte as the incoming status, so an echo must never count as an answer.
         if (frame.size !in 7..32 ||
@@ -88,6 +108,7 @@ internal class MviteSubscriptionProbe {
             1 -> true
             else -> null
         }
+        adapterUid?.let { rememberLicense(it, status == true) }
         grant = if (status == true && !inspectionOnly) MviteSubscriptionGrant(epoch) else null
         awaiting = false
     }
@@ -108,5 +129,8 @@ internal class MviteSubscriptionProbe {
 
     companion object {
         private const val RESPONSE_WINDOW_MS = 5_000L
+        private val HARDWARE_UID = Regex("[0-9A-F]{24}")
+        private val ZERO_UID = "0".repeat(24)
+        private val ERASED_UID = "F".repeat(24)
     }
 }

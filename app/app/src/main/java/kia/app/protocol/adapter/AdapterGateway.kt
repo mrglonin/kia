@@ -14,7 +14,15 @@ class AdapterGateway private constructor(context: Context) {
     private val transport: UsbTransport
     private val router: FrameRouter
     private val infoDiscovery: AdapterInfoDiscoveryPolicy = AdapterInfoDiscoveryPolicy()
-    private val mviteSubscription = MviteSubscriptionProbe()
+    private val mviteLicenses = context.applicationContext.getSharedPreferences("mvite-adapter-licenses", Context.MODE_PRIVATE)
+    private val mviteSubscription = MviteSubscriptionProbe(
+        hasRememberedLicense = { uid -> mviteLicenses.getBoolean(uid, false) },
+        rememberLicense = { uid, licensed ->
+            val edit = mviteLicenses.edit()
+            if (licensed) edit.putBoolean(uid, true) else edit.remove(uid)
+            edit.apply()
+        },
+    )
     /** Route access while no adapter is connected. Never authorizes a write to the adapter. */
     private val offlineMviteGrant = MviteSubscriptionGrant(0L)
     @kotlin.concurrent.Volatile private var exclusiveUpdateMode: Boolean = false
@@ -169,7 +177,7 @@ class AdapterGateway private constructor(context: Context) {
         }
     }
 
-    /** A connected adapter must confirm its mVite license in the current USB session. */
+    /** The adapter's stored approval can open a new grant after its UID is read from this port. */
     fun mviteSubscriptionGrant(): MviteSubscriptionGrant? {
         if (exclusiveUpdateMode || !mviteSelected()) return null
         val epoch = transport.readyEpoch()
@@ -216,13 +224,18 @@ class AdapterGateway private constructor(context: Context) {
 
     fun pollMviteSubscription() = pollMviteSubscription(forStatusScreen = false)
 
+    @Synchronized
     private fun pollMviteSubscription(forStatusScreen: Boolean) {
         val epoch = transport.readyEpoch()
         val now = SystemClock.elapsedRealtime()
         if (exclusiveUpdateMode) return
         val selected = mviteSelected()
-        val send = if (forStatusScreen && !selected) mviteSubscription.inspect(epoch, now)
-            else mviteSubscription.begin(epoch, selected, now)
+        val uid = infoDiscovery.snapshot(epoch).uid
+        // Only wait for identity when a saved approval might avoid another hardware query.
+        if ((selected || forStatusScreen) && uid == null &&
+            now - transport.connectedAtElapsedRealtime() < 2_500L && mviteLicenses.all.isNotEmpty()) return
+        val send = if (forStatusScreen && !selected) mviteSubscription.inspect(epoch, now, uid)
+            else mviteSubscription.begin(epoch, selected, now, uid)
         if (!send) return
         val query = AdapterProtocol.frame(AdapterProtocol.CMD_MVITE_SUBSCRIPTION, 0)!!
         if (exclusiveUpdateMode || transport.writeQuietIfConnected(query, epoch) != AdapterTxOutcome.WRITTEN) {
