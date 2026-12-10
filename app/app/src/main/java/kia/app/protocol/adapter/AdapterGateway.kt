@@ -2,6 +2,7 @@ package kia.app.protocol.adapter
 
 import kia.app.diagnostics.SupportEvents
 import android.content.Context
+import android.os.SystemClock
 import java.util.Locale
 import kia.app.core.AppLog
 import kia.app.core.StateStore
@@ -14,6 +15,7 @@ class AdapterGateway private constructor(context: Context) {
     private val transport: UsbTransport
     private val router: FrameRouter
     private val infoDiscovery: AdapterInfoDiscoveryPolicy = AdapterInfoDiscoveryPolicy()
+    private val mviteReconnect = MviteReconnectHandoff()
     private var mviteSession: MviteRouteSession? = null
     @kotlin.concurrent.Volatile private var exclusiveUpdateMode: Boolean = false
 
@@ -72,8 +74,14 @@ class AdapterGateway private constructor(context: Context) {
         transport.reconnect(reason)
     }
 
-    internal fun reconnectIfReceiveStateUnchanged(reason: String?, observed: UsbReceiveState): Boolean =
-        transport.reconnectIfReceiveStateUnchanged(reason, observed)
+    @Synchronized
+    internal fun reconnectIfReceiveStateUnchanged(reason: String?, observed: UsbReceiveState): Boolean {
+        val precedingOrigin = transport.watchdogOriginEpoch
+        val uid = infoDiscovery.snapshot(observed.epoch).uid
+        if (!transport.reconnectIfReceiveStateUnchanged(reason, observed)) return false
+        mviteReconnect.watchdogReopened(mviteSession, observed.epoch, precedingOrigin, uid, SystemClock.elapsedRealtime())
+        return true
+    }
 
     fun send(command: AdapterCommand?): AdapterTxOutcome? = send(command, null)
 
@@ -165,6 +173,20 @@ class AdapterGateway private constructor(context: Context) {
         return MviteRouteSession(epoch).also { mviteSession = it }
     }
 
+    @Synchronized
+    internal fun mviteReconnectStatus(previous: MviteRouteSession, candidate: MviteRouteSession? = mviteRouteSession()): MviteReconnectStatus {
+        if (exclusiveUpdateMode || !mviteSelected()) {
+            mviteReconnect.clear()
+            return MviteReconnectStatus.NONE
+        }
+        return synchronized(transport) {
+            val ready = transport.readyEpoch()
+            mviteReconnect.status(previous, transport.watchdogOriginEpoch, ready,
+                infoDiscovery.snapshot(ready).uid, candidate === mviteSession && candidate?.usbEpoch == ready,
+                SystemClock.elapsedRealtime())
+        }
+    }
+
     /** Writes only to the USB connection the route started on and never queues for a later one. */
     internal fun sendMviteNavigation(command: AdapterCommand, session: MviteRouteSession): AdapterTxOutcome? {
         val frame = command.frame ?: return AdapterTxOutcome.BLOCKED
@@ -181,6 +203,7 @@ class AdapterGateway private constructor(context: Context) {
 
     @Synchronized
     fun resetMviteRouteSession() {
+        mviteReconnect.clear()
         mviteSession = null
     }
 

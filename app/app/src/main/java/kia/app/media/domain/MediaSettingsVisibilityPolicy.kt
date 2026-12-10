@@ -11,6 +11,10 @@ object MediaSettingsVisibilityPolicy {
     }
 
     @JvmStatic
+    fun showsPlayerNotificationAccess(profile: Int): Boolean =
+        profile == AppSettings.MEDIA_PROFILE_TEYES || showsUniversalControls(profile)
+
+    @JvmStatic
     fun showsTimingControls(profile: Int): Boolean {
         return MediaSettingsVisibilityPolicy.showsUniversalControls(profile)
     }

@@ -10,6 +10,7 @@ import kia.app.ui.KiaAlertBuilder
 import kia.app.ui.PopupPurpose
 import kia.app.ui.KiaPopupPresenter
 import android.app.AlertDialog
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -6405,7 +6406,7 @@ class MainActivity : Activity() {
     }
 
     private fun mediaListenerRequired(): Boolean {
-        return AppSettings.universalMediaProfile(this)
+        return MediaSettingsVisibilityPolicy.showsPlayerNotificationAccess(AppSettings.mediaProfile(this))
     }
 
     private fun gpsRequired(): Boolean {
@@ -6417,11 +6418,14 @@ class MainActivity : Activity() {
     }
 
     private fun notificationListenerEnabled(): Boolean {
-        val enabled =
-            Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners")
-        if (enabled == null) return false
-        val flat = ComponentName(this, MediaNotificationListener::class.java).flattenToString()
-        return enabled.contains(flat)
+        val component = ComponentName(this, MediaNotificationListener::class.java)
+        return try {
+            getSystemService(NotificationManager::class.java)?.isNotificationListenerAccessGranted(component) == true
+        } catch (_: RuntimeException) {
+            // Some vendor services do not implement the access query.
+            Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
+                ?.split(':')?.any { ComponentName.unflattenFromString(it) == component } == true
+        }
     }
 
     private fun overlayPermissionHint(): String {

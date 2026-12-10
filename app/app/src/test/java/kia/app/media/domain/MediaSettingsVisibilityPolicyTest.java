@@ -9,6 +9,14 @@ import kia.app.core.settings.AppSettings;
 
 public final class MediaSettingsVisibilityPolicyTest {
     @Test
+    public void playerNotificationAccessIsConfigurableForEveryProfileThatReadsSessions() {
+        assertTrue(MediaSettingsVisibilityPolicy.showsPlayerNotificationAccess(AppSettings.MEDIA_PROFILE_TEYES));
+        assertTrue(MediaSettingsVisibilityPolicy.showsPlayerNotificationAccess(AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID));
+        assertTrue(MediaSettingsVisibilityPolicy.showsPlayerNotificationAccess(AppSettings.MEDIA_PROFILE_UART_REAL));
+        assertFalse(MediaSettingsVisibilityPolicy.showsPlayerNotificationAccess(AppSettings.MEDIA_PROFILE_OFF));
+    }
+
+    @Test
     public void androidAndUartTimingIsVisibleOutsideExpertMode() {
         assertTrue(MediaSettingsVisibilityPolicy.showsTimingControls(
                 AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID));

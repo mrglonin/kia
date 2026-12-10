@@ -53,8 +53,12 @@ internal open class MviteStartupTrace(private val now: () -> Long, private val e
         mark("replay=$token")
     }
 
-    @Synchronized fun routeOn(maneuver: Boolean) {
-        mode(if (maneuver) "mode=NAV reason=maneuver" else "mode=NAV reason=route_on")
+    @Synchronized fun routeOn(maneuver: Boolean, resumed: Boolean = false) {
+        mode(when {
+            resumed -> "mode=NAV reason=usb_reconnect_metric"
+            maneuver -> "mode=NAV reason=maneuver"
+            else -> "mode=NAV reason=route_on"
+        })
     }
 
     @Synchronized fun routeOff(source: String?) {

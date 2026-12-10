@@ -57,6 +57,15 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
     private var connectScheduled: Boolean = false
     private var connecting: Boolean = false
     private var connectionEpoch: Long = 0
+    // Set only when the watchdog actually detaches a silent port. Android's attachment ID
+    // can disqualify a physical replacement; the gateway independently checks both MCU UIDs.
+    @get:Synchronized internal var watchdogOriginEpoch = 0L
+        private set
+    private var watchdogAttachmentId: Int? = null
+    @Synchronized private fun forgetWatchdogReopen() {
+        watchdogOriginEpoch = 0L
+        watchdogAttachmentId = null
+    }
     private var readerGeneration: Long = 0
     private var connectedAtElapsed: Long = 0
     private var lastRxAtElapsed: Long = 0
@@ -111,6 +120,7 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
         val active: UsbSerialPort?
         val generation: Long
         synchronized(this) {
+            if (observed == null) forgetWatchdogReopen()
             if (!desiredConnection) return false
             active = port
             generation = readerGeneration
@@ -167,15 +177,20 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
             val drivers: List<UsbSerialDriver?>? =
                 UsbSerialProber.getDefaultProber().findAllDrivers(usbManager)
             if (drivers == null || drivers.isEmpty()) {
+                forgetWatchdogReopen()
                 setUsb(false, "USB: адаптер не найден")
                 return
             }
             val driver: UsbSerialDriver? = findCanboxDriver(drivers)
             if (driver == null) {
+                forgetWatchdogReopen()
                 setUsb(false, "USB: подходящий адаптер не найден")
                 return
             }
             val device: UsbDevice? = driver.getDevice()
+            synchronized(this) {
+                if (watchdogOriginEpoch != 0L && watchdogAttachmentId != device?.deviceId) forgetWatchdogReopen()
+            }
             if (!usbManager!!.hasPermission(device)) {
                 if (requestPermission(device)) {
                     setUsb(false, "USB: запрошено разрешение " + device!!.getDeviceName())
@@ -277,6 +292,7 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
         val detached: UsbSerialPort?
         val reader: Thread?
         synchronized(this) {
+            forgetWatchdogReopen()
             desiredConnection = false
             connectScheduled = false
             detached = port
@@ -496,6 +512,10 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
             if (observed != null && (connectionEpoch != observed.epoch || lastRxAtElapsed != observed.lastRxAt)) {
                 return false
             }
+            if (observed != null) {
+                watchdogOriginEpoch = observed.epoch
+                watchdogAttachmentId = active?.device?.deviceId
+            } else forgetWatchdogReopen()
             port = null
             reader = readThread
             readThread = null

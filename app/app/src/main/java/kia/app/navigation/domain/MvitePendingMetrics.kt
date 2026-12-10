@@ -23,6 +23,17 @@ internal class MvitePendingMetrics {
         samples[kind] = Sample(message, receivedAt)
     }
 
+    fun hasRouteEvidence(currentSession: MviteRouteSession, now: Long): Boolean =
+        currentSession === session && samples.values.any { (message, receivedAt) ->
+            now - receivedAt in 0L..STARTUP_WINDOW_MS && when (message.kind) {
+                Kind.ROUTE_DISTANCE -> message.distanceMeters > 0.0
+                Kind.REMAINING_TIME -> message.value > 0 ||
+                    (message.value < 0 && message.text.orEmpty().any { it in '1'..'9' })
+                Kind.ARRIVAL_TIME -> !message.text.isNullOrBlank()
+                else -> false
+            }
+        }
+
     fun take(currentSession: MviteRouteSession, now: Long): List<MviteNavigationMessage> {
         val fresh = if (session === currentSession) {
             samples.values.filter { now - it.receivedAt in 0L..STARTUP_WINDOW_MS }.map { it.message }

@@ -40,6 +40,7 @@ class NavigationFeature private constructor(context: Context) {
     private val handler: Handler = Handler(Looper.getMainLooper())
     private val mviteText = DirectRouteText()
     private val pendingMviteMetrics = MvitePendingMetrics()
+    private val mviteReconnect = MviteReconnectRoute()
     private var mviteExitNumber: Int = 0
     private var mviteRoundabout: MviteNavigationMessage? = null
     private var mviteOverspeed: Boolean = false
@@ -47,7 +48,9 @@ class NavigationFeature private constructor(context: Context) {
     private val mviteSessionCheck = object : Runnable {
         override fun run() {
             synchronized(this@NavigationFeature) {
-                if (sender.mviteSession != null && !discardRevokedMvite()) {
+                val session = sender.mviteSession
+                if (session != null && !discardRevokedMvite()) {
+                    resumeMviteIfReady(session)
                     handler.postDelayed(this, 750L)
                 }
             }
@@ -322,6 +325,7 @@ class NavigationFeature private constructor(context: Context) {
         navigationEnabledSynced = true
         lastNavigationEnabled = enabled
         if (!enabled) {
+            mviteReconnect.cancel()
             dashboardRoadLimit = DashboardRoadSpeedLimit.NONE
             cancelRoadSpeedLimitDelivery()
             if (
@@ -378,7 +382,10 @@ class NavigationFeature private constructor(context: Context) {
             logSourceGate(source, result.decision, reason)
             return false
         }
-        if (source != NavigationSourcePolicy.SOURCE_MVITE && sender.mviteSession != null) discardRevokedMvite()
+        if (source != NavigationSourcePolicy.SOURCE_MVITE) {
+            if (sender.mviteSession != null) discardRevokedMvite()
+            mviteReconnect.cancel()
+        }
         val stateSource: Int =
             NavigationFeature.navigationSourceFamily(if (state == null) "" else state.source)
         val stateOwnedByOther: Boolean =
@@ -768,10 +775,12 @@ class NavigationFeature private constructor(context: Context) {
                     activateMviteRoute(session, maneuver = false)
                     touchYandexWatchdog(NavigationFeature.MVITE_SOURCE)
                 } else {
+                    mviteReconnect.cancel()
                     resetMviteRouteContext()
                     if (state.active) setActive(false, NavigationFeature.MVITE_SOURCE)
                 }
             kia.app.navigation.capture.MviteNavigationMessage.Kind.MANEUVER -> {
+                if (NavigationFeature.isFinishManeuver(message.maneuver)) mviteReconnect.cancel()
                 if (NavigationFeature.isRoundaboutManeuver(message.maneuver)) {
                     mviteRoundabout = message
                 } else if (mviteRoundabout != null) {
@@ -793,6 +802,7 @@ class NavigationFeature private constructor(context: Context) {
                     applyMviteMetric(message)
                 } else {
                     pendingMviteMetrics.keep(session, message, SystemClock.elapsedRealtime())
+                    resumeMviteIfReady(session)
                 }
             }
             kia.app.navigation.capture.MviteNavigationMessage.Kind.SPEED_LIMIT ->
@@ -880,9 +890,21 @@ class NavigationFeature private constructor(context: Context) {
         }
     }
 
-    private fun activateMviteRoute(session: MviteRouteSession, maneuver: Boolean) {
+    private fun resumeMviteIfReady(session: MviteRouteSession) {
+        if (!mviteReconnect.pending || state.active || state.finishReached || session.usbEpoch <= 0L) return
+        val gateway = AdapterGateway.get(app)
+        if (!mviteReconnect.canResume(session, pendingMviteMetrics, SystemClock.elapsedRealtime(),
+                gateway::mviteReconnectStatus)) return
+        if (!acceptNavigationSource(NavigationSourcePolicy.SOURCE_MVITE, NavigationSourcePolicy.EVENT_ROUTE_ACTIVE,
+                "usb_reconnect_metric") || session !== gateway.mviteRouteSession()) return
+        activateMviteRoute(session, maneuver = false, resumed = true)
+    }
+
+    private fun activateMviteRoute(session: MviteRouteSession, maneuver: Boolean, resumed: Boolean = false) {
         if (state.active) return
-        MviteSupportTrace.routeOn(maneuver)
+        // A route that starts on the tablet during the USB gap may still continue once the port reopens.
+        if (session.usbEpoch > 0L) mviteReconnect.cancel()
+        MviteSupportTrace.routeOn(maneuver, resumed)
         setActive(true, MVITE_SOURCE)
         val gateway = AdapterGateway.get(app)
         for (metric in pendingMviteMetrics.take(session, SystemClock.elapsedRealtime())) {
@@ -950,7 +972,11 @@ class NavigationFeature private constructor(context: Context) {
     /** Called with the navigation lock. Never cancels callbacks belonging to another source. */
     private fun discardRevokedMvite(): Boolean {
         val previous = sender.mviteSession ?: return false
-        if (AdapterGateway.get(app).mviteRouteSession() === previous) return false
+        val gateway = AdapterGateway.get(app)
+        val current = gateway.mviteRouteSession()
+        if (current === previous) return false
+        if (state.active && !state.finishReached && state.source == MVITE_SOURCE)
+            mviteReconnect.suspended(previous, gateway.mviteReconnectStatus(previous, current))
         handler.removeCallbacks(mviteSessionCheck)
         resetMviteRouteContext()
         if (state.source == MVITE_SOURCE) {
@@ -1803,6 +1829,7 @@ class NavigationFeature private constructor(context: Context) {
 
     @kotlin.jvm.Synchronized
     fun setActive(active: Boolean, source: String?) {
+        if (!active) mviteReconnect.cancel()
         val wasActive: Boolean = state.active
         val now: Long = System.currentTimeMillis()
         var reassertRoadSpeedLimit: Boolean = false
@@ -2629,6 +2656,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun forceInactive(source: String?, endedMvite: MviteRouteSession? = null) {
+        if (endedMvite == null) mviteReconnect.cancel()
         val now: Long = System.currentTimeMillis()
         val cleanSource = NavigationFeature.clean(source)
         if (NavigationFeature.MVITE_SOURCE.equals(state.source)) {
@@ -8914,6 +8942,7 @@ class NavigationFeature private constructor(context: Context) {
             NavBroadcastReceiver.resetMviteReception()
             AdapterGateway.get(app).resetMviteRouteSession()
             discardRevokedMvite()
+            mviteReconnect.cancel()
         }
         if (previous != selected) dashboardRoadLimit = DashboardRoadSpeedLimit.NONE
         val source = NavigationFeature.clean(state.source).lowercase(Locale.US)
