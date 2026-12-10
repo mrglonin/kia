@@ -39,8 +39,9 @@ class NavigationFeature private constructor(context: Context) {
     private var lastNavigationEnabled: Boolean = false
     private val handler: Handler = Handler(Looper.getMainLooper())
     private val mviteText = DirectRouteText()
+    private val pendingMviteRoad = MvitePendingRoad()
     private val pendingMviteMetrics = MvitePendingMetrics()
-    private val mviteReconnect = MviteReconnectRoute()
+    private val mviteReconnect get() = sender.mviteReconnect
     private var mviteExitNumber: Int = 0
     private var mviteRoundabout: MviteNavigationMessage? = null
     private var mviteOverspeed: Boolean = false
@@ -50,7 +51,6 @@ class NavigationFeature private constructor(context: Context) {
             synchronized(this@NavigationFeature) {
                 val session = sender.mviteSession
                 if (session != null && !discardRevokedMvite()) {
-                    resumeMviteIfReady(session)
                     handler.postDelayed(this, 750L)
                 }
             }
@@ -743,7 +743,16 @@ class NavigationFeature private constructor(context: Context) {
         message: MviteNavigationMessage,
         session: MviteRouteSession? = AdapterGateway.get(app).mviteRouteSession(),
     ) {
-        discardRevokedMvite()
+        if (mviteReconnect.needsStop(sender.mviteSession) && session != null &&
+            ((message.kind == MviteNavigationMessage.Kind.ROUTE_ACTIVE && message.active) ||
+                (message.kind == MviteNavigationMessage.Kind.MANEUVER && !NavigationFeature.isFinishManeuver(message.maneuver))) &&
+            session === AdapterGateway.get(app).mviteRouteSession()) {
+            mviteReconnect.cancel() // A fresh route supersedes a pending stop for the previous one.
+        }
+        val terminalSession = session?.takeIf {
+            message.kind == MviteNavigationMessage.Kind.ROUTE_ACTIVE && !message.active
+        }
+        discardRevokedMvite(terminalSession)
         if (session == null || session !== AdapterGateway.get(app).mviteRouteSession()) return
         val kind = message.kind!!
         MviteSupportTrace.received(session, kind, message.active, state.active && state.source == MVITE_SOURCE)
@@ -764,7 +773,8 @@ class NavigationFeature private constructor(context: Context) {
             MviteSupportTrace.skipped(session, otherSource = false)
             return
         }
-        if (sender.mviteSession !== session) {
+        // During a watchdog recovery the sender stays pinned to its old, unwritable epoch.
+        if (sender.mviteSession == null) {
             sender.mviteSession = session
             handler.postDelayed(mviteSessionCheck, 750L)
         }
@@ -775,12 +785,21 @@ class NavigationFeature private constructor(context: Context) {
                     activateMviteRoute(session, maneuver = false)
                     touchYandexWatchdog(NavigationFeature.MVITE_SOURCE)
                 } else {
+                    val old = sender.mviteSession?.takeIf {
+                        it !== session && (state.active || mviteReconnect.needsStop(it)) &&
+                            AdapterGateway.get(app).mviteReconnectStatus(it, session) !=
+                                kia.app.protocol.adapter.MviteReconnectStatus.NONE
+                    }
                     mviteReconnect.cancel()
                     resetMviteRouteContext()
                     if (state.active) setActive(false, NavigationFeature.MVITE_SOURCE)
+                    if (!state.active && old != null) mviteReconnect.endedWhileWaiting(old)
                 }
             kia.app.navigation.capture.MviteNavigationMessage.Kind.MANEUVER -> {
-                if (NavigationFeature.isFinishManeuver(message.maneuver)) mviteReconnect.cancel()
+                if (mviteReconnect.freshManeuver(session)) {
+                    clusterTx.clear()
+                    clearClusterVisualHold()
+                }
                 if (NavigationFeature.isRoundaboutManeuver(message.maneuver)) {
                     mviteRoundabout = message
                 } else if (mviteRoundabout != null) {
@@ -802,7 +821,6 @@ class NavigationFeature private constructor(context: Context) {
                     applyMviteMetric(message)
                 } else {
                     pendingMviteMetrics.keep(session, message, SystemClock.elapsedRealtime())
-                    resumeMviteIfReady(session)
                 }
             }
             kia.app.navigation.capture.MviteNavigationMessage.Kind.SPEED_LIMIT ->
@@ -836,12 +854,18 @@ class NavigationFeature private constructor(context: Context) {
                 AppSettings.navSourceMode(app), NavigationSourcePolicy.SOURCE_MVITE)) return
         if (state.active && state.source != MVITE_SOURCE) return
         if (!acceptNavigationSource(NavigationSourcePolicy.SOURCE_MVITE, NavigationSourcePolicy.EVENT_PASSIVE, "direct")) return
-        if (sender.mviteSession !== session) {
+        // During a watchdog recovery the sender stays pinned to its old, unwritable epoch.
+        if (sender.mviteSession == null) {
             sender.mviteSession = session
             handler.postDelayed(mviteSessionCheck, 750L)
         }
         update.speedKmh?.let {
             handleSpeed(Intent(ACTION_SPEED).putExtra("source", MVITE_SOURCE).putExtra("current_speed", it.toString()))
+        }
+        if (update.replaceRoad && !state.finishReached) {
+            MviteSupportTrace.road(if ((update.road?.meters ?: 0) > 0) MviteStartupTrace.RoadUpdate.RECEIVED
+                else MviteStartupTrace.RoadUpdate.CLEARED)
+            pendingMviteRoad.update(session, update, SystemClock.elapsedRealtime())
         }
         if (!state.active || state.finishReached || state.source != MVITE_SOURCE) return
         val now = System.currentTimeMillis()
@@ -863,48 +887,56 @@ class NavigationFeature private constructor(context: Context) {
             publishNavigationState()
         }
         if (update.replaceRoad) {
-            val road = update.road
-            val distance = distanceMeters(state.maneuverDistance)
-            val nearMain = road?.accompanies(distance) == true
-            val gray = if (nearMain && road != null) grayRoadFromBasicDirections(road.straight, road.left, road.right) else ""
-            if (gray.isNotEmpty()) {
-                rememberGrayRoad(gray, "", update.description, MVITE_SOURCE, now)
-                refreshFallbackGrayRoadVisualIfNeeded(now)
-            } else {
-                val hadGray = !activeGrayRoadId.isNullOrEmpty() || state.grayRoadId.isNotEmpty()
-                clearGrayRoadHold()
-                state = state.withNavigationDebug(state.mainManeuverId, state.routeActionId, state.microManeuverId,
-                    state.microDistance, state.microStatus, "", "", now)
-                if (hadGray && distance > 0f && canMergeGrayRoad(state.maneuver)) {
-                    sendManeuverIfChanged(state.maneuver, distanceValue(state.maneuverDistance), isKm(state.maneuverDistance),
-                        maneuverProgressBucket(state.maneuver, state.maneuverDistance), true)
-                }
-            }
-            if (road == null) {
-                activeLaneHint = ""
-                activeLaneSource = ""
-                laneHintUntil = 0L
-            } else rememberRoadHint(update.description, MVITE_SOURCE, now)
-            state = state.withLaneHint(if (road != null) update.description else "", MVITE_SOURCE, now)
-            publishNavigationState()
+            if ((update.road?.meters ?: 0) <= 0) showMviteRoad(null, now)
+            else applyPendingMviteRoad(session, now)
         }
     }
 
-    private fun resumeMviteIfReady(session: MviteRouteSession) {
-        if (!mviteReconnect.pending || state.active || state.finishReached || session.usbEpoch <= 0L) return
-        val gateway = AdapterGateway.get(app)
-        if (!mviteReconnect.canResume(session, pendingMviteMetrics, SystemClock.elapsedRealtime(),
-                gateway::mviteReconnectStatus)) return
-        if (!acceptNavigationSource(NavigationSourcePolicy.SOURCE_MVITE, NavigationSourcePolicy.EVENT_ROUTE_ACTIVE,
-                "usb_reconnect_metric") || session !== gateway.mviteRouteSession()) return
-        activateMviteRoute(session, maneuver = false, resumed = true)
+    private fun applyPendingMviteRoad(session: MviteRouteSession, now: Long) {
+        if (!state.active || state.finishReached || state.source != MVITE_SOURCE ||
+            sender.mviteSession !== session || mviteReconnect.holdsVisual(session) ||
+            !canMergeGrayRoad(state.maneuver)) return
+        val match = pendingMviteRoad.take(session, distanceMeters(state.maneuverDistance), SystemClock.elapsedRealtime()) {
+            val road = requireNotNull(it.road)
+            val gray = grayRoadFromBasicDirections(road.straight, road.left, road.right)
+            val mask = maneuverRoadMask(state.maneuver)
+            // A sign for a different turn may arrive before the maneuver update.
+            gray.isEmpty() || mask == 0 || (grayRoadMask(gray) and mask) != 0
+        } ?: return
+        MviteSupportTrace.road(MviteStartupTrace.RoadUpdate.MATCHED)
+        showMviteRoad(match, now)
     }
 
-    private fun activateMviteRoute(session: MviteRouteSession, maneuver: Boolean, resumed: Boolean = false) {
+    private fun showMviteRoad(update: kia.app.navigation.capture.DirectNavigationUpdate?, now: Long) {
+        val road = update?.road
+        val description = update?.description.orEmpty()
+        val gray = if (road != null) grayRoadFromBasicDirections(road.straight, road.left, road.right) else ""
+        if (gray.isNotEmpty()) {
+            rememberGrayRoad(gray, "", description, MVITE_SOURCE, now)
+            refreshFallbackGrayRoadVisualIfNeeded(now)
+        } else {
+            val hadGray = !activeGrayRoadId.isNullOrEmpty() || state.grayRoadId.isNotEmpty()
+            clearGrayRoadHold()
+            state = state.withNavigationDebug(state.mainManeuverId, state.routeActionId, state.microManeuverId,
+                state.microDistance, state.microStatus, "", "", now)
+            val distance = distanceMeters(state.maneuverDistance)
+            if (hadGray && distance > 0f && canMergeGrayRoad(state.maneuver)) {
+                sendManeuverIfChanged(state.maneuver, distanceValue(state.maneuverDistance), isKm(state.maneuverDistance),
+                    maneuverProgressBucket(state.maneuver, state.maneuverDistance), true)
+            }
+        }
+        if (road == null) {
+            activeLaneHint = ""
+            activeLaneSource = ""
+            laneHintUntil = 0L
+        } else rememberRoadHint(description, MVITE_SOURCE, now)
+        state = state.withLaneHint(description, MVITE_SOURCE, now)
+        publishNavigationState()
+    }
+
+    private fun activateMviteRoute(session: MviteRouteSession, maneuver: Boolean) {
         if (state.active) return
-        // A route that starts on the tablet during the USB gap may still continue once the port reopens.
-        if (session.usbEpoch > 0L) mviteReconnect.cancel()
-        MviteSupportTrace.routeOn(maneuver, resumed)
+        MviteSupportTrace.routeOn(maneuver)
         setActive(true, MVITE_SOURCE)
         val gateway = AdapterGateway.get(app)
         for (metric in pendingMviteMetrics.take(session, SystemClock.elapsedRealtime())) {
@@ -939,9 +971,15 @@ class NavigationFeature private constructor(context: Context) {
     private fun applyMviteManeuver(message: MviteNavigationMessage, session: MviteRouteSession) {
         if (!state.active && !NavigationFeature.isFinishManeuver(message.maneuver)) activateMviteRoute(session, maneuver = true)
         if (!state.active) return
-        mviteText.update(null, message.text.orEmpty())
+        val now = System.currentTimeMillis()
+        if (mviteText.maneuver(message.maneuver, message.distanceMeters.toFloat(), message.text)) {
+            // The previous intersection's lane arrows / gray road do not describe the new turn.
+            clearLaneHintHold()
+            state = state.withLaneHint("", "", now).withNavigationDebug(
+                state.mainManeuverId, state.routeActionId, "", "", "", "", "", now)
+        }
         if (state.nextStreet != mviteText.afterRoad) {
-            state = state.withNextStreet(mviteText.afterRoad, System.currentTimeMillis())
+            state = state.withNextStreet(mviteText.afterRoad, now)
         }
         touchYandexWatchdog(NavigationFeature.MVITE_SOURCE)
         val guidance: Intent =
@@ -950,14 +988,16 @@ class NavigationFeature private constructor(context: Context) {
                 .putExtra("imageId", message.maneuver)
                 .putExtra("distance", java.lang.String.valueOf(message.distanceMeters))
                 .putExtra("unit", "m")
-                .putExtra("next_street", message.text)
+                .putExtra("next_street", mviteText.afterRoad)
         if (mviteRoundabout == message && mviteExitNumber > 0) {
             guidance.putExtra("roundabout_exit", mviteExitNumber.toString() + " съезд")
         }
         handleManeuver(guidance)
+        applyPendingMviteRoad(session, now)
     }
 
     private fun resetMviteRouteContext() {
+        pendingMviteRoad.clear()
         pendingMviteMetrics.clear()
         mviteText.clear()
         mviteExitNumber = 0
@@ -969,14 +1009,53 @@ class NavigationFeature private constructor(context: Context) {
         if (activeEventSource == MVITE_SOURCE) clearEventHintHold()
     }
 
+    private fun confirmedMviteRoute(): Boolean =
+        state.active && !state.finishReached && state.source == MVITE_SOURCE && sender.mviteSession != null &&
+            AppSettings.navSourceMode(app) == AppSettings.NAV_SOURCE_MVITE && AppSettings.navigationEnabled(app)
+
     /** Called with the navigation lock. Never cancels callbacks belonging to another source. */
-    private fun discardRevokedMvite(): Boolean {
+    private fun discardRevokedMvite(terminalSession: MviteRouteSession? = null): Boolean {
         val previous = sender.mviteSession ?: return false
         val gateway = AdapterGateway.get(app)
         val current = gateway.mviteRouteSession()
         if (current === previous) return false
-        if (state.active && !state.finishReached && state.source == MVITE_SOURCE)
-            mviteReconnect.suspended(previous, gateway.mviteReconnectStatus(previous, current))
+        val selected = current != null && AppSettings.navSourceMode(app) == AppSettings.NAV_SOURCE_MVITE
+        val active = state.active && !state.finishReached && state.source == MVITE_SOURCE
+        val pendingStop = !state.active && mviteReconnect.needsStop(previous)
+        val status = if (selected && (active || pendingStop)) gateway.mviteReconnectStatus(previous, current)
+                     else kia.app.protocol.adapter.MviteReconnectStatus.NONE
+        when (mviteReconnect.action(selected, active, current, status, previous)) {
+            MviteReconnectRoute.Action.WAIT -> return false
+            MviteReconnectRoute.Action.SEND_STOP -> {
+                sender.mviteSession = requireNotNull(current)
+                if (sender.sendActive(false) == AdapterTxOutcome.WRITTEN) mviteReconnect.cancel()
+                else sender.mviteSession = previous
+                return false
+            }
+            MviteReconnectRoute.Action.REBIND -> {
+                val ready = requireNotNull(current)
+                mviteReconnect.rebound(ready)
+                sender.mviteSession = ready
+                // If the event which discovers the verified port explicitly ends this route,
+                // let it send OFF directly. Do not announce or replay the old route first.
+                if (ready === terminalSession) return false
+                if (sender.sendActive(true) != AdapterTxOutcome.WRITTEN) {
+                    // The port may have changed under the writer. Never queue or write to an
+                    // unverified replacement; the existing session poll can retry.
+                    sender.mviteSession = previous
+                    return false
+                }
+                lastSentEtaKey = ""
+                lastSentEtaTimeKey = ""
+                resendKnownRouteData()
+                resetNavigationTextCache()
+                val text = textForMode(AppSettings.navTextMode(app))
+                if (!text.isNullOrBlank()) sendNavigationText(text)
+                MviteSupportTrace.reconnected()
+                return false
+            }
+            MviteReconnectRoute.Action.RESET -> mviteReconnect.cancel()
+        }
         handler.removeCallbacks(mviteSessionCheck)
         resetMviteRouteContext()
         if (state.source == MVITE_SOURCE) {
@@ -2583,6 +2662,17 @@ class NavigationFeature private constructor(context: Context) {
                             NavigationFeature.YANDEX_WATCHDOG_RETRY_MS,
                         )
                         return@postDelayed
+                    }
+                    // A USB recovery is transport silence, not a navigator route-end event.
+                    if (confirmedMviteRoute()) {
+                        val gateway = AdapterGateway.get(app)
+                        val old = sender.mviteSession
+                        val current = gateway.mviteRouteSession()
+                        if (old != null && old !== current &&
+                            gateway.mviteReconnectStatus(old, current) != kia.app.protocol.adapter.MviteReconnectStatus.NONE) {
+                            scheduleYandexWatchdog(generation, NavigationFeature.YANDEX_WATCHDOG_RETRY_MS)
+                            return@postDelayed
+                        }
                     }
                     forceInactive("yandex_watchdog_stale")
                 }
@@ -9033,8 +9123,9 @@ class NavigationFeature private constructor(context: Context) {
         val cleanText = NavigationFeature.clean(text)
         if (cleanText.isEmpty() && state.source != MVITE_SOURCE) return
         if (cleanText.equals(lastSentNavigationText)) return
-        lastSentNavigationText = cleanText
-        sender.sendText(cleanText)
+        rememberRouteWrite(confirmedMviteRoute(), { lastSentNavigationText = cleanText }) {
+            sender.sendText(cleanText)
+        }
     }
 
     private fun applyClusterVisual(visual: String?) {
@@ -9458,8 +9549,9 @@ class NavigationFeature private constructor(context: Context) {
         val sendDistance: Float = NavigationFeature.clusterDistanceValue(distance, km)
         val key: String = sendDistance.toString() + "|" + km
         if (key.equals(lastSentEtaKey)) return
-        lastSentEtaKey = key
-        sender.sendEta(sendDistance, km)
+        rememberRouteWrite(confirmedMviteRoute(), { lastSentEtaKey = key }) {
+            sender.sendEta(sendDistance, km)
+        }
     }
 
     private fun sendEtaTimeIfChanged() {
@@ -9475,8 +9567,9 @@ class NavigationFeature private constructor(context: Context) {
                 ":" +
                 hourMinute.get(1)
         if (key.equals(lastSentEtaTimeKey)) return
-        lastSentEtaTimeKey = key
-        sender.sendEtaTime(hourMinute.get(0), hourMinute.get(1))
+        rememberRouteWrite(confirmedMviteRoute(), { lastSentEtaTimeKey = key }) {
+            sender.sendEtaTime(hourMinute.get(0), hourMinute.get(1))
+        }
     }
 
     @kotlin.jvm.Synchronized
@@ -9791,6 +9884,9 @@ class NavigationFeature private constructor(context: Context) {
                     if (!routeLoadingFallbackReady() || !state.maneuver.isNullOrEmpty())
                         return@postDelayed
                     if (!hasConfirmedRouteMetrics()) {
+                        // RouteActive(true) from mVite is meaningful on its own. Leave the
+                        // regular stale-source watchdog in force, but do not end it at five seconds.
+                        if (confirmedMviteRoute()) return@postDelayed
                         AppLog.line(app, "Navigation loading stopped without route metrics")
                         forceInactive("route_loading_no_metrics")
                         return@postDelayed

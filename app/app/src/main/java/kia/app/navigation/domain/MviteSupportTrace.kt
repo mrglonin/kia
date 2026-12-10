@@ -39,6 +39,10 @@ internal open class MviteStartupTrace(private val now: () -> Long, private val e
         if (token == "route_off" && !active) ended = true
     }
 
+    enum class RoadUpdate { RECEIVED, CLEARED, MATCHED, WRITTEN }
+    // Only stages are recorded, never the directions, street name or position.
+    @Synchronized fun road(update: RoadUpdate) { mark("lanes=" + update.name.lowercase(java.util.Locale.ROOT)) }
+
     @Synchronized fun skipped(session: MviteRouteSession, otherSource: Boolean) {
         if (owner === session) mark(if (otherSource) "skip=other_active_source" else "skip=source_policy")
     }
@@ -53,13 +57,11 @@ internal open class MviteStartupTrace(private val now: () -> Long, private val e
         mark("replay=$token")
     }
 
-    @Synchronized fun routeOn(maneuver: Boolean, resumed: Boolean = false) {
-        mode(when {
-            resumed -> "mode=NAV reason=usb_reconnect_metric"
-            maneuver -> "mode=NAV reason=maneuver"
-            else -> "mode=NAV reason=route_on"
-        })
+    @Synchronized fun routeOn(maneuver: Boolean) {
+        mode(if (maneuver) "mode=NAV reason=maneuver" else "mode=NAV reason=route_on")
     }
+
+    @Synchronized fun reconnected() { mode("mode=NAV reason=usb_reconnected") }
 
     @Synchronized fun routeOff(source: String?) {
         val reason = when (source) {

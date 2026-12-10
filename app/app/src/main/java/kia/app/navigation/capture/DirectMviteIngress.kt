@@ -6,6 +6,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kia.app.core.StateStore
+import kia.app.core.model.NavigationState
+import kia.app.navigation.domain.NavigationFeature
+import kia.app.protocol.adapter.MviteReconnectStatus
 import kia.app.core.settings.AppSettings
 import kia.app.protocol.adapter.AdapterGateway
 import kia.app.protocol.adapter.MviteRouteSession
@@ -64,10 +69,23 @@ internal class DirectMviteHistory<G : Any> {
     }
 }
 
+/** Handles a provider callback overtaken by a watchdog reopen while waiting for the main thread. */
+internal class MviteQueuedEnd {
+    private val next = AtomicLong()
+    private var newestDelivered = 0L // Only the main thread calls delivered and mayEnd.
+    fun admit() = next.incrementAndGet()
+    fun delivered(order: Long) { newestDelivered = maxOf(newestDelivered, order) }
+    fun mayEnd(order: Long, capturedRoute: Any?, currentRoute: Any?, ended: Boolean,
+               reconnect: MviteReconnectStatus): Boolean =
+        ended && capturedRoute != null && capturedRoute === currentRoute && order >= newestDelivered &&
+            reconnect != MviteReconnectStatus.NONE
+}
+
 internal object DirectMviteIngress {
     private val history = DirectMviteHistory<MviteRouteSession>()
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private val queued = AtomicInteger()
+    private val queueOrder = MviteQueuedEnd()
     private fun enabled(ctx: Context): Boolean = NavigationSourcePolicy.ingressAllowed(
         AppSettings.navigationEnabled(ctx), AppSettings.navSourceMode(ctx), NavigationSourcePolicy.SOURCE_MVITE)
     internal fun clear() {
@@ -89,15 +107,31 @@ internal object DirectMviteIngress {
         val gateway = AdapterGateway.get(ctx)
         val stamp = SystemClock.elapsedRealtime()
         val session = gateway.mviteRouteSession() ?: return false
+        val order = queueOrder.admit()
         val event = try { DirectMviteHistory.event(raw() as? String) }
             catch (_: BadParcelableException) { null } catch (_: ClassCastException) { null } ?: return false
+        val activeRoute = if (event.name == "RouteActive") StateStore.navigation().takeIf {
+            it.active && it.source == NavigationState.MVITE_SOURCE
+        } else null
         if (queued.incrementAndGet() > 32) { queued.decrementAndGet(); return false }
         val task = Runnable {
             try {
                 if (!enabled(ctx) || SystemClock.elapsedRealtime() - stamp > 2500L) return@Runnable
-                if (gateway.mviteRouteSession() !== session) return@Runnable
+                val current = gateway.mviteRouteSession() ?: return@Runnable
+                if (current !== session && activeRoute == null) return@Runnable
                 val update = MviteDecoder.read(event.raw)
                 val routeEnded = update?.base?.let { it.kind == MviteNavigationMessage.Kind.ROUTE_ACTIVE && !it.active } == true
+                if (current !== session) {
+                    // Only the explicit stop of the unchanged route may survive this race.
+                    // Never forward old metadata, maneuvers or commands to the new session.
+                    if (!routeEnded || !queueOrder.mayEnd(order, activeRoute, StateStore.navigation(), routeEnded,
+                            gateway.mviteReconnectStatus(session, current))) return@Runnable
+                    queueOrder.delivered(order)
+                    history.clear()
+                    NavigationFeature.get(ctx).handleMvite(requireNotNull(update?.base), current)
+                    return@Runnable
+                }
+                if (update != null) queueOrder.delivered(order)
                 val entry = if (update == null) DirectMviteHistory.Event("Прочие сообщения", "получено событие без отображения")
                     else DirectMviteHistory.Event(update.label, update.diagnosticDescription)
                 if (routeEnded) history.clear()

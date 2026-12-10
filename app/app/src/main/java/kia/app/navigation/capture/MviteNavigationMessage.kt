@@ -119,7 +119,11 @@ data class MviteNavigationMessage(
                 Kind.MANEUVER,
                 maneuver,
                 distance,
-                MviteNavigationMessage.roadText(event.opt("nextRoad")),
+                when (val road = event.opt("nextRoad")) {
+                    is String -> roadText(road)
+                    JSONObject.NULL -> if (event.has("nextRoad")) "" else null
+                    else -> null
+                },
                 0,
                 false,
             )

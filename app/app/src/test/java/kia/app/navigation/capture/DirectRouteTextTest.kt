@@ -24,6 +24,41 @@ class DirectRouteTextTest {
         assertEquals("", text.forMode(1,"",""))
     }
 
+    @Test fun partialTurnsKeepTheirStreetUntilClearedOrReplaced() {
+        val text = DirectRouteText()
+        fun turn(sign: String, meters: Int, roadField: String = ""): Boolean {
+            val event = """{"event":"Maneuver","sign":"$sign","distance":$meters,"metric":"m"$roadField}"""
+            val m = requireNotNull(MviteDecoder.read(event)?.base)
+            return text.maneuver(m.maneuver, m.distanceMeters.toFloat(), m.text)
+        }
+        assertFalse(turn("turn_left", 220, ""","nextRoad":"Абая" """))
+        assertFalse(turn("turn_left", 180))
+        assertEquals("Абая", text.afterRoad)
+        assertFalse(turn("turn_left", 183)) // Small position correction; still the same turn.
+        assertEquals("Абая", text.afterRoad)
+        assertTrue(turn("turn_right", 150))
+        assertEquals("", text.afterRoad)
+        assertFalse(turn("turn_right", 100, ""","nextRoad":"Мира" """))
+        assertFalse(turn("turn_right", 80, ""","nextRoad":null"""))
+        assertEquals("", text.afterRoad)
+        text.update(null, "Мира")
+        assertFalse(turn("turn_right", 72, ""","nextRoad":"" """))
+        assertEquals("", text.afterRoad)
+    }
+
+    @Test fun repeatedSignAfterPassingTheIntersectionDoesNotInheritItsStreetOrLaneGeometry() {
+        val text = DirectRouteText()
+        assertFalse(text.maneuver("turn_right", 240f, "Абая"))
+        assertFalse(text.maneuver("turn_right", 15f, null))
+        assertEquals("Абая", text.afterRoad)
+        assertTrue(text.maneuver("turn_right", 180f, null))
+        assertEquals("", text.afterRoad)
+        text.clear()
+        text.update(null, "Мира") // Standalone road update before the first turn.
+        assertFalse(text.maneuver("turn_left", 150f, null))
+        assertEquals("Мира", text.afterRoad)
+    }
+
     @Test fun laneSignMustBeAheadAndNearTheCurrentManeuver() {
         val sign = DirectRoadHint(true, false, true, 100)
         assertTrue(sign.accompanies(90f))
