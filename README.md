@@ -1,8 +1,8 @@
-# Kia CANBUS 23.45 (399)
+# Kia CANBUS 23.46 (400)
 
 Приложение для владельцев **Kia Sportage** с магнитолой **TEYES CC4 или CC4 Pro** и совместимым USB CAN-адаптером. Kia показывает давление и температуру шин, предупреждает об открытом люке и передаёт на поддерживаемую приборную панель подсказки навигации, сведения о музыке и звонках.
 
-**[Скачать Kia CANBUS 23.45 (399) · APK для Android](https://github.com/mrglonin/kia/releases/download/v23.45-399/Kia_CANBUS_399.apk)**　·　[Что нового](CHANGELOG.md)　·　[Руководство по 394](docs/guide-394.md)
+**[Скачать Kia CANBUS 23.46 (400) · APK для Android](https://github.com/mrglonin/kia/releases/download/v23.46-400/Kia_CANBUS_400.apk)**　·　[Что нового](CHANGELOG.md)　·　[Руководство по 394](docs/guide-394.md)
 
 [![Kia CANBUS 23.40 для Sportage на TEYES. Справа главный экран с демонстрационными показаниями четырёх колёс](docs/media/394/release-394.svg)](https://github.com/mrglonin/kia/blob/main/docs/media/394/README.md)
 

@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.45-sunroof",
-    "version_code": 399,
-    "asset_name": "Kia_CANBUS_399.apk",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.45-399/Kia_CANBUS_399.apk",
-    "sha256": "d612b363cd4b95c8df4ed0cf1fbfe29002389b3bf52801e17801c5076d920a96",
-    "size": 8887404,
-    "release_notes": "Обновлён прямой приём навигации mVite. Маршрут доступен в Kia на планшете без USB-адаптера. Исправлен сбой при обработке навигационных манёвров."
+    "version_name": "23.46-sunroof",
+    "version_code": 400,
+    "asset_name": "Kia_CANBUS_400.apk",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.46-400/Kia_CANBUS_400.apk",
+    "sha256": "0c74d26748c385a8395ad594e7f126f6f251b392375d3b198de813b26ec3fbc4",
+    "size": 8920172,
+    "release_notes": "Исправлены запуск маршрута mVite и передача трека Яндекс Музыки на приборку в профиле TEYES / CC4 Pro. В ручном отчёте теперь видны версии связанных приложений, источник названия трека и причина переключения навигации в компас."
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
