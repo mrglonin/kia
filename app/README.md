@@ -47,7 +47,7 @@ Navigation decisions and adapter TX outcomes are written to the bounded rotating
 
 ## Direct mVite integration
 
-Kia manages the navigator and the USB license state in the navigation settings. The publisher service is no longer required. Authenticated navigation inputs are accepted only in an active licensed adapter session with mVite selected. See the [integration guide](../docs/mvite-direct.md).
+Kia manages the navigator in the navigation settings. The publisher service is no longer required. Navigation inputs from mVite are accepted whenever mVite is selected, with or without an adapter. See the [integration guide](../docs/mvite-direct.md).
 
 ## Quick QA broadcast
 

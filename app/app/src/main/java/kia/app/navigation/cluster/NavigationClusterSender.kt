@@ -9,7 +9,7 @@ import kia.app.protocol.adapter.AdapterCommand
 import kia.app.protocol.adapter.AdapterGateway
 import kia.app.protocol.adapter.AdapterProtocol
 import kia.app.protocol.adapter.AdapterTxOutcome
-import kia.app.protocol.adapter.MviteSubscriptionGrant
+import kia.app.protocol.adapter.MviteRouteSession
 
 class NavigationClusterSender(context: Context) {
     private val app: Context?
@@ -21,7 +21,7 @@ class NavigationClusterSender(context: Context) {
     private var lastFinishDirectionFrameAt: Long = 0
     private var lastRouteManeuverId: String? = ""
     private var lastNavigationActive: Boolean? = null
-    internal var mviteGrant: MviteSubscriptionGrant? = null
+    internal var mviteSession: MviteRouteSession? = null
 
     init {
         this.app = context.getApplicationContext()
@@ -38,8 +38,8 @@ class NavigationClusterSender(context: Context) {
 
     private fun sendRoute(command: AdapterCommand): AdapterTxOutcome? {
         val gateway = AdapterGateway.get(app!!)
-        val grant = mviteGrant
-        return if (grant == null) gateway.send(command) else gateway.sendMviteNavigation(command, grant)
+        val session = mviteSession
+        return if (session == null) gateway.send(command) else gateway.sendMviteNavigation(command, session)
     }
 
     fun sendManeuver(imageId: String?, distance: Float, km: Boolean) {

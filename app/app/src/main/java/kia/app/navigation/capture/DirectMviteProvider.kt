@@ -12,8 +12,6 @@ class DirectMviteProvider : ContentProvider() {
     override fun onCreate() = true
     override fun insert(uri: Uri, values: ContentValues?): Uri? {
         val ctx = requireNotNull(context)
-        if (!MviteSenderPolicy.sender(ctx.packageManager, Binder.getCallingUid(), callingPackage))
-            throw SecurityException("mVite navigator required")
         require(uri == events)
         val token = Binder.clearCallingIdentity()
         return try {

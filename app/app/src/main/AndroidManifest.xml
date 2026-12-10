@@ -159,11 +159,7 @@
             </intent-filter>
         </receiver>
 
-        <receiver android:name=".NaviReceiver" android:exported="true"
-            android:permission="ru.yandex.yandexnavi.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION">
-            <intent-filter><action android:name="ssa.labs.monjaro.YN_HOOK" /></intent-filter>
-        </receiver>
-        <receiver android:name=".AttributedNaviReceiver" android:exported="true">
+        <receiver android:name=".NaviReceiver" android:exported="true">
             <intent-filter><action android:name="ssa.labs.monjaro.YN_HOOK" /></intent-filter>
         </receiver>
         <provider android:name=".navigation.capture.DirectMviteProvider"

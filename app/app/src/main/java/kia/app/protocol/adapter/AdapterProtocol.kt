@@ -13,7 +13,6 @@ object AdapterProtocol {
     const val CMD_MY_MUSIC_TEXT: Int = 0x24
     const val CMD_CARPLAY_TEXT: Int = 0x25
     const val CMD_AMP: Int = 0x30
-    const val CMD_MVITE_SUBSCRIPTION: Int = 0x43
     const val CMD_SPEED_LIMIT: Int = 0x44
     const val CMD_MANEUVER: Int = 0x45
     const val CMD_ETA: Int = 0x47

@@ -27,7 +27,7 @@ import kia.app.navigation.capture.YandexCoreBridgeContract
 import kia.app.navigation.cluster.NavigationClusterSender
 import kia.app.protocol.adapter.AdapterGateway
 import kia.app.protocol.adapter.AdapterTxOutcome
-import kia.app.protocol.adapter.MviteSubscriptionGrant
+import kia.app.protocol.adapter.MviteRouteSession
 
 class NavigationFeature private constructor(context: Context) {
     private val app: Context
@@ -46,7 +46,7 @@ class NavigationFeature private constructor(context: Context) {
     private val mviteSessionCheck = object : Runnable {
         override fun run() {
             synchronized(this@NavigationFeature) {
-                if (sender.mviteGrant != null && !discardRevokedMvite()) {
+                if (sender.mviteSession != null && !discardRevokedMvite()) {
                     handler.postDelayed(this, 750L)
                 }
             }
@@ -317,7 +317,7 @@ class NavigationFeature private constructor(context: Context) {
     fun syncNavigationEnabled(enabled: Boolean) {
         val changed: Boolean = !navigationEnabledSynced || lastNavigationEnabled != enabled
         if (changed && !enabled) NavBroadcastReceiver.resetMviteReception()
-        if (!enabled && sender.mviteGrant != null) discardRevokedMvite()
+        if (!enabled && sender.mviteSession != null) discardRevokedMvite()
         navigationEnabledSynced = true
         lastNavigationEnabled = enabled
         if (!enabled) {
@@ -377,7 +377,7 @@ class NavigationFeature private constructor(context: Context) {
             logSourceGate(source, result.decision, reason)
             return false
         }
-        if (source != NavigationSourcePolicy.SOURCE_MVITE && sender.mviteGrant != null) discardRevokedMvite()
+        if (source != NavigationSourcePolicy.SOURCE_MVITE && sender.mviteSession != null) discardRevokedMvite()
         val stateSource: Int =
             NavigationFeature.navigationSourceFamily(if (state == null) "" else state.source)
         val stateOwnedByOther: Boolean =
@@ -733,10 +733,10 @@ class NavigationFeature private constructor(context: Context) {
     @JvmOverloads
     fun handleMvite(
         message: MviteNavigationMessage,
-        grant: MviteSubscriptionGrant? = AdapterGateway.get(app).mviteSubscriptionGrant(),
+        session: MviteRouteSession? = AdapterGateway.get(app).mviteRouteSession(),
     ) {
         discardRevokedMvite()
-        if (grant == null || grant !== AdapterGateway.get(app).mviteSubscriptionGrant()) return
+        if (session == null || session !== AdapterGateway.get(app).mviteRouteSession()) return
         val kind = message.kind!!
         val event: Int =
             when (kind) {
@@ -749,8 +749,8 @@ class NavigationFeature private constructor(context: Context) {
             }
         if (event != NavigationSourcePolicy.EVENT_ROUTE_ACTIVE && state.active && state.source != MVITE_SOURCE) return
         if (!acceptNavigationSource(NavigationSourcePolicy.SOURCE_MVITE, event, kind.name)) return
-        if (sender.mviteGrant !== grant) {
-            sender.mviteGrant = grant
+        if (sender.mviteSession !== session) {
+            sender.mviteSession = session
             handler.postDelayed(mviteSessionCheck, 750L)
         }
 
@@ -830,16 +830,16 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     @Synchronized
-    internal fun handleDirectNavigationUpdate(update: kia.app.navigation.capture.DirectNavigationUpdate, grant: MviteSubscriptionGrant) {
+    internal fun handleDirectNavigationUpdate(update: kia.app.navigation.capture.DirectNavigationUpdate, session: MviteRouteSession) {
         if (update.speedKmh == null && !update.replaceRoad && !update.replaceSignal && update.panelStatus == null && update.afterRoad == null) return
         discardRevokedMvite()
-        if (grant !== AdapterGateway.get(app).mviteSubscriptionGrant() ||
+        if (session !== AdapterGateway.get(app).mviteRouteSession() ||
             !NavigationSourcePolicy.ingressAllowed(AppSettings.navigationEnabled(app),
                 AppSettings.navSourceMode(app), NavigationSourcePolicy.SOURCE_MVITE)) return
         if (state.active && state.source != MVITE_SOURCE) return
         if (!acceptNavigationSource(NavigationSourcePolicy.SOURCE_MVITE, NavigationSourcePolicy.EVENT_PASSIVE, "direct")) return
-        if (sender.mviteGrant !== grant) {
-            sender.mviteGrant = grant
+        if (sender.mviteSession !== session) {
+            sender.mviteSession = session
             handler.postDelayed(mviteSessionCheck, 750L)
         }
         update.speedKmh?.let {
@@ -927,8 +927,8 @@ class NavigationFeature private constructor(context: Context) {
 
     /** Called with the navigation lock. Never cancels callbacks belonging to another source. */
     private fun discardRevokedMvite(): Boolean {
-        val previous = sender.mviteGrant ?: return false
-        if (AdapterGateway.get(app).mviteSubscriptionGrant() === previous) return false
+        val previous = sender.mviteSession ?: return false
+        if (AdapterGateway.get(app).mviteRouteSession() === previous) return false
         handler.removeCallbacks(mviteSessionCheck)
         resetMviteRouteContext()
         if (state.source == MVITE_SOURCE) {
@@ -936,9 +936,9 @@ class NavigationFeature private constructor(context: Context) {
             cancelRoadSpeedLimitDelivery()
             clearMicroHintHold()
             clearLaneDistanceHold()
-            forceInactive("mvite_subscription_lost", previous)
+            forceInactive("mvite_session_changed", previous)
         }
-        sender.mviteGrant = null
+        sender.mviteSession = null
         return true
     }
 
@@ -2605,7 +2605,7 @@ class NavigationFeature private constructor(context: Context) {
         }
     }
 
-    private fun forceInactive(source: String?, revokedMvite: MviteSubscriptionGrant? = null) {
+    private fun forceInactive(source: String?, endedMvite: MviteRouteSession? = null) {
         val now: Long = System.currentTimeMillis()
         val cleanSource = NavigationFeature.clean(source)
         if (NavigationFeature.MVITE_SOURCE.equals(state.source)) resetMviteRouteContext()
@@ -2613,7 +2613,7 @@ class NavigationFeature private constructor(context: Context) {
             lastYandexCurrentSpeedAt = 0L
         }
         sourceArbitrator.release(NavigationFeature.navigationSourceFamily(state.source))
-        val preserveRoadContext: Boolean = revokedMvite == null && shouldPreserveRoadContext(cleanSource, now)
+        val preserveRoadContext: Boolean = endedMvite == null && shouldPreserveRoadContext(cleanSource, now)
         if (!preserveRoadContext) dashboardRoadLimit = DashboardRoadSpeedLimit.NONE
         val retainedSpeedLimit: String? = if (preserveRoadContext) state.speedLimit else ""
         val retainedSource: String? = if (preserveRoadContext) state.source else cleanSource
@@ -2650,7 +2650,7 @@ class NavigationFeature private constructor(context: Context) {
         clusterTx.clear()
         clearFinalSegmentFinishDirection("force inactive " + cleanSource)
         state =
-            if (revokedMvite != null) NavigationState.empty() else NavigationState(
+            if (endedMvite != null) NavigationState.empty() else NavigationState(
                 false,
                 false,
                 retainedExceeded,
@@ -2670,7 +2670,7 @@ class NavigationFeature private constructor(context: Context) {
             )
         cancelRestoredRouteConfirmation()
         publishNavigationState()
-        if (revokedMvite != null) AdapterGateway.get(app).clearMviteNavigation(revokedMvite)
+        if (endedMvite != null) AdapterGateway.get(app).clearMviteNavigation(endedMvite)
         else sender.sendActive(false)
         if (preserveRoadContext) {
             AppLog.navigation(
@@ -8800,7 +8800,7 @@ class NavigationFeature private constructor(context: Context) {
     private fun syncRouteStateFromStore() {
         if (discardRevokedMvite()) return
         val stored = StateStore.navigation()
-        if (stored.source == MVITE_SOURCE && sender.mviteGrant == null) return
+        if (stored.source == MVITE_SOURCE && sender.mviteSession == null) return
         if (stored == null || !stored.active || stored.finishReached) return
         val currentMissingRoute: Boolean =
             !state.active || (state.maneuver.isNullOrEmpty() && !stored.maneuver.isNullOrEmpty())
@@ -8884,7 +8884,7 @@ class NavigationFeature private constructor(context: Context) {
         val selected: Int = AppSettings.navSourceMode(app)
         if (previous != selected && (previous == AppSettings.NAV_SOURCE_MVITE || selected == AppSettings.NAV_SOURCE_MVITE)) {
             NavBroadcastReceiver.resetMviteReception()
-            AdapterGateway.get(app).invalidateMviteSubscription()
+            AdapterGateway.get(app).resetMviteRouteSession()
             discardRevokedMvite()
         }
         if (previous != selected) dashboardRoadLimit = DashboardRoadSpeedLimit.NONE

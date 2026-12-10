@@ -3,17 +3,11 @@ package kia.app.update
 import kia.app.ui.KiaDialog
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
-import android.hardware.usb.UsbManager
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
 import android.widget.Toast
-import com.hoho.android.usbserial.driver.UsbSerialProber
 import java.util.WeakHashMap
 import kia.app.core.settings.AppSettings
-import kia.app.protocol.adapter.AdapterGateway
 import kia.app.update.mvite.MviteNavigatorCatalog
 import kia.app.update.mvite.MviteNavigatorInstaller
 import kia.app.update.mvite.MviteNavigatorInstallation
@@ -21,12 +15,6 @@ import kia.app.update.mvite.MviteNavigatorInstallation
 internal object MviteSetup {
     private const val REMOVE_NAVIGATOR = 52
     private val windows = WeakHashMap<Activity, KiaDialog>()
-
-    private fun attached(a: Activity): Boolean? = try {
-        (a.getSystemService(Context.USB_SERVICE) as? UsbManager)?.deviceList?.values?.any {
-            UsbSerialProber.getDefaultProber().probeDevice(it) != null
-        }
-    } catch (_: SecurityException) { null }
 
     fun show(a: Activity, useSource: () -> Unit) {
         if (a.isDestroyed || a.isFinishing || windows[a]?.isShowing == true) return
@@ -46,25 +34,9 @@ internal object MviteSetup {
         dialog.action("Удалить mVite", primary = false) {
             removeNavigator(a)
         }
-        val adapter = dialog.card("USB-адаптер и лицензия")
-        val handler = Handler(Looper.getMainLooper())
-        val refresh = object : Runnable {
-            override fun run() {
-                if (!dialog.isShowing || a.isFinishing || a.isDestroyed) return
-                val reading = AdapterGateway.get(a).readMviteAdapter(attached(a))
-                val text = MviteLicensePresentation.text(reading.state, reading.uid)
-                if (adapter.text.toString() != text) adapter.text = text
-                adapter.setTextColor(if (reading.state == "licensed") dialog.accent else dialog.ink)
-                handler.postDelayed(this, 1500)
-            }
-        }
         windows[a] = dialog
-        dialog.setOnDismissListener {
-            handler.removeCallbacks(refresh)
-            windows.remove(a)
-        }
+        dialog.setOnDismissListener { windows.remove(a) }
         dialog.show()
-        refresh.run()
     }
 
     fun onDestroy(a: Activity) {

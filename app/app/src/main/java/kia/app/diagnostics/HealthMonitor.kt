@@ -95,7 +95,6 @@ class HealthMonitor(context: Context) {
         }
 
         gateway.pollVehicleSnapshot()
-        gateway.pollMviteSubscription()
         if (
             session.lastHealthAt <= 0L ||
                 now < session.lastHealthAt ||

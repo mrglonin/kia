@@ -15,7 +15,7 @@ import kia.app.core.settings.AppSettings
 import kia.app.entry.AppService
 import kia.app.navigation.domain.NavigationFeature
 import kia.app.protocol.adapter.AdapterGateway
-import kia.app.protocol.adapter.MviteSubscriptionGrant
+import kia.app.protocol.adapter.MviteRouteSession
 
 class NavBroadcastReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
@@ -60,16 +60,16 @@ class NavBroadcastReceiver : BroadcastReceiver() {
                 DirectMviteIngress.diagnostics(context)
             else null
 
-        internal fun receiveDirect(context: Context, update: DirectNavigationUpdate, expected: MviteSubscriptionGrant) {
+        internal fun receiveDirect(context: Context, update: DirectNavigationUpdate, session: MviteRouteSession) {
             if (!sourceIngressAllowed(context, NavigationSourcePolicy.SOURCE_MVITE)) return
             val gateway = AdapterGateway.get(context)
-            if (gateway.mviteSubscriptionGrant() !== expected) return
+            if (gateway.mviteRouteSession() !== session) return
             if (!AppService.isRunning()) prepareService(context)
             val feature = NavigationFeature.get(context)
             update.base?.let { message ->
-                feature.handleMvite(message, expected)
+                feature.handleMvite(message, session)
             }
-            feature.handleDirectNavigationUpdate(update, expected)
+            feature.handleDirectNavigationUpdate(update, session)
         }
 
         @JvmStatic
