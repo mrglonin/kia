@@ -35,6 +35,19 @@ public final class RoadSpeedLimitTxPolicyTest {
     }
 
     @Test
+    public void mviteCurrentSpeedAloneDoesNotRevokeAPendingRoadSignOrRenewItsLease() {
+        RoadSpeedLimitTxPolicy sign = new RoadSpeedLimitTxPolicy();
+        assertTrue(sign.acceptFreshSample(60, true, 1000));
+        if (RoadSpeedLimitTxPolicy.revokesDelivery(true, false, true, true)) sign.cancelPending();
+        assertEquals(60, sign.pendingValue(1500, true));
+        assertEquals(0, sign.pendingValue(4000, true)); // Original retry lease is unchanged.
+        assertTrue(RoadSpeedLimitTxPolicy.revokesDelivery(true, true, true, true)); // Explicit zero.
+        assertFalse(RoadSpeedLimitTxPolicy.revokesDelivery(true, true, true, false)); // Positive sign.
+        assertTrue(RoadSpeedLimitTxPolicy.revokesDelivery(false, false, true, true)); // Other profiles.
+        assertFalse(RoadSpeedLimitTxPolicy.revokesDelivery(false, false, false, true)); // Cached heartbeat.
+    }
+
+    @Test
     public void blockedWriteCanRetryOnFreshSample() {
         RoadSpeedLimitTxPolicy policy = new RoadSpeedLimitTxPolicy();
         assertTrue(policy.shouldSend(20, true)); // Transport blocked; no acknowledgement.

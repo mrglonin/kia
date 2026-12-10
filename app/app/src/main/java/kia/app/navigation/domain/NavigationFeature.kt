@@ -437,6 +437,9 @@ class NavigationFeature private constructor(context: Context) {
 
     @kotlin.jvm.Synchronized
     fun dashboardRoadSpeedLimit(): DashboardRoadSpeedLimit {
+        if (dashboardRoadLimit.source == NavigationSourcePolicy.SOURCE_MVITE &&
+            (!state.active || state.finishReached || state.source != MVITE_SOURCE))
+            dashboardRoadLimit = dashboardRoadLimit.endMviteRoadContext()
         return if (
             NavigationSourcePolicy.ingressAllowed(
                 AppSettings.navigationEnabled(app),
@@ -818,18 +821,21 @@ class NavigationFeature private constructor(context: Context) {
             kia.app.navigation.capture.MviteNavigationMessage.Kind.ARRIVAL_TIME -> {
                 if (state.finishReached) return
                 if (state.active) {
+                    dashboardRoadLimit = dashboardRoadLimit.onMviteRouteUpdate(SystemClock.elapsedRealtime())
                     applyMviteMetric(message)
                 } else {
                     pendingMviteMetrics.keep(session, message, SystemClock.elapsedRealtime())
                 }
             }
-            kia.app.navigation.capture.MviteNavigationMessage.Kind.SPEED_LIMIT ->
+            kia.app.navigation.capture.MviteNavigationMessage.Kind.SPEED_LIMIT -> {
+                MviteSupportTrace.speedLimit(message.value > 0)
                 handleSpeed(
                     Intent(NavigationFeature.ACTION_SPEED)
                         .putExtra("source", NavigationFeature.MVITE_SOURCE)
                         .putExtra("speed_limit", message.value)
                         .putExtra("exceeded", mviteOverspeed)
                 )
+            }
             kia.app.navigation.capture.MviteNavigationMessage.Kind.OVERSPEED -> {
                 mviteOverspeed = message.active
                 applyNavigationExceeded(mviteOverspeed, NavigationFeature.MVITE_SOURCE)
@@ -860,6 +866,8 @@ class NavigationFeature private constructor(context: Context) {
             handler.postDelayed(mviteSessionCheck, 750L)
         }
         update.speedKmh?.let {
+            if (state.active && !state.finishReached && state.source == MVITE_SOURCE)
+                dashboardRoadLimit = dashboardRoadLimit.onMviteRouteUpdate(SystemClock.elapsedRealtime())
             handleSpeed(Intent(ACTION_SPEED).putExtra("source", MVITE_SOURCE).putExtra("current_speed", it.toString()))
         }
         if (update.replaceRoad && !state.finishReached) {
@@ -870,6 +878,8 @@ class NavigationFeature private constructor(context: Context) {
         if (!state.active || state.finishReached || state.source != MVITE_SOURCE) return
         val now = System.currentTimeMillis()
         if (update.panelStatus != null || update.afterRoad != null) {
+            if (update.afterRoad != null && mviteText.afterRoad.isNotEmpty() && update.afterRoad != mviteText.afterRoad)
+                dashboardRoadLimit = dashboardRoadLimit.endMviteRoadContext()
             val changed = mviteText.update(update.panelStatus, update.afterRoad)
             if (update.afterRoad != null && state.nextStreet != mviteText.afterRoad) {
                 state = state.withNextStreet(mviteText.afterRoad, now)
@@ -972,7 +982,12 @@ class NavigationFeature private constructor(context: Context) {
         if (!state.active && !NavigationFeature.isFinishManeuver(message.maneuver)) activateMviteRoute(session, maneuver = true)
         if (!state.active) return
         val now = System.currentTimeMillis()
-        if (mviteText.maneuver(message.maneuver, message.distanceMeters.toFloat(), message.text)) {
+        val roadChanged = mviteText.afterRoad.isNotEmpty() && message.text != null && message.text != mviteText.afterRoad
+        val turnChanged = mviteText.maneuver(message.maneuver, message.distanceMeters.toFloat(), message.text)
+        dashboardRoadLimit = if (turnChanged || roadChanged || isFinishManeuver(message.maneuver))
+            dashboardRoadLimit.endMviteRoadContext()
+        else dashboardRoadLimit.onMviteRouteUpdate(SystemClock.elapsedRealtime())
+        if (turnChanged) {
             // The previous intersection's lane arrows / gray road do not describe the new turn.
             clearLaneHintHold()
             state = state.withLaneHint("", "", now).withNavigationDebug(
@@ -997,6 +1012,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun resetMviteRouteContext() {
+        if (dashboardRoadLimit.source == NavigationSourcePolicy.SOURCE_MVITE) dashboardRoadLimit = DashboardRoadSpeedLimit.NONE
         pendingMviteRoad.clear()
         pendingMviteMetrics.clear()
         mviteText.clear()
@@ -5973,12 +5989,11 @@ class NavigationFeature private constructor(context: Context) {
                 roadLimitPresent &&
                 (NavigationFeature.bool(intent, "speed_limit_clear", false) ||
                     NavigationFeature.speedNumber(limit) <= 0)
-        // A fresh missing/zero sample revokes an unsent sign immediately, before UI debounce.
-        // Cached transport heartbeats have roadLimitSampleFresh=false and do not renew the lease.
-        if (
-            roadLimitSampleFresh &&
-                (roadLimitClearSignal || NavigationFeature.speedNumber(limit) <= 0)
-        ) {
+        // mVite publishes vehicle speed and the road sign in separate messages.
+        val selectedMviteInput = source == MVITE_SOURCE && AppSettings.navSourceMode(app) == AppSettings.NAV_SOURCE_MVITE
+        if (RoadSpeedLimitTxPolicy.revokesDelivery(
+                selectedMviteInput, roadLimitPresent, roadLimitSampleFresh,
+                roadLimitClearSignal || NavigationFeature.speedNumber(limit) <= 0)) {
             cancelRoadSpeedLimitDelivery()
         }
         if (roadLimitPresent) {
@@ -5988,6 +6003,8 @@ class NavigationFeature private constructor(context: Context) {
                     if (roadLimitClearSignal) "" else limit,
                     nowElapsed,
                 )
+            if (source == MVITE_SOURCE && state.active && !state.finishReached && state.source == MVITE_SOURCE)
+                dashboardRoadLimit = dashboardRoadLimit.onActiveMviteSign()
         }
         var confirmedRoadLimitClear: Boolean = false
         if (!current.isNullOrEmpty() && yandexSource && currentSampleFresh) {

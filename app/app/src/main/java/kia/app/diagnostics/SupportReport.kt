@@ -3,6 +3,7 @@ package kia.app.diagnostics
 import android.content.Context
 import android.os.Build
 import kia.app.core.StateStore
+import kia.app.core.settings.AppSettings
 import kia.app.navigation.domain.MviteSupportTrace
 import kia.app.protocol.adapter.AdapterGateway
 import kia.app.protocol.adapter.AdapterSessionInfo
@@ -25,7 +26,11 @@ object SupportReport {
         val snapshot = buildList {
             addAll(AndroidSupportSnapshot.events(context))
             if (topic == "media" || topic == "general") addAll(MediaSupportTrace.snapshot())
-            if (topic == "nav" || topic == "general") addAll(MviteSupportTrace.snapshot())
+            if (topic == "nav" || topic == "general") {
+                addAll(MviteSupportTrace.snapshot())
+                if (AppSettings.navSourceMode(context) == AppSettings.NAV_SOURCE_MVITE)
+                    add(MviteSupportTrace.speedLimitSnapshot())
+            }
         }
         return assemble(topic, id, AdapterGateway.currentSessionInfo(), appVersion, Build.VERSION.SDK_INT,
             StateStore.media().playing, StateStore.navigation().active, snapshot)

@@ -83,5 +83,10 @@ class RoadSpeedLimitTxPolicy {
 
     companion object {
         const val RETRY_WINDOW_MS: Long = 3000L
+
+        @JvmStatic fun revokesDelivery(selectedMviteInput: Boolean, signPresent: Boolean,
+                                       fresh: Boolean, clearOrMissing: Boolean): Boolean =
+            fresh && clearOrMissing && (!selectedMviteInput || signPresent)
+
     }
 }

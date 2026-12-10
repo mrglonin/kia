@@ -6,9 +6,10 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import kia.app.core.AppLog
 import kia.app.protocol.adapter.AdapterGateway
+import kia.app.protocol.adapter.AdapterTxOutcome
 import kia.app.tpms.TpmsController
 
-/** Polls adapter health away from the main looper and recovers silent half-open USB sessions. */
+/** Polls off the main looper. Silent RX alone leaves the live USB session untouched. */
 class HealthMonitor(context: Context) {
     private val app: Context
     @kotlin.concurrent.Volatile private var running: Boolean = false
@@ -20,8 +21,7 @@ class HealthMonitor(context: Context) {
     private class SessionState {
         @JvmField var lastHealthAt: Long = 0
         @JvmField var observedConnectionEpoch: Long = -1L
-        @JvmField var observedLastRxAt: Long = 0
-        @JvmField var silentProbeBursts: Int = 0
+        val health = UsbConnectionHealthPolicy()
     }
 
     init {
@@ -57,46 +57,35 @@ class HealthMonitor(context: Context) {
 
     private fun runTick(session: SessionState): Long {
         val gateway = AdapterGateway.get(app)
-        if (gateway!!.exclusiveUpdateMode()) return HealthMonitor.POLL_MS
         val observed = gateway.receiveState()
-        if (observed == null) {
-            // connect() is asynchronous and coalesced by UsbTransport.
-            gateway.start()
-            return HealthMonitor.DISCONNECTED_RETRY_MS
+        val now = SystemClock.elapsedRealtime()
+        val action = session.health.decide(observed, now, SystemClock.uptimeMillis(), gateway.exclusiveUpdateMode())
+        when (action) {
+            UsbConnectionHealthPolicy.Action.FIRMWARE -> return HealthMonitor.POLL_MS
+            UsbConnectionHealthPolicy.Action.CONNECT -> {
+                gateway.start()
+                return HealthMonitor.DISCONNECTED_RETRY_MS
+            }
+            UsbConnectionHealthPolicy.Action.REOPEN_READER -> {
+                if (!gateway.reconnectIfReceiveStateUnchanged("зависло чтение адаптера", requireNotNull(observed)))
+                    return HealthMonitor.POLL_MS
+                AppLog.line(app, "Health monitor: USB reader stalled; reconnecting")
+                return HealthMonitor.DISCONNECTED_RETRY_MS
+            }
+            else -> Unit
         }
-
-        val now: Long = SystemClock.elapsedRealtime()
-        val connectionEpoch = observed.epoch
-        val lastRxAt = observed.lastRxAt
+        val connectionEpoch = requireNotNull(observed).epoch
         if (connectionEpoch != session.observedConnectionEpoch) {
             session.observedConnectionEpoch = connectionEpoch
-            session.observedLastRxAt = lastRxAt
-            session.silentProbeBursts = 0
             session.lastHealthAt = 0L
             TpmsController.get(app).onAdapterConnected(connectionEpoch)
-        } else if (lastRxAt > 0L && lastRxAt != session.observedLastRxAt) {
-            session.observedLastRxAt = lastRxAt
-            session.silentProbeBursts = 0
         }
-        if (
-            UsbConnectionHealthPolicy.shouldReconnect(
-                true,
-                observed.connectedAt,
-                lastRxAt,
-                now,
-                HealthMonitor.RX_STARTUP_GRACE_MS,
-                HealthMonitor.RX_STALE_MS,
-                session.silentProbeBursts,
-                HealthMonitor.REQUIRED_SILENT_PROBE_BURSTS,
-            )
-        ) {
-            if (!gateway.reconnectIfReceiveStateUnchanged("нет RX от адаптера", observed)) {
-                return HealthMonitor.POLL_MS
-            }
-            AppLog.line(app, "Health monitor: USB открыт, но RX устарел; переподключение")
-            return HealthMonitor.DISCONNECTED_RETRY_MS
+        val versionProbe = action == UsbConnectionHealthPolicy.Action.PROBE_VERSION
+        if (versionProbe) {
+            val result = gateway.probeVersionForConnection(connectionEpoch)
+            SupportEvents.usbQuietProbe(result)
+            if (result != AdapterTxOutcome.WRITTEN) return HealthMonitor.POLL_MS
         }
-
         gateway.pollVehicleSnapshot()
         if (
             session.lastHealthAt <= 0L ||
@@ -104,8 +93,7 @@ class HealthMonitor(context: Context) {
                 now - session.lastHealthAt > HealthMonitor.INFO_POLL_MS
         ) {
             session.lastHealthAt = now
-            gateway.requestHealthQuiet()
-            session.silentProbeBursts++
+            gateway.requestHealthQuiet(skipVersion = versionProbe)
         }
         return HealthMonitor.POLL_MS
     }
@@ -158,8 +146,5 @@ class HealthMonitor(context: Context) {
         private const val POLL_MS: Long = 750L
         private const val INFO_POLL_MS: Long = 5000L
         private const val DISCONNECTED_RETRY_MS: Long = 2000L
-        private const val RX_STARTUP_GRACE_MS: Long = 20000L
-        private const val RX_STALE_MS: Long = 15000L
-        private const val REQUIRED_SILENT_PROBE_BURSTS: Int = 3
     }
 }

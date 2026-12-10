@@ -19,6 +19,7 @@ import kia.app.R
 import kia.app.core.model.NavigationState
 import kia.app.core.model.TpmsState
 import kia.app.core.model.VehicleState
+import kia.app.navigation.capture.NavigationSourcePolicy
 import kia.app.navigation.domain.DashboardRoadSpeedLimit
 import kia.app.sunroof.SunroofStateMemory
 
@@ -33,6 +34,7 @@ class TpmsDashboardView(context: Context?) : View(context) {
     private var carRenderer: DashboardSunroof? = null
     private var reportedRoof: Boolean? = null
     private var roadLimit: DashboardRoadSpeedLimit? = DashboardRoadSpeedLimit.NONE
+    private var describedSpeedLimit = 0
     private var motionSpeedKmh: Float = 0f
     private var compactSpeedBadgeOffset: Float = Float.NaN
     private var widgetMode: Boolean = false
@@ -65,7 +67,9 @@ class TpmsDashboardView(context: Context?) : View(context) {
         navigation = if (value == null) NavigationState.empty() else value
         if (roadLimit !== limit) {
             roadLimit = limit
-            updateAccessibilitySummary()
+            if (limit?.source != NavigationSourcePolicy.SOURCE_MVITE || speedLimitKmh() != describedSpeedLimit) {
+                updateAccessibilitySummary()
+            }
         }
         invalidate()
     }
@@ -128,6 +132,10 @@ class TpmsDashboardView(context: Context?) : View(context) {
         removeCallbacks(freshnessRefresh)
         if (state == null || state.known == null || state.wheelUpdatedAt == null) return
         val signRemaining: Long = roadLimit!!.remainingMs(SystemClock.elapsedRealtime())
+        // A draw at the deadline can cancel the callback that would clear the spoken sign.
+        if (signRemaining == 0L && describedSpeedLimit > 0 && roadLimit!!.source == NavigationSourcePolicy.SOURCE_MVITE) {
+            updateAccessibilitySummary()
+        }
         var nextDelay: Long = if (signRemaining > 0L) signRemaining else Long.MAX_VALUE
         for (wheel in 0..<TpmsState.WHEEL_COUNT) {
             if (!known(wheel) || !state.isWheelFresh(wheel)) continue
@@ -140,6 +148,7 @@ class TpmsDashboardView(context: Context?) : View(context) {
     private fun updateAccessibilitySummary() {
         val summary: String = if (state == null) "TPMS: нет данных" else state.summary()
         val limit: Int = speedLimitKmh()
+        describedSpeedLimit = limit
         setContentDescription(
             if (limit > 0) summary + ". Ограничение скорости " + limit + " км/ч" else summary
         )

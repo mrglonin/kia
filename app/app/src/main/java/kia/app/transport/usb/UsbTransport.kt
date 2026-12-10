@@ -26,12 +26,6 @@ import kia.app.entry.UsbPermissionReceiver
 import kia.app.protocol.adapter.AdapterProtocol
 import kia.app.protocol.adapter.AdapterTxOutcome
 
-internal data class UsbReceiveState(
-    val epoch: Long,
-    val connectedAt: Long,
-    val lastRxAt: Long,
-)
-
 class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTransport.Listener?) {
     fun interface Listener {
         fun onFrame(frame: ByteArray?, connectionEpoch: Long, receivedElapsed: Long)
@@ -57,7 +51,7 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
     private var connectScheduled: Boolean = false
     private var connecting: Boolean = false
     private var connectionEpoch: Long = 0
-    // Set only when the watchdog actually detaches a silent port. Android's attachment ID
+    // Set only when the watchdog actually detaches a port with a stalled read. Android's attachment ID
     // can disqualify a physical replacement; the gateway independently checks both MCU UIDs.
     @get:Synchronized internal var watchdogOriginEpoch = 0L
         private set
@@ -69,6 +63,7 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
     private var readerGeneration: Long = 0
     private var connectedAtElapsed: Long = 0
     private var lastRxAtElapsed: Long = 0
+    private val readProgress = UsbReadProgress()
     private var reconnectNotBeforeElapsed: Long = 0
     private var lastQuietConnectAt: Long = 0
     private var lastBadChecksumAt: Long = 0
@@ -94,7 +89,7 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
 
     @kotlin.jvm.Synchronized
     internal fun receiveState(): UsbReceiveState? =
-        if (port != null && readRunning) UsbReceiveState(connectionEpoch, connectedAtElapsed, lastRxAtElapsed)
+        if (port != null && readRunning) readProgress.snapshot(connectionEpoch, readerGeneration, connectedAtElapsed, lastRxAtElapsed)
         else null
 
     @kotlin.jvm.Synchronized
@@ -246,6 +241,7 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
             synchronized(this) {
                 if (!desiredConnection || port != null) return false
                 port = candidate
+                readProgress.reset()
                 connectionEpoch++
                 readerGeneration++
                 generation = readerGeneration
@@ -409,8 +405,9 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
             {
                 val buffer: ByteArray = ByteArray(128)
                 try {
-                    while (readerCurrent(active, generation)) {
+                    while (beginRead(active, generation)) {
                         val read: Int = active.read(buffer, 500)
+                        if (!completeRead(active, generation)) break
                         if (read > 0) appendIncoming(active, generation, buffer, read)
                     }
                 } catch (e: IOException) {
@@ -483,6 +480,19 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
         }
     }
 
+    @Synchronized private fun beginRead(active: UsbSerialPort, generation: Long): Boolean {
+        if (!readerCurrentLocked(active, generation)) return false
+        readProgress.begin(SystemClock.uptimeMillis())
+        return true
+    }
+
+    @Synchronized private fun completeRead(active: UsbSerialPort, generation: Long): Boolean {
+        if (!readerCurrentLocked(active, generation)) return false
+        // A normal serial timeout returns zero bytes. The reader is responsive in that case.
+        readProgress.complete(SystemClock.uptimeMillis())
+        return true
+    }
+
     private fun readerCurrent(active: UsbSerialPort?, generation: Long): Boolean {
         synchronized(this) {
             return readerCurrentLocked(active, generation)
@@ -509,9 +519,7 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
         synchronized(this) {
             if (!readerCurrentLocked(active, generation)) return false
             // A watchdog decision may outlive the receive state it was based on.
-            if (observed != null && (connectionEpoch != observed.epoch || lastRxAtElapsed != observed.lastRxAt)) {
-                return false
-            }
+            if (observed != null && !observed.stillWaitingForSameRead(receiveState())) return false
             if (observed != null) {
                 watchdogOriginEpoch = observed.epoch
                 watchdogAttachmentId = active?.device?.deviceId

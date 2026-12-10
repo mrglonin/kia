@@ -41,6 +41,14 @@ internal open class MviteStartupTrace(private val now: () -> Long, private val e
 
     enum class RoadUpdate { RECEIVED, CLEARED, MATCHED, WRITTEN }
     // Only stages are recorded, never the directions, street name or position.
+    private var lastSpeedLimit: Pair<Boolean, Long>? = null
+    @Synchronized fun speedLimit(positive: Boolean) { lastSpeedLimit = positive to now() }
+
+    @Synchronized fun speedLimitSnapshot(): String {
+        val (positive, time) = lastSpeedLimit ?: return "nav mvite last_speed_limit=none_in_process"
+        return "nav mvite last_speed_limit=${if (positive) "positive" else "clear"} age_ms=${(now() - time).coerceAtLeast(0L)}"
+    }
+
     @Synchronized fun road(update: RoadUpdate) { mark("lanes=" + update.name.lowercase(java.util.Locale.ROOT)) }
 
     @Synchronized fun skipped(session: MviteRouteSession, otherSource: Boolean) {

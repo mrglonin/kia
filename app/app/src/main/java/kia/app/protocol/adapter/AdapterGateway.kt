@@ -76,6 +76,7 @@ class AdapterGateway private constructor(context: Context) {
 
     @Synchronized
     internal fun reconnectIfReceiveStateUnchanged(reason: String?, observed: UsbReceiveState): Boolean {
+        if (exclusiveUpdateMode) return false
         val precedingOrigin = transport.watchdogOriginEpoch
         val uid = infoDiscovery.snapshot(observed.epoch).uid
         if (!transport.reconnectIfReceiveStateUnchanged(reason, observed)) return false
@@ -138,8 +139,10 @@ class AdapterGateway private constructor(context: Context) {
     }
 
     fun beginExclusiveUpdate() {
-        exclusiveUpdateMode = true
-        resetMviteRouteSession()
+        synchronized(this) {
+            exclusiveUpdateMode = true
+            resetMviteRouteSession()
+        }
         StateStore.updateUpdates(app) { current -> requireNotNull(current).withExclusiveUsbMode(true) }
         AppLog.line(app, "Adapter: exclusive firmware update mode on")
     }
@@ -210,13 +213,20 @@ class AdapterGateway private constructor(context: Context) {
     private fun mviteSelected(): Boolean =
         AppSettings.navSourceMode(app!!) == AppSettings.NAV_SOURCE_MVITE && AppSettings.navigationEnabled(app)
 
-    /** Periodic liveness probe; identity is retried only until received on this USB session. */
-    fun requestHealthQuiet() {
+    /** Read-only probe for an unusually quiet adapter. Never queues or opens another port. */
+    @Synchronized
+    internal fun probeVersionForConnection(epoch: Long): AdapterTxOutcome? {
+        if (exclusiveUpdateMode || epoch <= 0L) return AdapterTxOutcome.BLOCKED
+        return transport.writeQuietIfConnected(requireNotNull(AdapterProtocol.requestAdapterVersion()), epoch)
+    }
+
+    /** Periodic health requests. A scheduled quiet-RX version probe already queried that command. */
+    fun requestHealthQuiet(skipVersion: Boolean = false) {
         val missing: Int = infoDiscovery.missingRequests(transport.connectionEpoch())
         if ((missing and AdapterInfoDiscoveryPolicy.REQUEST_UID) != 0) {
             send(AdapterCommand.quiet("uid", AdapterProtocol.requestAdapterUid()))
         }
-        if ((missing and AdapterInfoDiscoveryPolicy.REQUEST_VERSION) != 0) {
+        if (!skipVersion && (missing and AdapterInfoDiscoveryPolicy.REQUEST_VERSION) != 0) {
             send(AdapterCommand.quiet("version", AdapterProtocol.requestAdapterVersion()))
         }
         send(AdapterCommand.quiet("health", AdapterProtocol.requestHealth()))

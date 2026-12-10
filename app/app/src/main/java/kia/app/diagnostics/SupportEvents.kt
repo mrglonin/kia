@@ -37,8 +37,7 @@ internal object SupportEvents {
             message.startsWith("Navigation route changed: ") -> "nav" to "nav route changed"
             message.startsWith("Navigation route rerouting hold: ") -> "nav" to "nav route rerouting"
             message.startsWith("USB rx bad checksum: ") -> "usb" to "usb rx bad checksum"
-            message == "Health monitor: USB открыт, но RX устарел; переподключение" ->
-                "usb" to "usb reconnect stale rx"
+            message == "Health monitor: USB reader stalled; reconnecting" -> "usb" to "usb reconnect stalled read"
             else -> return
         }
         add(entry.first, entry.second)
@@ -54,6 +53,10 @@ internal object SupportEvents {
             return
         }
         recover.matchEntire(message)?.let { add("media", "media recover source=${it.groupValues[1]}") }
+    }
+
+    fun usbQuietProbe(outcome: AdapterTxOutcome?) {
+        if (outcome != null) add("usb", "usb quiet rx version probe outcome=${outcome.name}")
     }
 
     fun usbStatus(connected: Boolean, message: String?) {
