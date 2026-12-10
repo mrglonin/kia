@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.41-sunroof",
-    "version_code": 395,
-    "asset_name": "Kia_CANBUS_395.apk",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.41-395/Kia_CANBUS_395.apk",
-    "sha256": "efdc88ea09fd2034b07b67cbb2f9f513ea659cd1f97001388205739da3c17b91",
-    "size": 8891500,
-    "release_notes": "Обновлены приём навигации mVite и проверка лицензии через адаптер."
+    "version_name": "23.45-sunroof",
+    "version_code": 399,
+    "asset_name": "Kia_CANBUS_399.apk",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.45-399/Kia_CANBUS_399.apk",
+    "sha256": "d612b363cd4b95c8df4ed0cf1fbfe29002389b3bf52801e17801c5076d920a96",
+    "size": 8887404,
+    "release_notes": "Обновлён прямой приём навигации mVite. Маршрут доступен в Kia на планшете без USB-адаптера. Исправлен сбой при обработке навигационных манёвров."
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
