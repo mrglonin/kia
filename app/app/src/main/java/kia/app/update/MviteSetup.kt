@@ -9,7 +9,6 @@ import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.view.View
 import android.widget.Toast
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import java.util.WeakHashMap
@@ -18,12 +17,10 @@ import kia.app.protocol.adapter.AdapterGateway
 import kia.app.update.mvite.MviteNavigatorCatalog
 import kia.app.update.mvite.MviteNavigatorInstaller
 import kia.app.update.mvite.MviteNavigatorInstallation
-import kia.app.update.mvite.NavigatorPanel
 
 internal object MviteSetup {
     private const val REMOVE_NAVIGATOR = 52
     private val windows = WeakHashMap<Activity, KiaDialog>()
-    private val panels = WeakHashMap<Activity, NavigatorPanel>()
 
     private fun attached(a: Activity): Boolean? = try {
         (a.getSystemService(Context.USB_SERVICE) as? UsbManager)?.deviceList?.values?.any {
@@ -43,26 +40,11 @@ internal object MviteSetup {
                 useSource()
             }
         }
-        val install = dialog.action("Установить mVite", primary = selected) {
-            if (MviteNavigatorInstallation.read(a.packageManager) == MviteNavigatorInstallation.MISSING) {
-                MviteNavigatorInstaller.show(a)
-            } else panels[a]?.refresh()
-        }.apply { visibility = View.GONE }
-        val reinstall = dialog.action("Переустановить mVite", primary = selected) {
-            if (MviteNavigatorInstallation.read(a.packageManager) == MviteNavigatorInstallation.VERIFIED) {
-                MviteNavigatorInstaller.show(a)
-            } else panels[a]?.refresh()
-        }.apply { visibility = View.GONE }
-        val remove = dialog.action("Удалить mVite", primary = false) {
+        dialog.action("Установить или переустановить mVite", primary = selected) {
+            MviteNavigatorInstaller.show(a)
+        }
+        dialog.action("Удалить mVite", primary = false) {
             removeNavigator(a)
-        }.apply { visibility = View.GONE }
-        val nav = NavigatorPanel(a, dialog) { installation ->
-            install.visibility =
-                if (installation == MviteNavigatorInstallation.MISSING) View.VISIBLE else View.GONE
-            val manageVisibility =
-                if (installation == MviteNavigatorInstallation.VERIFIED) View.VISIBLE else View.GONE
-            reinstall.visibility = manageVisibility
-            remove.visibility = manageVisibility
         }
         val adapter = dialog.card("USB-адаптер и лицензия")
         val handler = Handler(Looper.getMainLooper())
@@ -77,29 +59,29 @@ internal object MviteSetup {
             }
         }
         windows[a] = dialog
-        panels[a] = nav
         dialog.setOnDismissListener {
             handler.removeCallbacks(refresh)
             windows.remove(a)
-            panels.remove(a)
         }
         dialog.show()
-        nav.refresh()
         refresh.run()
     }
 
     fun onDestroy(a: Activity) {
         windows.remove(a)?.dismiss()
-        panels.remove(a)
         MviteNavigatorInstaller.onDestroy(a)
     }
 
-    fun onResume(a: Activity) { panels[a]?.refresh() }
-
     @Suppress("DEPRECATION")
     private fun removeNavigator(a: Activity) {
-        if (MviteNavigatorInstallation.read(a.packageManager) != MviteNavigatorInstallation.VERIFIED) {
-            panels[a]?.refresh()
+        val unavailable = when (MviteNavigatorInstallation.read(a.packageManager)) {
+            MviteNavigatorInstallation.MISSING -> "mVite не установлен."
+            MviteNavigatorInstallation.OTHER -> "Установлена другая сборка Яндекс Навигатора."
+            MviteNavigatorInstallation.UNKNOWN -> "Не удалось подтвердить, что установлена сборка mVite."
+            MviteNavigatorInstallation.VERIFIED -> null
+        }
+        if (unavailable != null) {
+            Toast.makeText(a, unavailable, Toast.LENGTH_SHORT).show()
             return
         }
         val uri = Uri.fromParts("package", MviteNavigatorCatalog.NAV_PACKAGE, null)
@@ -112,9 +94,6 @@ internal object MviteSetup {
         }
     }
 
-    fun onActivityResult(a: Activity, code: Int, result: Int): Boolean {
-        val handled = code == REMOVE_NAVIGATOR || MviteNavigatorInstaller.onActivityResult(a, code, result)
-        if (handled) panels[a]?.refresh()
-        return handled
-    }
+    fun onActivityResult(a: Activity, code: Int, result: Int): Boolean =
+        code == REMOVE_NAVIGATOR || MviteNavigatorInstaller.onActivityResult(a, code, result)
 }

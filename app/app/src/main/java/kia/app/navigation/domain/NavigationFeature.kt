@@ -2992,14 +2992,14 @@ class NavigationFeature private constructor(context: Context) {
             routeRoadOnly &&
                 !NavigationFeature.isUsableManeuver(cleanManeuver) &&
                 NavigationFeature.isUsableManeuver(state.maneuver) &&
-                NavigationFeature.isUsableManeuver(highlightedMicroManeuver!!)
+                NavigationFeature.isUsableManeuver(highlightedMicroManeuver)
         ) {
             cleanManeuver = state.maneuver
         }
         if (
             laneDistanceOnlySource &&
                 (NavigationFeature.isUsableManeuver(routeActionManeuver!!) ||
-                    NavigationFeature.isUsableManeuver(highlightedMicroManeuver!!))
+                    NavigationFeature.isUsableManeuver(highlightedMicroManeuver))
         ) {
             laneDistanceOnlySource = false
         }
@@ -3037,7 +3037,7 @@ class NavigationFeature private constructor(context: Context) {
         if (
             !routeRoadOnly &&
                 !NavigationFeature.isUsableManeuver(cleanManeuver!!) &&
-                NavigationFeature.isUsableManeuver(highlightedMicroManeuver!!)
+                NavigationFeature.isUsableManeuver(highlightedMicroManeuver)
         ) {
             cleanManeuver = highlightedMicroManeuver
             AppLog.line(
@@ -3288,7 +3288,7 @@ class NavigationFeature private constructor(context: Context) {
                     sourceLower.contains(YandexCoreBridgeContract.SOURCE) ||
                     sourceLower.contains("roundabout_exit_late"))
         val highlightedMicro: Boolean =
-            NavigationFeature.isUsableManeuver(highlightedMicroManeuver!!) &&
+            NavigationFeature.isUsableManeuver(highlightedMicroManeuver) &&
                 !highlightedMicroManeuver.equals(routeActionManeuver) &&
                 !highlightedMicroManeuver.equals(cleanManeuver) &&
                 !NavigationFeature.sameManeuverFamily(

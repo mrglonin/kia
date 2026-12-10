@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.os.storage.StorageManager
 import android.provider.Settings
+import kia.app.update.InstalledApkInfo
 import java.io.File
 import java.io.IOException
 import java.util.Locale
@@ -106,12 +107,9 @@ object MviteNavigatorInstaller {
             val result = runCatching { job.catalog() }
             job.check()
             if (result.isFailure && !hasDownload(a)) throw result.exceptionOrNull()!!
-            result.getOrNull() to InstalledApkInfo.read(a, NAV_PACKAGE)
-        }) { (entries, installed) ->
+            result.getOrNull()
+        }) { entries ->
             val dialog = KiaDialog(a, "Каталог mVite")
-            val same = entries?.firstOrNull { installed.installed && installed.sourceSha256.equals(it.sha, true) }
-            if (same != null) a.getSharedPreferences("navigator-build", Context.MODE_PRIVATE).edit()
-                .putString("sha", same.sha).putString("name", same.name).apply()
             dialog.note("Сборки Kia Navi на Яндекс Диске", 0)
             if (entries == null) {
                 dialog.note("Нет связи с каталогом. Ранее скачанная сборка доступна на устройстве.")
@@ -122,12 +120,8 @@ object MviteNavigatorInstaller {
                     val supported = entry.abi == null || entry.abi in Build.SUPPORTED_ABIS
                     val title = if (entry.reference) "Яндекс Навигатор 28.5.1 · mVite 1.4-i" else entry.name
                     val abi = entry.abi ?: "ABI проверим при загрузке"
-                    val info = listOfNotNull(abi, mib(entry.size), if (entry == same) "Установлена" else null).joinToString("  ·  ")
-                    val action = when {
-                        !supported -> "Не подходит для этого устройства"
-                        entry == same -> "Переустановить"
-                        else -> "Скачать"
-                    }
+                    val info = "$abi  ·  ${mib(entry.size)}"
+                    val action = if (supported) "Скачать" else "Не подходит для этого устройства"
                     dialog.version(title, info, action, supported) { dialog.dismiss(); prepare(a, entry) }
                 }
             }
@@ -168,8 +162,6 @@ object MviteNavigatorInstaller {
             a.getSharedPreferences("navigator-downloaded", Context.MODE_PRIVATE).edit()
                 .putString("sha", e.sha).putLong("size", e.size).putString("name", e.name)
                 .putBoolean("catalog", true).apply()
-            a.getSharedPreferences("navigator-build", Context.MODE_PRIVATE).edit()
-                .putString("sha", e.sha).putString("name", e.name).apply()
             verifiedVersion
         }) { version ->
             installPrompt(a, e.sha, e.size, version)
@@ -288,7 +280,7 @@ object MviteNavigatorInstaller {
             when {
                 requestCode == PERMISSION -> message(a, "Разрешение на установку приложений из Kia не выдано. APK сохранён в кэше.")
                 resultCode == Activity.RESULT_CANCELED -> message(a, "Установка отменена или отклонена Android.")
-                else -> runTask(a, "Проверяем установленную версию", work = { InstalledApkInfo.read(a, NAV_PACKAGE) }) { current ->
+                else -> runTask(a, "Подтверждаем установку", work = { InstalledApkInfo.read(a, NAV_PACKAGE) }) { current ->
                     message(a, when {
                         resultCode == Activity.RESULT_OK && current.installed && current.sourceSha256.equals(sha, true) -> "Навигатор ${current.versionName} установлен. SHA-256 совпадает с выбранным APK."
                         else -> "Android вернул управление. Установку выбранного APK по SHA-256 подтвердить не удалось."

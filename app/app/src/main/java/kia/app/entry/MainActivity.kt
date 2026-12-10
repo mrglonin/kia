@@ -767,7 +767,6 @@ class MainActivity : Activity() {
 
     override @SuppressLint("UnspecifiedRegisterReceiverFlag") protected fun onResume() {
         super.onResume()
-        MviteSetup.onResume(this)
         activityVisible = true
         KiaPopupPresenter.resumed(this)
         val filter: IntentFilter = IntentFilter(AppIds.ACTION_STATE_CHANGED)
@@ -7723,7 +7722,7 @@ class MainActivity : Activity() {
 
         val kiaTile = action("Kia CANBUS", "Версия " + appVersionText().replace("-sunroof", ""), MainActivity.COLOR_ACCENT_BLUE, Runnable { reviewComponent(true) })
         val bridge = action("Яндекс с Kia Core Bridge", "Выпуск 7.10 · проверка установки", MainActivity.COLOR_ACCENT_BLUE, Runnable { reviewComponent(false) })
-        val mvite = action("mVite", "Выпуск 1.4-i · проверка установки", MainActivity.COLOR_ACCENT_BLUE, Runnable { MviteNavigatorInstaller.show(this) })
+        val mvite = action("mVite", "Каталог выпусков", MainActivity.COLOR_ACCENT_BLUE, Runnable { MviteNavigatorInstaller.show(this) })
         addActionGrid(panel, kiaTile, bridge, mvite)
         fun caption(view: View, title: String, value: String) {
             val label = view.findViewWithTag<TextView>("kia-action-subtitle") ?: return
@@ -7735,11 +7734,10 @@ class MainActivity : Activity() {
         if (snapshot.appAvailable) caption(kiaTile, "Kia CANBUS", "Установлена " + appVersionText().replace("-sunroof","") +
             " · доступна " + AppUpdateController.releaseNameFor(snapshot).removeSuffix("-sunroof"))
         fileExecutor?.execute {
-            val labels = kia.app.update.UpdateVersionLabels.read(applicationContext, snapshot.navigatorVersion, snapshot.navigatorFingerprint)
+            val bridgeLabel = kia.app.update.UpdateVersionLabels.readBridge(applicationContext, snapshot.navigatorVersion, snapshot.navigatorFingerprint)
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
-                caption(bridge, "Яндекс с Kia Core Bridge", labels.first)
-                caption(mvite, "mVite", labels.second)
+                caption(bridge, "Яндекс с Kia Core Bridge", bridgeLabel)
             }
         }
         addSettingSwitch(panel, "Карточки поверх приложений",
