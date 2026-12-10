@@ -6,6 +6,7 @@ import java.util.Locale
 import kia.app.core.AppLog
 import kia.app.core.StateStore
 import kia.app.core.settings.AppSettings
+import kia.app.transport.usb.UsbReceiveState
 import kia.app.transport.usb.UsbTransport
 
 class AdapterGateway private constructor(context: Context) {
@@ -63,19 +64,23 @@ class AdapterGateway private constructor(context: Context) {
         return transport.connectionEpoch()
     }
 
-    fun connectedAtElapsedRealtime(): Long {
-        return transport.connectedAtElapsedRealtime()
-    }
+    internal fun readyConnectionEpoch(): Long = transport.readyEpoch()
 
-    fun lastRxAtElapsedRealtime(): Long {
-        return transport.lastRxAtElapsedRealtime()
-    }
+    internal fun receiveState(): UsbReceiveState? = transport.receiveState()
 
     fun reconnect(reason: String?) {
         transport.reconnect(reason)
     }
 
-    fun send(command: AdapterCommand?): AdapterTxOutcome? {
+    internal fun reconnectIfReceiveStateUnchanged(reason: String?, observed: UsbReceiveState): Boolean =
+        transport.reconnectIfReceiveStateUnchanged(reason, observed)
+
+    fun send(command: AdapterCommand?): AdapterTxOutcome? = send(command, null)
+
+    internal fun sendMediaForConnection(command: AdapterCommand, epoch: Long): AdapterTxOutcome? =
+        send(command, epoch)
+
+    private fun send(command: AdapterCommand?, epoch: Long?): AdapterTxOutcome? {
         if (command == null || command.frame == null) return AdapterTxOutcome.BLOCKED
         val importantMedia: Boolean = AdapterGateway.isImportantMediaCommand(command.label)
         if (exclusiveUpdateMode && !command.firmwareUpdate) {
@@ -85,7 +90,8 @@ class AdapterGateway private constructor(context: Context) {
             supportTx(command, AdapterTxOutcome.BLOCKED)
             return AdapterTxOutcome.BLOCKED
         }
-        val outcome: AdapterTxOutcome? = transport.write(command.frame, command.quiet)
+        val outcome = if (epoch == null) transport.write(command.frame, command.quiet)
+            else transport.writeQuietIfConnected(command.frame, epoch)
         supportTx(command, outcome)
         if (
             command.label.startsWith("call ") ||

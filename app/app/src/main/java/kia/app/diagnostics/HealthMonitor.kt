@@ -58,15 +58,16 @@ class HealthMonitor(context: Context) {
     private fun runTick(session: SessionState): Long {
         val gateway = AdapterGateway.get(app)
         if (gateway!!.exclusiveUpdateMode()) return HealthMonitor.POLL_MS
-        if (!gateway.usbReady()) {
+        val observed = gateway.receiveState()
+        if (observed == null) {
             // connect() is asynchronous and coalesced by UsbTransport.
             gateway.start()
             return HealthMonitor.DISCONNECTED_RETRY_MS
         }
 
         val now: Long = SystemClock.elapsedRealtime()
-        val connectionEpoch: Long = gateway.connectionEpoch()
-        val lastRxAt: Long = gateway.lastRxAtElapsedRealtime()
+        val connectionEpoch = observed.epoch
+        val lastRxAt = observed.lastRxAt
         if (connectionEpoch != session.observedConnectionEpoch) {
             session.observedConnectionEpoch = connectionEpoch
             session.observedLastRxAt = lastRxAt
@@ -80,7 +81,7 @@ class HealthMonitor(context: Context) {
         if (
             UsbConnectionHealthPolicy.shouldReconnect(
                 true,
-                gateway.connectedAtElapsedRealtime(),
+                observed.connectedAt,
                 lastRxAt,
                 now,
                 HealthMonitor.RX_STARTUP_GRACE_MS,
@@ -89,8 +90,10 @@ class HealthMonitor(context: Context) {
                 HealthMonitor.REQUIRED_SILENT_PROBE_BURSTS,
             )
         ) {
+            if (!gateway.reconnectIfReceiveStateUnchanged("нет RX от адаптера", observed)) {
+                return HealthMonitor.POLL_MS
+            }
             AppLog.line(app, "Health monitor: USB открыт, но RX устарел; переподключение")
-            gateway.reconnect("нет RX от адаптера")
             return HealthMonitor.DISCONNECTED_RETRY_MS
         }
 

@@ -91,7 +91,7 @@ class MediaFeature private constructor(context: Context) {
         }
         if (StateStore.call().active) {
             if (changed) AppLog.line(app, "Media RX held by call: " + state.summary())
-        } else if (changed || AppSettings.universalMediaProfile(app)) {
+        } else if (changed || AppSettings.universalMediaProfile(app) || clusterSender!!.teyesTransportNeedsRefresh()) {
             clusterSender!!.send(state)
             if (changed) AppLog.line(app, "Media RX: " + state.summary())
         }

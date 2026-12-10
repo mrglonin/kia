@@ -39,6 +39,7 @@ class NavigationFeature private constructor(context: Context) {
     private var lastNavigationEnabled: Boolean = false
     private val handler: Handler = Handler(Looper.getMainLooper())
     private val mviteText = DirectRouteText()
+    private val pendingMviteMetrics = MvitePendingMetrics()
     private var mviteExitNumber: Int = 0
     private var mviteRoundabout: MviteNavigationMessage? = null
     private var mviteOverspeed: Boolean = false
@@ -757,7 +758,7 @@ class NavigationFeature private constructor(context: Context) {
         when (kind) {
             kia.app.navigation.capture.MviteNavigationMessage.Kind.ROUTE_ACTIVE ->
                 if (message.active) {
-                    if (!state.active) setActive(true, NavigationFeature.MVITE_SOURCE)
+                    activateMviteRoute(session)
                     touchYandexWatchdog(NavigationFeature.MVITE_SOURCE)
                 } else {
                     resetMviteRouteContext()
@@ -770,42 +771,22 @@ class NavigationFeature private constructor(context: Context) {
                     mviteRoundabout = null
                     mviteExitNumber = 0
                 }
-                applyMviteManeuver(message)
+                applyMviteManeuver(message, session)
             }
             kia.app.navigation.capture.MviteNavigationMessage.Kind.EXIT_NUMBER -> {
                 if (mviteExitNumber == message.value) return
                 mviteExitNumber = message.value
-                if (state.active && mviteRoundabout != null) applyMviteManeuver(mviteRoundabout!!)
+                if (state.active && mviteRoundabout != null) applyMviteManeuver(mviteRoundabout!!, session)
             }
             kia.app.navigation.capture.MviteNavigationMessage.Kind.ROUTE_DISTANCE,
             kia.app.navigation.capture.MviteNavigationMessage.Kind.REMAINING_TIME,
             kia.app.navigation.capture.MviteNavigationMessage.Kind.ARRIVAL_TIME -> {
-                if (!state.active || state.finishReached) return
-                touchYandexWatchdog(NavigationFeature.MVITE_SOURCE)
-                val eta: Intent =
-                    Intent(NavigationFeature.ACTION_ETA)
-                        .putExtra("source", NavigationFeature.MVITE_SOURCE)
-                if (kind == kia.app.navigation.capture.MviteNavigationMessage.Kind.ROUTE_DISTANCE) {
-                    eta.putExtra(
-                        "remaining_meters",
-                        java.lang.String.valueOf(message.distanceMeters),
-                    )
-                } else if (
-                    kind == kia.app.navigation.capture.MviteNavigationMessage.Kind.REMAINING_TIME
-                ) {
-                    val hours: Int = message.value / 60
-                    val minutes: Int = message.value % 60
-                    eta.putExtra(
-                        "route_time",
-                        if (message.value < 0) message.text.orEmpty()
-                        else if (hours > 0) hours.toString() + " ч " + minutes + " мин"
-                        else minutes.toString() + " мин",
-                    )
-                    eta.putExtra("arrival_time", state.arrivalTime)
+                if (state.finishReached) return
+                if (state.active) {
+                    applyMviteMetric(message)
                 } else {
-                    eta.putExtra("arrival_time", message.text)
+                    pendingMviteMetrics.keep(session, message, SystemClock.elapsedRealtime())
                 }
-                handleEta(eta)
             }
             kia.app.navigation.capture.MviteNavigationMessage.Kind.SPEED_LIMIT ->
                 handleSpeed(
@@ -892,9 +873,40 @@ class NavigationFeature private constructor(context: Context) {
         }
     }
 
-    private fun applyMviteManeuver(message: MviteNavigationMessage) {
-        if (!state.active && !NavigationFeature.isFinishManeuver(message.maneuver))
-            setActive(true, NavigationFeature.MVITE_SOURCE)
+    private fun activateMviteRoute(session: MviteRouteSession) {
+        if (state.active) return
+        setActive(true, MVITE_SOURCE)
+        val gateway = AdapterGateway.get(app)
+        for (metric in pendingMviteMetrics.take(session, SystemClock.elapsedRealtime())) {
+            if (!state.active || state.finishReached || gateway.mviteRouteSession() !== session) return
+            // A sample sent before activation cannot confirm that the new route has finished.
+            applyMviteMetric(metric, allowFinish = false)
+        }
+    }
+
+    private fun applyMviteMetric(message: MviteNavigationMessage, allowFinish: Boolean = true) {
+        touchYandexWatchdog(MVITE_SOURCE)
+        val eta = Intent(ACTION_ETA).putExtra("source", MVITE_SOURCE)
+        when (message.kind) {
+            MviteNavigationMessage.Kind.ROUTE_DISTANCE ->
+                eta.putExtra("remaining_meters", message.distanceMeters.toString())
+            MviteNavigationMessage.Kind.REMAINING_TIME -> {
+                val hours = message.value / 60
+                val minutes = message.value % 60
+                val routeTime = if (message.value < 0) message.text.orEmpty()
+                    else if (hours > 0) "$hours ч $minutes мин"
+                    else "$minutes мин"
+                eta.putExtra("route_time", routeTime)
+                eta.putExtra("arrival_time", state.arrivalTime)
+            }
+            MviteNavigationMessage.Kind.ARRIVAL_TIME -> eta.putExtra("arrival_time", message.text)
+            else -> return
+        }
+        handleEta(eta, allowFinish)
+    }
+
+    private fun applyMviteManeuver(message: MviteNavigationMessage, session: MviteRouteSession) {
+        if (!state.active && !NavigationFeature.isFinishManeuver(message.maneuver)) activateMviteRoute(session)
         if (!state.active) return
         mviteText.update(null, message.text.orEmpty())
         if (state.nextStreet != mviteText.afterRoad) {
@@ -915,6 +927,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun resetMviteRouteContext() {
+        pendingMviteMetrics.clear()
         mviteText.clear()
         mviteExitNumber = 0
         mviteRoundabout = null
@@ -5247,7 +5260,7 @@ class NavigationFeature private constructor(context: Context) {
         )
     }
 
-    private fun handleEta(intent: Intent) {
+    private fun handleEta(intent: Intent, allowFinish: Boolean = true) {
         val routeDistance =
             NavigationFeature.first(
                 NavigationFeature.metersDistanceText(
@@ -5317,6 +5330,7 @@ class NavigationFeature private constructor(context: Context) {
             maneuverDistance,
             finishPointChanged,
             NavigationFeature.packetClaimsActiveRoute(intent),
+            allowFinish,
         )
         if (!routeTotalDistance.isNullOrEmpty()) {
             rememberRouteTotalDistance(routeTotalDistance, System.currentTimeMillis())
@@ -5508,6 +5522,7 @@ class NavigationFeature private constructor(context: Context) {
         maneuverDistance: String?,
         finishPointChanged: Boolean,
         packetClaimsActiveRoute: Boolean,
+        allowFinish: Boolean = true,
     ) {
         val rawDistanceText = NavigationFeature.clean(routeDistance)
         val distanceText = NavigationFeature.normalizeDistanceText(rawDistanceText)
@@ -5626,7 +5641,7 @@ class NavigationFeature private constructor(context: Context) {
             lastRouteMetricsAt = now
         }
         val finishDistance: Boolean =
-            NavigationFeature.finishAllowedByDistance(rawDistanceText, distanceText)
+            allowFinish && NavigationFeature.finishAllowedByDistance(rawDistanceText, distanceText)
         val finishConflict: Boolean =
             NavigationFeature.finishContradictedByGuidance(
                 distanceText,

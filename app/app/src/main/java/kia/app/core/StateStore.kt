@@ -192,11 +192,12 @@ object StateStore {
             StateStore.navigation = NavigationState.empty()
             return
         }
+        // Recreating the UI or service must preserve mVite navigation already in memory.
+        if (navigation.source == NavigationState.MVITE_SOURCE) return
         val p = context.getSharedPreferences(StateStore.PREFS, Context.MODE_PRIVATE)
-        // This producer is authorized by a live adapter reply. A route saved in a previous
-        // process has no matching USB session. Keep any live, in-process navigation intact.
+        // A saved mVite route has no matching session in this process.
         if (p.getString(StateStore.NAV_PREFIX + "source", "") == NavigationState.MVITE_SOURCE) {
-            if (navigation.source != NavigationState.MVITE_SOURCE) persistNavigation(context, navigation)
+            persistNavigation(context, navigation)
             return
         }
         var restored: NavigationState =

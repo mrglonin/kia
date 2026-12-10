@@ -26,6 +26,12 @@ import kia.app.entry.UsbPermissionReceiver
 import kia.app.protocol.adapter.AdapterProtocol
 import kia.app.protocol.adapter.AdapterTxOutcome
 
+internal data class UsbReceiveState(
+    val epoch: Long,
+    val connectedAt: Long,
+    val lastRxAt: Long,
+)
+
 class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTransport.Listener?) {
     fun interface Listener {
         fun onFrame(frame: ByteArray?, connectionEpoch: Long, receivedElapsed: Long)
@@ -78,9 +84,9 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
     fun readyEpoch(): Long = if (port != null && readRunning) connectionEpoch else 0L
 
     @kotlin.jvm.Synchronized
-    fun connectedAtElapsedRealtime(): Long {
-        return connectedAtElapsed
-    }
+    internal fun receiveState(): UsbReceiveState? =
+        if (port != null && readRunning) UsbReceiveState(connectionEpoch, connectedAtElapsed, lastRxAtElapsed)
+        else null
 
     @kotlin.jvm.Synchronized
     fun lastRxAtElapsedRealtime(): Long {
@@ -95,22 +101,30 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
 
     /** Forces a generation-safe reconnect without doing USB open/flush work on the caller. */
     fun reconnect(reason: String?) {
+        reconnect(reason, null)
+    }
+
+    internal fun reconnectIfReceiveStateUnchanged(reason: String?, observed: UsbReceiveState): Boolean =
+        reconnect(reason, observed)
+
+    private fun reconnect(reason: String?, observed: UsbReceiveState?): Boolean {
         val active: UsbSerialPort?
         val generation: Long
         synchronized(this) {
-            if (!desiredConnection) return
+            if (!desiredConnection) return false
             active = port
             generation = readerGeneration
         }
         if (active == null) {
-            scheduleConnect(0L)
-            return
+            if (observed == null) scheduleConnect(0L)
+            return false
         }
-        handleConnectionFailure(
+        return handleConnectionFailure(
             active,
             generation,
             "USB: переподключение " + UsbTransport.cleanReason(reason),
             false,
+            observed,
         )
     }
 
@@ -473,10 +487,15 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
         generation: Long,
         status: String?,
         loud: Boolean,
-    ) {
+        observed: UsbReceiveState? = null,
+    ): Boolean {
         val reader: Thread?
         synchronized(this) {
-            if (!readerCurrentLocked(active, generation)) return
+            if (!readerCurrentLocked(active, generation)) return false
+            // A watchdog decision may outlive the receive state it was based on.
+            if (observed != null && (connectionEpoch != observed.epoch || lastRxAtElapsed != observed.lastRxAt)) {
+                return false
+            }
             port = null
             reader = readThread
             readThread = null
@@ -501,6 +520,7 @@ class UsbTransport(context: Context?, listener: kia.app.transport.usb.UsbTranspo
             closePort(active)
             scheduleConnect(UsbTransport.RECONNECT_BACKOFF_MS)
         })
+        return true
     }
 
     private fun closePort(active: UsbSerialPort?) {

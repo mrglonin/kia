@@ -71,23 +71,8 @@ internal class TeyesWidgetCapture(context: Context) {
 
     fun scanNow(): Boolean {
         pokeWidget()
-        var cursor: Cursor? = null
         try {
-            cursor =
-                app!!
-                    .getContentResolver()
-                    .query(TeyesWidgetCapture.PROGRESS_URI!!, null, null, null, null)
-            if (cursor == null || !cursor.moveToFirst()) {
-                return reportFallback()
-            }
-            var best: WidgetState? = null
-            do {
-                val state: WidgetState? = read(cursor)
-                if (state != null && !TextUtils.isEmpty(state.source)) best = state
-            } while (cursor.moveToNext())
-            if (best == null) {
-                return reportFallback()
-            }
+            val best = readWidget() ?: return reportFallback()
             if (TeyesWidgetCapture.isRadioSource(best.source) && best.isSearching()) {
                 if (TeyesWidgetCapture.isAmSource(best.source)) {
                     markRadioSearchFast()
@@ -163,7 +148,7 @@ internal class TeyesWidgetCapture(context: Context) {
                     if (reportAndroidMediaSession(appMedia)) return true
                 }
                 if (reportConcreteSourceIfCurrent()) return true
-                return false
+                if (!best.isYandexMusic() || !best.hasText()) return false
             }
             val displayTimeMs: Long =
                 TeyesWidgetCapture.remainingMs(best.positionMs, best.totalDurationMs)
@@ -183,9 +168,21 @@ internal class TeyesWidgetCapture(context: Context) {
             return true
         } catch (e: Exception) {
             return false
-        } finally {
-            if (cursor != null) cursor.close()
         }
+    }
+
+    private fun readWidget(): WidgetState? = try {
+        app.contentResolver.query(TeyesWidgetCapture.PROGRESS_URI!!, null, null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            var best: WidgetState? = null
+            do {
+                val state = read(cursor)
+                if (state != null && !TextUtils.isEmpty(state.source)) best = state
+            } while (cursor.moveToNext())
+            best
+        }
+    } catch (_: Exception) {
+        null
     }
 
     private fun reportFallback(): Boolean {
@@ -516,6 +513,12 @@ internal class TeyesWidgetCapture(context: Context) {
         @JvmField var totalDurationMs: Long = -1L
         @JvmField var searchState: String? = null
         @JvmField var appName: String? = null
+
+        fun isYandexMusic(): Boolean = when (appName?.trim()?.lowercase(Locale.ROOT)) {
+            "ru.yandex.music", "ru.yandex.radio", "яндекс музыка", "яндекс.музыка",
+            "yandex music", "yandex.music" -> true
+            else -> false
+        }
 
         fun hasText(): Boolean {
             return !TextUtils.isEmpty(displayTitle()) || !TextUtils.isEmpty(displayArtist())

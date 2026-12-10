@@ -13,6 +13,7 @@ import kia.app.media.domain.RealMediaSourceStatus
 import kia.app.protocol.adapter.AdapterCommand
 import kia.app.protocol.adapter.AdapterGateway
 import kia.app.protocol.adapter.AdapterProtocol
+import kia.app.protocol.adapter.AdapterTxOutcome
 import kia.app.protocol.adapter.MediaSourceKind
 
 class MediaClusterSender(context: Context) {
@@ -23,10 +24,18 @@ class MediaClusterSender(context: Context) {
     private var lastSourceKey: String? = ""
     private var pendingTrackText: Runnable? = null
     private var routedProfile: Int = -1
+    private var teyesTransportEpoch = 0L
 
     init {
         this.app = context.applicationContext ?: context
         this.universalCoordinator = UniversalMediaTxCoordinator(app)
+    }
+
+    @kotlin.jvm.Synchronized
+    internal fun teyesTransportNeedsRefresh(): Boolean {
+        if (!AppSettings.teyesMediaProfile(app)) return false
+        val epoch = AdapterGateway.get(app).readyConnectionEpoch()
+        return epoch > 0L && epoch != teyesTransportEpoch
     }
 
     @kotlin.jvm.Synchronized
@@ -40,7 +49,16 @@ class MediaClusterSender(context: Context) {
         }
         universalCoordinator.onProfileChanged(profile)
         val kind: MediaSourceKind? = effectiveKind(state)
-        val gateway: AdapterGateway? = AdapterGateway.get(app)
+        val gateway = AdapterGateway.get(app)
+        val epoch = if (profile == AppSettings.MEDIA_PROFILE_TEYES) {
+            val readyEpoch = gateway.readyConnectionEpoch()
+            if (readyEpoch <= 0L) return
+            if (readyEpoch != teyesTransportEpoch) {
+                clearMediaTx()
+                teyesTransportEpoch = readyEpoch
+            }
+            readyEpoch
+        } else null
         val radioLike: Boolean = MediaClusterSender.isRadioKind(kind)
         val source: String? =
             if (TextUtils.isEmpty(state.source)) kind!!.defaultLabel() else state.source
@@ -78,11 +96,12 @@ class MediaClusterSender(context: Context) {
         if (AppSettings.uartRealMediaProfile(app)) {
             if (!sameMedia) {
                 sendTextSequence(
-                    gateway!!,
+                    gateway,
                     MediaClusterSender.textCommand(kind, state),
                     mediaKey,
                     firstText,
                     trackText,
+                    epoch,
                 )
             }
             rememberSource(sourceKey)
@@ -91,49 +110,46 @@ class MediaClusterSender(context: Context) {
 
         if (radioLike) {
             if (sendSource) {
-                if (!TextUtils.equals(sourceKey, lastSourceKey)) {
-                    sendMediaOff(gateway!!)
-                }
-                gateway!!.send(
-                    quiet(
-                        "Источник 0x7A радио " +
-                            MediaClusterSender.firstNonEmpty(artist, title, source),
-                        MediaClusterSender.radioSourceStatus(kind, artist!!, title!!),
-                    )
+                if (!TextUtils.equals(sourceKey, lastSourceKey) && !sendMediaOff(gateway, epoch)) return
+                val command = quiet(
+                    "Источник 0x7A радио " + MediaClusterSender.firstNonEmpty(artist, title, source),
+                    MediaClusterSender.radioSourceStatus(kind, artist!!, title!!),
                 )
+                if (!sendTrackCommand(gateway, command, epoch)) return
                 rememberSource(sourceKey)
             }
             if (!sameMedia && kind != MediaSourceKind.AM_RADIO) {
                 sendTextSequence(
-                    gateway!!,
+                    gateway,
                     AdapterProtocol.CMD_RADIO_TEXT,
                     mediaKey,
                     firstText,
                     trackText,
+                    epoch,
                 )
             }
             return
         }
 
         if (sendSource) {
-            sendMediaOff(gateway!!)
+            if (!sendMediaOff(gateway, epoch)) return
             if (!MediaClusterSender.textOnlySource(kind)) {
-                gateway.send(
-                    quiet(
-                        "Источник 0x7A " + kind.defaultLabel(),
-                        AdapterProtocol.mediaSourceStatus(kind, title),
-                    )
+                val command = quiet(
+                    "Источник 0x7A " + kind.defaultLabel(),
+                    AdapterProtocol.mediaSourceStatus(kind, title),
                 )
+                if (!sendTrackCommand(gateway, command, epoch)) return
             }
             rememberSource(sourceKey)
         }
         if (!sameMedia)
             sendTextSequence(
-                gateway!!,
+                gateway,
                 MediaClusterSender.textCommand(kind, state),
                 mediaKey,
                 firstText,
                 trackText,
+                epoch,
             )
     }
 
@@ -398,27 +414,30 @@ class MediaClusterSender(context: Context) {
         mediaKey: String?,
         firstText: String?,
         trackText: String?,
+        epoch: Long?,
     ) {
         lastMediaKey = mediaKey
         cancelPendingTrackText()
         if (firstText.isNullOrEmpty()) return
-        gateway.send(
-            quiet(
-                MediaClusterSender.textTxLabel(command, "first", firstText),
-                AdapterProtocol.textPacket(command, firstText),
-            )
+        val firstCommand = quiet(
+            MediaClusterSender.textTxLabel(command, "first", firstText),
+            AdapterProtocol.textPacket(command, firstText),
         )
+        if (!sendTrackCommand(gateway, firstCommand, epoch)) return
         if (trackText.isNullOrEmpty() || TextUtils.equals(firstText, trackText)) return
         pendingTrackText = Runnable {
             synchronized(this@MediaClusterSender) {
                 if (!TextUtils.equals(mediaKey, lastMediaKey)) return@Runnable
-                AdapterGateway.get(app)
-                    .send(
-                        quiet(
-                            MediaClusterSender.textTxLabel(command, "track", trackText),
-                            AdapterProtocol.textPacket(command, trackText),
-                        )
-                    )
+                if (epoch != null && epoch != teyesTransportEpoch) return@Runnable
+                pendingTrackText = null
+                sendTrackCommand(
+                    gateway,
+                    quiet(
+                        MediaClusterSender.textTxLabel(command, "track", trackText),
+                        AdapterProtocol.textPacket(command, trackText),
+                    ),
+                    epoch,
+                )
             }
         }
         handler.postDelayed(pendingTrackText!!, MediaClusterSender.TRACK_SWAP_DELAY_MS)
@@ -432,18 +451,32 @@ class MediaClusterSender(context: Context) {
 
     private fun observeRoutedProfile(profile: Int) {
         if (routedProfile == profile) return
+        clearMediaTx()
+        routedProfile = profile
+    }
+
+    private fun clearMediaTx() {
         cancelPendingTrackText()
         lastMediaKey = ""
         lastSourceKey = ""
-        routedProfile = profile
+        teyesTransportEpoch = 0L
     }
 
     private fun rememberSource(sourceKey: String?) {
         lastSourceKey = sourceKey
     }
 
-    private fun sendMediaOff(gateway: AdapterGateway) {
-        gateway.send(quiet("Сброс media source 0x7A", AdapterProtocol.mediaOffStatus()))
+    private fun sendMediaOff(gateway: AdapterGateway, epoch: Long? = null): Boolean =
+        sendTrackCommand(gateway, quiet("Сброс media source 0x7A", AdapterProtocol.mediaOffStatus()), epoch)
+
+    private fun sendTrackCommand(gateway: AdapterGateway, command: AdapterCommand, epoch: Long?): Boolean {
+        if (epoch == null) {
+            gateway.send(command)
+            return true
+        }
+        if (gateway.sendMediaForConnection(command, epoch) == AdapterTxOutcome.WRITTEN) return true
+        clearMediaTx()
+        return false
     }
 
     private fun quiet(label: String, frame: ByteArray?): AdapterCommand {
