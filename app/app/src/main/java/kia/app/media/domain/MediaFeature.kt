@@ -3,6 +3,7 @@ package kia.app.media.domain
 import android.content.Context
 import android.text.TextUtils
 import java.util.Locale
+import kia.app.diagnostics.MediaSupportTrace
 import kia.app.core.AppLog
 import kia.app.core.StateStore
 import kia.app.core.model.MediaState
@@ -74,6 +75,7 @@ class MediaFeature private constructor(context: Context) {
                 System.currentTimeMillis(),
             )
         StateStore.setMedia(app, state)
+        MediaSupportTrace.selected(MediaSupportTrace.Selection.TRACK, packageName, !cleanTitle.isNullOrEmpty())
 
         val key: String =
             cleanSource.toString() +
@@ -118,6 +120,7 @@ class MediaFeature private constructor(context: Context) {
                 System.currentTimeMillis(),
             )
         StateStore.setMedia(app, state)
+        MediaSupportTrace.selected(MediaSupportTrace.Selection.SOURCE_ONLY, packageName)
         val key: String = source.toString() + "|" + packageName + "|source|false"
         val changed: Boolean = !TextUtils.equals(key, lastKey)
         if (changed) {
@@ -149,6 +152,7 @@ class MediaFeature private constructor(context: Context) {
                 System.currentTimeMillis(),
             )
         StateStore.setMedia(app, state)
+        MediaSupportTrace.selected(MediaSupportTrace.Selection.SEARCH, packageName)
         val key: String =
             cleanSource.toString() + "|" + packageName + "|radio-search|" + cleanFrequency
         val changed: Boolean = !TextUtils.equals(key, lastKey)
@@ -179,6 +183,7 @@ class MediaFeature private constructor(context: Context) {
                 System.currentTimeMillis(),
             )
         StateStore.setMedia(app, state)
+        MediaSupportTrace.selected(MediaSupportTrace.Selection.IDLE)
         if (AppSettings.universalMediaProfile(app)) {
             clusterSender!!.onIdle(state)
         }

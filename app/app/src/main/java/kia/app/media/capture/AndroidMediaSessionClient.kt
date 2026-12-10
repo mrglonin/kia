@@ -10,6 +10,7 @@ import android.media.session.PlaybackState
 import android.os.SystemClock
 import android.text.TextUtils
 import java.util.ArrayList
+import kia.app.diagnostics.MediaSupportTrace
 import kia.app.core.AppLog
 import kia.app.core.settings.AppSettings
 
@@ -44,18 +45,37 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
     ): AndroidMediaSessionClient.Snapshot? {
         val manager: MediaSessionManager? =
             app.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager?
-        if (manager == null) return null
+        // Package-specific Bluetooth lookups must not overwrite the general app-session observation.
+        val trace = packageName == null
+        if (manager == null) {
+            if (trace) MediaSupportTrace.sessions(MediaSupportTrace.SessionRead.NO_SERVICE)
+            return null
+        }
         val controllers: List<MediaController?>?
         try {
             controllers = manager.getActiveSessions(listenerComponent)
         } catch (e: SecurityException) {
+            if (trace) MediaSupportTrace.sessions(MediaSupportTrace.SessionRead.DENIED)
             reportError("notification listener permission missing")
             return null
         } catch (e: Exception) {
+            if (trace) MediaSupportTrace.sessions(MediaSupportTrace.SessionRead.FAILED)
             reportError("read sessions failed " + e.javaClass.getSimpleName())
             return null
         }
-        if (controllers == null || controllers.isEmpty()) return null
+        if (controllers.isNullOrEmpty()) {
+            if (trace) MediaSupportTrace.sessions(MediaSupportTrace.SessionRead.READ, yandexSeen = false)
+            return null
+        }
+
+        var yandexSeen = false
+        var yandexTitle = MediaSupportTrace.YandexTitle.UNKNOWN
+        fun observed(selected: Snapshot?, exhausted: Boolean) {
+            if (!trace) return
+            MediaSupportTrace.sessions(MediaSupportTrace.SessionRead.READ, controllers.size,
+                selected?.packageName, !selected?.title.isNullOrEmpty(), selected?.playing == true,
+                if (exhausted || yandexSeen) yandexSeen else null, yandexTitle)
+        }
 
         var fallback: AndroidMediaSessionClient.Snapshot? = null
         val universalCandidates: MutableList<AndroidMediaSessionClient.Snapshot?>? =
@@ -66,14 +86,21 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
                     !TextUtils.equals(packageName, controller.getPackageName())
             )
                 continue
+            val isYandex = trace && controller.packageName in YANDEX_PACKAGES
+            if (isYandex) yandexSeen = true
             val snapshot: AndroidMediaSessionClient.Snapshot? =
-                snapshot(controller, applyIgnore, allowStopped)
+                snapshot(controller, applyIgnore, allowStopped, if (isYandex) { hasTitle ->
+                    if (hasTitle) yandexTitle = MediaSupportTrace.YandexTitle.PRESENT
+                    else if (yandexTitle == MediaSupportTrace.YandexTitle.UNKNOWN)
+                        yandexTitle = MediaSupportTrace.YandexTitle.EMPTY
+                } else null)
             if (snapshot == null) continue
             if (applyUniversalSelection) {
                 universalCandidates!!.add(snapshot)
                 continue
             }
             if (snapshot.isPlaying()) {
+                observed(snapshot, false)
                 reportInfo(snapshot)
                 return snapshot
             }
@@ -90,9 +117,11 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
                 if (selectedIndex >= 0 && selectedIndex < universalCandidates!!.size)
                     universalCandidates.get(selectedIndex)
                 else null
+            observed(selected, true)
             reportInfo(selected)
             return selected
         }
+        observed(fallback, true)
         reportInfo(fallback)
         return fallback
     }
@@ -105,6 +134,7 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
         controller: MediaController?,
         applyIgnore: Boolean,
         allowStopped: Boolean,
+        observeTitle: ((Boolean) -> Unit)? = null,
     ): AndroidMediaSessionClient.Snapshot? {
         if (
             controller == null ||
@@ -130,6 +160,7 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
                 if (description == null || description.getTitle() == null) ""
                 else description.getTitle().toString(),
             )
+        observeTitle?.invoke(!title.isNullOrEmpty())
         val artist: String? =
             AndroidMediaSessionClient.first(
                 AndroidMediaSessionClient.text(metadata, MediaMetadata.METADATA_KEY_ARTIST),
@@ -222,6 +253,7 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
     }
 
     companion object {
+        private val YANDEX_PACKAGES = setOf("ru.yandex.music", "ru.yandex.radio")
         private var instance: AndroidMediaSessionClient? = null
 
         @JvmStatic

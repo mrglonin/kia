@@ -75,15 +75,29 @@ internal object SupportEvents {
         add("usb", "usb $status")
     }
 
+    // Callers project only known states and presence flags; raw logs and payloads never enter here.
+    fun detail(domain: String, event: String) {
+        if (domain !in setOf("media", "nav") || event.length !in 1..125 || event.any { it !in ' '..'~' }) return
+        add(domain, event)
+    }
+
     fun tx(label: String, command: Int, outcome: AdapterTxOutcome?) {
         if (outcome == null) return
         val domain = when {
-            label.startsWith("media ") && (command in 0x20..0x25 || command == 0x7a) -> "media"
+            command in 0x20..0x25 && (label.startsWith("media ") || label.startsWith("Текст ")) -> "media"
+            command == 0x7a && (label.startsWith("media ") || label.startsWith("Источник 0x7A ") ||
+                label == "Сброс media source 0x7A") -> "media"
             label.startsWith("nav ") && command in setOf(0x44, 0x45, 0x47, 0x48, 0x49, 0x4a) -> "nav"
             else -> return
         }
         val code = command.toString(16).uppercase(Locale.ROOT)
-        add(domain, "$domain tx cmd=0x$code outcome=${outcome.name}")
+        val active = when {
+            command != 0x48 -> ""
+            label == "nav active on" -> " active=on"
+            label == "nav active off" -> " active=off"
+            else -> ""
+        }
+        add(domain, "$domain tx cmd=0x$code outcome=${outcome.name}$active")
     }
 
     @Synchronized private fun add(domain: String, safeText: String) {

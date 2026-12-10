@@ -739,6 +739,7 @@ class NavigationFeature private constructor(context: Context) {
         discardRevokedMvite()
         if (session == null || session !== AdapterGateway.get(app).mviteRouteSession()) return
         val kind = message.kind!!
+        MviteSupportTrace.received(session, kind, message.active, state.active && state.source == MVITE_SOURCE)
         val event: Int =
             when (kind) {
                 kia.app.navigation.capture.MviteNavigationMessage.Kind.ROUTE_ACTIVE ->
@@ -748,8 +749,14 @@ class NavigationFeature private constructor(context: Context) {
                     NavigationSourcePolicy.EVENT_ROUTE_ACTIVE
                 else -> NavigationSourcePolicy.EVENT_PASSIVE
             }
-        if (event != NavigationSourcePolicy.EVENT_ROUTE_ACTIVE && state.active && state.source != MVITE_SOURCE) return
-        if (!acceptNavigationSource(NavigationSourcePolicy.SOURCE_MVITE, event, kind.name)) return
+        if (event != NavigationSourcePolicy.EVENT_ROUTE_ACTIVE && state.active && state.source != MVITE_SOURCE) {
+            MviteSupportTrace.skipped(session, otherSource = true)
+            return
+        }
+        if (!acceptNavigationSource(NavigationSourcePolicy.SOURCE_MVITE, event, kind.name)) {
+            MviteSupportTrace.skipped(session, otherSource = false)
+            return
+        }
         if (sender.mviteSession !== session) {
             sender.mviteSession = session
             handler.postDelayed(mviteSessionCheck, 750L)
@@ -758,7 +765,7 @@ class NavigationFeature private constructor(context: Context) {
         when (kind) {
             kia.app.navigation.capture.MviteNavigationMessage.Kind.ROUTE_ACTIVE ->
                 if (message.active) {
-                    activateMviteRoute(session)
+                    activateMviteRoute(session, maneuver = false)
                     touchYandexWatchdog(NavigationFeature.MVITE_SOURCE)
                 } else {
                     resetMviteRouteContext()
@@ -873,13 +880,15 @@ class NavigationFeature private constructor(context: Context) {
         }
     }
 
-    private fun activateMviteRoute(session: MviteRouteSession) {
+    private fun activateMviteRoute(session: MviteRouteSession, maneuver: Boolean) {
         if (state.active) return
+        MviteSupportTrace.routeOn(maneuver)
         setActive(true, MVITE_SOURCE)
         val gateway = AdapterGateway.get(app)
         for (metric in pendingMviteMetrics.take(session, SystemClock.elapsedRealtime())) {
             if (!state.active || state.finishReached || gateway.mviteRouteSession() !== session) return
             // A sample sent before activation cannot confirm that the new route has finished.
+            MviteSupportTrace.replay(metric.kind)
             applyMviteMetric(metric, allowFinish = false)
         }
     }
@@ -906,7 +915,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun applyMviteManeuver(message: MviteNavigationMessage, session: MviteRouteSession) {
-        if (!state.active && !NavigationFeature.isFinishManeuver(message.maneuver)) activateMviteRoute(session)
+        if (!state.active && !NavigationFeature.isFinishManeuver(message.maneuver)) activateMviteRoute(session, maneuver = true)
         if (!state.active) return
         mviteText.update(null, message.text.orEmpty())
         if (state.nextStreet != mviteText.afterRoad) {
@@ -1823,6 +1832,7 @@ class NavigationFeature private constructor(context: Context) {
                 AppLog.line(app, "Navigation finish hold ignores off: " + cleanSource)
                 return
             }
+            if (state.source == MVITE_SOURCE && wasActive) MviteSupportTrace.routeOff(cleanSource)
             sourceArbitrator.release(NavigationFeature.navigationSourceFamily(state.source))
             yandexWatchdogGeneration++
             cancelFinishHold()
@@ -2621,7 +2631,10 @@ class NavigationFeature private constructor(context: Context) {
     private fun forceInactive(source: String?, endedMvite: MviteRouteSession? = null) {
         val now: Long = System.currentTimeMillis()
         val cleanSource = NavigationFeature.clean(source)
-        if (NavigationFeature.MVITE_SOURCE.equals(state.source)) resetMviteRouteContext()
+        if (NavigationFeature.MVITE_SOURCE.equals(state.source)) {
+            if (state.active) MviteSupportTrace.routeOff(cleanSource)
+            resetMviteRouteContext()
+        }
         if (NavigationFeature.yandexContextHardReset(cleanSource)) {
             lastYandexCurrentSpeedAt = 0L
         }

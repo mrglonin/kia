@@ -32,6 +32,32 @@ class SupportReportTest {
         assertEquals(11, report.length())
     }
 
+    @Test fun cc4CommandsAndNavStateKeepOutcomesWithoutCopyingPayload() {
+        SupportEvents.tx("Текст 0x22 track: PRIVATE", 0x22, AdapterTxOutcome.WRITTEN)
+        SupportEvents.tx("Источник 0x7A PRIVATE", 0x7a, AdapterTxOutcome.BLOCKED)
+        SupportEvents.tx("nav active off", 0x48, AdapterTxOutcome.WRITTEN)
+        SupportEvents.tx("nav active on", 0x48, AdapterTxOutcome.BLOCKED)
+        val events = draft().getJSONArray("events").toString()
+        assertTrue(events.contains("media tx cmd=0x22 outcome=WRITTEN"))
+        assertTrue(events.contains("media tx cmd=0x7A outcome=BLOCKED"))
+        assertTrue(events.contains("nav tx cmd=0x48 outcome=WRITTEN active=off"))
+        assertTrue(events.contains("nav tx cmd=0x48 outcome=BLOCKED active=on"))
+        assertFalse(events.contains("PRIVATE"))
+    }
+
+    @Test fun snapshotSurvivesFullHistoryWithinServerV1Contract() {
+        repeat(160) { SupportEvents.tx("media source", 0x7a, AdapterTxOutcome.WRITTEN) }
+        val report = SupportReport.assemble("media", id, data, "23.46 (400)", 33, false, false,
+            listOf("android model=CC4 Pro", "media title=present", "invalid\nfield"))
+        val events = report.getJSONArray("events")
+        assertEquals(1, report.getInt("schema"))
+        assertEquals(11, report.length())
+        assertEquals(150, events.length())
+        assertEquals("android model=CC4 Pro", events.getString(148))
+        assertEquals("media title=present", events.getString(149))
+        assertFalse(events.toString().contains("invalid"))
+    }
+
     @Test fun boundsAndUnknownHardwareUseWireContract() {
         repeat(160) { SupportEvents.tx("media source", 0x7a, AdapterTxOutcome.WRITTEN) }
         val offline = draft("media", data.copy(usbConnected = false))

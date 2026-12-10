@@ -3,6 +3,7 @@ package kia.app.diagnostics
 import android.content.Context
 import android.os.Build
 import kia.app.core.StateStore
+import kia.app.navigation.domain.MviteSupportTrace
 import kia.app.protocol.adapter.AdapterGateway
 import kia.app.protocol.adapter.AdapterSessionInfo
 import org.json.JSONArray
@@ -21,17 +22,25 @@ object SupportReport {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         val name = info.versionName?.takeIf { version.matches(it) } ?: "unknown"
         val appVersion = "$name (${info.longVersionCode})"
+        val snapshot = buildList {
+            addAll(AndroidSupportSnapshot.events(context))
+            if (topic == "media" || topic == "general") addAll(MediaSupportTrace.snapshot())
+            if (topic == "nav" || topic == "general") addAll(MviteSupportTrace.snapshot())
+        }
         return assemble(topic, id, AdapterGateway.currentSessionInfo(), appVersion, Build.VERSION.SDK_INT,
-            StateStore.media().playing, StateStore.navigation().active)
+            StateStore.media().playing, StateStore.navigation().active, snapshot)
     }
 
     internal fun assemble(topic: String, id: String, adapter: AdapterSessionInfo, appVersion: String,
-                          api: Int, playing: Boolean, navActive: Boolean): JSONObject {
+                          api: Int, playing: Boolean, navActive: Boolean, snapshot: List<String> = emptyList()): JSONObject {
         require(topic in topics && uuidV4.matches(id)) { "Некорректная тема или номер отчёта" }
         val uid = adapter.uid?.takeIf { adapter.usbConnected && uidFormat.matches(it) }
         val firmware = adapter.firmware?.takeIf { adapter.usbConnected && firmwareFormat.matches(it) }
         val events = JSONArray()
-        for (line in SupportEvents.snapshot(topic)) if (line.length <= 150) events.put(line)
+        // Keep the manual snapshot even when a noisy adapter has filled the event history.
+        val facts = snapshot.filter { it.length in 1..150 && it.none(Char::isISOControl) }.take(40)
+        for (line in SupportEvents.snapshot(topic).takeLast(150 - facts.size)) events.put(line)
+        for (line in facts) events.put(line)
         val report = JSONObject()
             .put("schema", 1).put("id", id).put("topic", topic)
             .put("adapter_uid", uid ?: JSONObject.NULL).put("firmware", firmware ?: JSONObject.NULL)

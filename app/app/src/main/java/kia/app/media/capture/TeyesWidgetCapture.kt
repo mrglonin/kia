@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
 import java.util.Locale
+import kia.app.diagnostics.MediaSupportTrace
 import kia.app.media.domain.MediaFeature
 import kia.app.media.domain.RadioStationStore
 
@@ -148,7 +149,10 @@ internal class TeyesWidgetCapture(context: Context) {
                     if (reportAndroidMediaSession(appMedia)) return true
                 }
                 if (reportConcreteSourceIfCurrent()) return true
-                if (!best.isYandexMusic() || !best.hasText()) return false
+                if (!best.isYandexMusic() || !best.hasText()) {
+                    MediaSupportTrace.selected(MediaSupportTrace.Selection.NO_CANDIDATE)
+                    return false
+                }
             }
             val displayTimeMs: Long =
                 TeyesWidgetCapture.remainingMs(best.positionMs, best.totalDurationMs)
@@ -167,22 +171,34 @@ internal class TeyesWidgetCapture(context: Context) {
             }
             return true
         } catch (e: Exception) {
+            MediaSupportTrace.selected(MediaSupportTrace.Selection.READ_ERROR)
             return false
         }
     }
 
-    private fun readWidget(): WidgetState? = try {
-        app.contentResolver.query(TeyesWidgetCapture.PROGRESS_URI!!, null, null, null, null)?.use { cursor ->
-            if (!cursor.moveToFirst()) return@use null
-            var best: WidgetState? = null
-            do {
-                val state = read(cursor)
-                if (state != null && !TextUtils.isEmpty(state.source)) best = state
-            } while (cursor.moveToNext())
+    private fun readWidget(): WidgetState? {
+        return try {
+            val cursor = app.contentResolver.query(TeyesWidgetCapture.PROGRESS_URI!!, null, null, null, null)
+            if (cursor == null) {
+                MediaSupportTrace.widget(MediaSupportTrace.WidgetRead.NO_CURSOR)
+                return null
+            }
+            val best = cursor.use {
+                if (!it.moveToFirst()) return@use null
+                var best: WidgetState? = null
+                do {
+                    val state = read(it)
+                    if (state != null && !TextUtils.isEmpty(state.source)) best = state
+                } while (it.moveToNext())
+                best
+            }
+            if (best == null) MediaSupportTrace.widget(MediaSupportTrace.WidgetRead.NO_USABLE_ROW)
+            else MediaSupportTrace.widget(MediaSupportTrace.WidgetRead.ROW, best.isYandexMusic(), !best.title.isNullOrEmpty())
             best
+        } catch (_: Exception) {
+            MediaSupportTrace.widget(MediaSupportTrace.WidgetRead.FAILED)
+            null
         }
-    } catch (_: Exception) {
-        null
     }
 
     private fun reportFallback(): Boolean {

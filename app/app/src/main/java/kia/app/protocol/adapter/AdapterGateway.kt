@@ -173,8 +173,10 @@ class AdapterGateway private constructor(context: Context) {
     }
 
     internal fun clearMviteNavigation(session: MviteRouteSession) {
-        if (!exclusiveUpdateMode && session.usbEpoch > 0L)
+        val outcome = if (!exclusiveUpdateMode && session.usbEpoch > 0L)
             transport.writeQuietIfConnected(AdapterProtocol.navOn(false)!!, session.usbEpoch)
+        else AdapterTxOutcome.BLOCKED
+        SupportEvents.tx("nav active off", AdapterProtocol.CMD_NAV_ON, outcome)
     }
 
     @Synchronized

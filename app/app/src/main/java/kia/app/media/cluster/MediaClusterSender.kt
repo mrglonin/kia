@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
 import java.util.Locale
+import kia.app.diagnostics.MediaSupportTrace
 import kia.app.core.StateStore
 import kia.app.core.model.CallState
 import kia.app.core.model.MediaState
@@ -52,6 +53,7 @@ class MediaClusterSender(context: Context) {
         val gateway = AdapterGateway.get(app)
         val epoch = if (profile == AppSettings.MEDIA_PROFILE_TEYES) {
             val readyEpoch = gateway.readyConnectionEpoch()
+            MediaSupportTrace.usbReady(readyEpoch > 0L)
             if (readyEpoch <= 0L) return
             if (readyEpoch != teyesTransportEpoch) {
                 clearMediaTx()

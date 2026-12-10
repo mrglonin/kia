@@ -44,6 +44,8 @@
         <package android:name="com.teyes.adas" />
         <package android:name="com.teyes.assistant" />
         <package android:name="ru.yandex.yandexnavi" />
+        <package android:name="ru.yandex.music" />
+        <package android:name="ru.yandex.radio" />
         <package android:name="ru.dublgis.dgismobile" />
         <package android:name="ru.dublgis.dgismobile4preview" />
         <provider android:authorities="ru.yandex.yandexnavi.kia.bridge" />
