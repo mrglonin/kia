@@ -29,5 +29,35 @@
     "download_url": "",
     "sha256": "",
     "size": 0
-  }
+  },
+  "private": [
+    {
+      "adapter": "ce5fbd6da7f80ed485d99c4116c1133277f5a8a0eb9b73a1b8e769ca1cbe2af7",
+      "app": {
+        "version_name": "23.52-sunroof",
+        "version_code": 406,
+        "asset_name": "Kia_CANBUS_406.apk",
+        "release_notes": "Тестовая сборка только для вашего адаптера.",
+        "download_url": "https://github.com/mrglonin/kia/releases/download/kia-test-406/Kia_CANBUS_406.apk",
+        "sha256": "d9da8c647ea83ab8a8aef721e5704f0f259783b3f12b567f15a0d2ed046581ff",
+        "size": 9026668
+      },
+      "ynk": {
+        "name": "YNK Навигатор",
+        "version": "1.2.13",
+        "version_code": 800010213,
+        "package": "ru.yandex.yandexnavi",
+        "abi": "arm64-v8a",
+        "apk_dir": "updates/yandex",
+        "files": [
+          {
+            "name": "YNK_v1.2.13.apk",
+            "download_url": "https://github.com/mrglonin/kia/releases/download/kia-test-406/YNK_v1.2.13.apk",
+            "sha256": "926d62ea75ee8aa3f699fb547528d9fa18caf0b44ec8d2672cab8a83330d1499",
+            "size": 166230983
+          }
+        ]
+      }
+    }
+  ]
 }
