@@ -4,15 +4,15 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import kia.app.navigation.capture.DirectMviteIngress
-import kia.app.navigation.capture.MviteNavigationMessage
+import kia.app.navigation.capture.DirectNavIngress
+import kia.app.navigation.capture.DirectNavProfile
+import kia.app.navigation.capture.MviteDecoder
 
 /** Component name is a public contract. mVite sends a package-targeted broadcast with a "payload" extra. */
 class NaviReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != MviteNavigationMessage.ACTION ||
+        if (intent.action != MviteDecoder.ACTION ||
             (intent.component != ComponentName(context, javaClass) && intent.`package` != context.packageName)) return
-        if (kia.app.core.settings.AppSettings.ynkProfile(context)) return
-        DirectMviteIngress.accept(context) { intent.getStringExtra("payload") }
+        DirectNavIngress.accept(context, DirectNavProfile.MVITE) { intent.getStringExtra("payload") }
     }
 }

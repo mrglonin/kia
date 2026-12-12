@@ -773,7 +773,7 @@ class NavigatorUpdateController(context: Context) {
 
     companion object {
         private const val RAW_ROOT: String = "https://raw.githubusercontent.com/mrglonin/kia/main/"
-        private const val DEFAULT_PACKAGE: String = "ru.yandex.yandexnavi"
+        private const val DEFAULT_PACKAGE: String = NavigatorPackage.NAME
         private val EXEC: ExecutorService? = Executors.newSingleThreadExecutor()
         private val CHECK_BUSY: AtomicBoolean = AtomicBoolean()
         private const val INSTALL_REQUEST: Int = 29032

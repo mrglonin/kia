@@ -1,8 +1,7 @@
 package kia.app.update.mvite
 
-import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
-import java.security.MessageDigest
+import kia.app.update.NavigatorPackage
 
 internal enum class MviteNavigatorInstallation {
     MISSING, VERIFIED, OTHER, UNKNOWN;
@@ -14,7 +13,7 @@ internal enum class MviteNavigatorInstallation {
                 MviteNavigatorCatalog.NAV_PACKAGE,
                 PackageManager.GET_SIGNING_CERTIFICATES,
             )
-            fromSigner(currentNavigatorSigner(info))
+            fromSigner(NavigatorPackage.signer(info))
         } catch (_: PackageManager.NameNotFoundException) {
             MISSING
         } catch (_: Exception) {
@@ -27,9 +26,4 @@ internal enum class MviteNavigatorInstallation {
             else -> OTHER
         }
     }
-}
-
-internal fun currentNavigatorSigner(info: PackageInfo): String? {
-    val cert = info.signingInfo?.apkContentsSigners?.singleOrNull()?.toByteArray() ?: return null
-    return MviteNavigatorDownload.hex(MessageDigest.getInstance("SHA-256").digest(cert))
 }

@@ -123,7 +123,7 @@ object StateStore {
     fun setNavigation(context: Context?, value: NavigationState?) {
         var next: NavigationState = if (value == null) NavigationState.empty() else value
         val switchingTrust = navigation.source != next.source &&
-            (navigation.source == NavigationState.MVITE_SOURCE || next.source == NavigationState.MVITE_SOURCE)
+            (navigation.source == NavigationState.DIRECT_SOURCE || next.source == NavigationState.DIRECT_SOURCE)
         if (switchingTrust) next = next.withClusterTxText("", next.updatedAt)
         if (
             !switchingTrust && StateStore.navigation != null &&
@@ -192,11 +192,12 @@ object StateStore {
             StateStore.navigation = NavigationState.empty()
             return
         }
-        // Recreating the UI or service must preserve mVite navigation already in memory.
-        if (navigation.source == NavigationState.MVITE_SOURCE) return
+        // Recreating the UI or service must preserve direct navigation already in memory.
+        if (navigation.source == NavigationState.DIRECT_SOURCE) return
         val p = context.getSharedPreferences(StateStore.PREFS, Context.MODE_PRIVATE)
-        // A saved mVite route has no matching session in this process.
-        if (p.getString(StateStore.NAV_PREFIX + "source", "") == NavigationState.MVITE_SOURCE) {
+        // Direct routes belong to a process-local session, including snapshots saved by Kia ≤ 411.
+        val savedSource = p.getString(StateStore.NAV_PREFIX + "source", "")
+        if (savedSource == NavigationState.DIRECT_SOURCE || savedSource == NavigationState.LEGACY_MVITE_SOURCE) {
             persistNavigation(context, navigation)
             return
         }

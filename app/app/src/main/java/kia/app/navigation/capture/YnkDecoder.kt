@@ -23,7 +23,7 @@ internal data class YnkLight(val meters: Int, val color: String, val seconds: In
 /** Дорожное событие впереди с коротким названием для приборки. */
 internal data class YnkRoadEvent(val label: String, val meters: Int)
 
-/** То, чего нет в формате mVite: состояние маршрута, точка финиша, положение машины, текущая улица. */
+/** Дополнительные события YNK, включая точку финиша, положение машины и текущую улицу. */
 internal data class YnkUpdate(
     val routeState: YnkRouteState? = null,
     val finishLat: Double = Double.NaN,
@@ -51,8 +51,8 @@ internal data class YnkUpdate(
     val hasPosition get() = !lat.isNaN() && !lon.isNaN()
 }
 
-/** Переводит события YNK в общий вид. Остальные события разбирает [MviteDecoder]: их формат совпадает. */
-internal object YnkDecoder {
+/** Декодирует расширенные события YNK, базовые обрабатывает [DirectNavDecoder]. */
+internal object YnkDecoder : NavigationEventDecoder {
     /** Знак полос относится к манёвру, если стоит не дальше этого расстояния до него. */
     private const val LANE_TO_MANEUVER_METERS = 200
     private val LEFT = setOf("left", "left_sharp", "left_slight")
@@ -77,10 +77,10 @@ internal object YnkDecoder {
         "CROSS_ROAD_DANGER" to "Опасный перекрёсток", "DANGER" to "Опасно", "TRAFFIC_ALERT" to "Внимание",
     )
 
-    fun read(payload: String): DirectNavigationUpdate? {
+    override fun read(payload: String): DirectNavigationUpdate? {
         val json = try { JSONObject(payload) } catch (_: JSONException) { return null }
         val event = json.optString("event")
-        if (event !in OWN) return MviteNavigationMessage.parse(payload)?.let { MviteDecoder.describe(it) }
+        if (event !in OWN) return DirectNavDecoder.read(payload)
         return when (event) {
             "RouteState" -> {
                 val state = YnkRouteState.of(json.optString("value")) ?: return null
@@ -126,7 +126,7 @@ internal object YnkDecoder {
     }
 
     private fun text(json: JSONObject, key: String): String? =
-        MviteNavigationMessage.roadText(json.opt(key)).ifEmpty { null }
+        DirectNavigationMessage.roadText(json.opt(key)).ifEmpty { null }
 
     /**
      * Серая дорога перекрёстка — все направления со знака полос, как в моде 7.10.

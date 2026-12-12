@@ -1138,7 +1138,10 @@ private constructor(
     }
 
     companion object {
-        const val MVITE_SOURCE = "yandex_mvite"
+        // The Yandex family marker keeps shared watchdog, speed and lane logic active for both profiles.
+        const val DIRECT_SOURCE = "yandex_direct"
+        // Recognise stale session-only state from releases up to 411 during restore.
+        const val LEGACY_MVITE_SOURCE = "yandex_mvite"
         private val DISTANCE_TOKEN: Pattern? =
             Pattern.compile(
                 "[-+]?\\d+(?:[\\.,]\\d+)?\\s*(?:км|km|м|m)",

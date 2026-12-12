@@ -4,8 +4,8 @@ import kia.app.protocol.adapter.AdapterTxOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class MviteRouteWritesTest {
-    @Test fun confirmedMviteKeepsDistanceTimeAndTextRetryableAfterRefusedWrite() {
+class DirectRouteWritesTest {
+    @Test fun confirmedDirectKeepsDistanceTimeAndTextRetryableAfterRefusedWrite() {
         for (value in listOf("4.5 km", "14:50", "street")) {
             var sent = ""
             var attempts = 0

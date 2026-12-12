@@ -64,7 +64,7 @@ object SettingsTransfer {
             "nav_tbt",
             "nav_finish_direction",
             "nav_finish_compass_auto",
-            "nav_ynk_profile",
+            AppSettings.KEY_NAV_YNK_PROFILE,
             "nav_overspeed_text",
             "nav_ynk_light_text",
             "nav_ynk_event_text",
@@ -96,7 +96,7 @@ object SettingsTransfer {
             "nav_ynk_text_interval_seconds",
             "nav_text_mode",
             "nav_maneuver_text_seconds",
-            "nav_source_mode",
+            AppSettings.KEY_NAV_SOURCE_MODE,
             "nav_eta_time_mode",
             "nav_micro_hold_seconds",
             "nav_micro_max_distance_meters",
@@ -375,6 +375,10 @@ object SettingsTransfer {
                     val editor = prefs!!.edit()
                     val values = file.value!!
                     SettingsTransfer.putValues(editor!!, values)
+                    // До YNK значение 3 всегда означало mVite. Импорт поверх YNK не должен наследовать его флаг.
+                    if (file.key == PREFS_APP && values[AppSettings.KEY_NAV_SOURCE_MODE] == AppSettings.NAV_SOURCE_DIRECT &&
+                        AppSettings.KEY_NAV_YNK_PROFILE !in values
+                    ) editor.putBoolean(AppSettings.KEY_NAV_YNK_PROFILE, false)
                     if (file.key == PREFS_APP &&
                         (AppSettings.KEY_EXPERT_MODE in values || AppSettings.KEY_ADAS_ENABLED in values)
                     ) {

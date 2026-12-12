@@ -8,7 +8,7 @@ class AndroidSupportSnapshotTest {
     @Test fun collectsOnlyPackagesForSelectedProfiles() {
         assertEquals(listOf("ru.yandex.music", "ru.yandex.radio", "com.teyes.music.widget", "com.spd.media",
             "com.spd.home", "ru.yandex.yandexnavi"),
-            AndroidSupportSnapshot.packages(AppSettings.MEDIA_PROFILE_TEYES, AppSettings.NAV_SOURCE_MVITE))
+            AndroidSupportSnapshot.packages(AppSettings.MEDIA_PROFILE_TEYES, AppSettings.NAV_SOURCE_DIRECT))
         assertEquals(listOf("ru.dublgis.dgismobile", "ru.dublgis.dgismobile4preview"),
             AndroidSupportSnapshot.packages(AppSettings.MEDIA_PROFILE_OFF, AppSettings.NAV_SOURCE_2GIS))
         assertFalse(AndroidSupportSnapshot.packages(AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID, null)

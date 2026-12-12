@@ -2,13 +2,13 @@ package kia.app.navigation.domain
 
 import kia.app.navigation.capture.DirectNavigationUpdate
 import kia.app.navigation.capture.DirectRoadHint
-import kia.app.protocol.adapter.MviteRouteSession
+import kia.app.protocol.adapter.DirectRouteSession
 import org.junit.Assert.*
 import org.junit.Test
 
-class MvitePendingRoadTest {
-    private val queue = MvitePendingRoad()
-    private val adapter = MviteRouteSession(1)
+class DirectPendingRoadTest {
+    private val queue = DirectPendingRoad()
+    private val adapter = DirectRouteSession(1, ynkProfile = true)
     private val lanes = DirectNavigationUpdate("Полосы", "Прямо, направо",
         road = DirectRoadHint(true, false, true, 150), replaceRoad = true)
 
@@ -28,7 +28,7 @@ class MvitePendingRoadTest {
         queue.update(adapter, DirectNavigationUpdate("Полосы", "нет", replaceRoad = true), 6_001)
         assertNull(queue.take(adapter, 150f, 6_002) { true })
         queue.update(adapter, lanes, 6_003)
-        assertNull(queue.take(MviteRouteSession(2), 150f, 6_004) { true })
+        assertNull(queue.take(DirectRouteSession(2, ynkProfile = true), 150f, 6_004) { true })
         queue.update(adapter, lanes, 6_005)
         queue.clear() // Explicit route end or source reset.
         assertNull(queue.take(adapter, 150f, 6_006) { true })

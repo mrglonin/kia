@@ -67,7 +67,7 @@ class TpmsDashboardView(context: Context?) : View(context) {
         navigation = if (value == null) NavigationState.empty() else value
         if (roadLimit !== limit) {
             roadLimit = limit
-            if (limit?.source != NavigationSourcePolicy.SOURCE_MVITE || speedLimitKmh() != describedSpeedLimit) {
+            if (limit?.source != NavigationSourcePolicy.SOURCE_DIRECT || speedLimitKmh() != describedSpeedLimit) {
                 updateAccessibilitySummary()
             }
         }
@@ -133,7 +133,7 @@ class TpmsDashboardView(context: Context?) : View(context) {
         if (state == null || state.known == null || state.wheelUpdatedAt == null) return
         val signRemaining: Long = roadLimit!!.remainingMs(SystemClock.elapsedRealtime())
         // A draw at the deadline can cancel the callback that would clear the spoken sign.
-        if (signRemaining == 0L && describedSpeedLimit > 0 && roadLimit!!.source == NavigationSourcePolicy.SOURCE_MVITE) {
+        if (signRemaining == 0L && describedSpeedLimit > 0 && roadLimit!!.source == NavigationSourcePolicy.SOURCE_DIRECT) {
             updateAccessibilitySummary()
         }
         var nextDelay: Long = if (signRemaining > 0L) signRemaining else Long.MAX_VALUE

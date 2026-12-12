@@ -15,8 +15,8 @@ class AdapterGateway private constructor(context: Context) {
     private val transport: UsbTransport
     private val router: FrameRouter
     private val infoDiscovery: AdapterInfoDiscoveryPolicy = AdapterInfoDiscoveryPolicy()
-    private val mviteReconnect = MviteReconnectHandoff()
-    private var mviteSession: MviteRouteSession? = null
+    private val directReconnect = DirectReconnectHandoff()
+    private var directSession: DirectRouteSession? = null
     @kotlin.concurrent.Volatile private var exclusiveUpdateMode: Boolean = false
 
     init {
@@ -80,7 +80,7 @@ class AdapterGateway private constructor(context: Context) {
         val precedingOrigin = transport.watchdogOriginEpoch
         val uid = infoDiscovery.snapshot(observed.epoch).uid
         if (!transport.reconnectIfReceiveStateUnchanged(reason, observed)) return false
-        mviteReconnect.watchdogReopened(mviteSession, observed.epoch, precedingOrigin, uid, SystemClock.elapsedRealtime())
+        directReconnect.watchdogReopened(directSession, observed.epoch, precedingOrigin, uid, SystemClock.elapsedRealtime())
         return true
     }
 
@@ -141,7 +141,7 @@ class AdapterGateway private constructor(context: Context) {
     fun beginExclusiveUpdate() {
         synchronized(this) {
             exclusiveUpdateMode = true
-            resetMviteRouteSession()
+            resetDirectRouteSession()
         }
         StateStore.updateUpdates(app) { current -> requireNotNull(current).withExclusiveUsbMode(true) }
         AppLog.line(app, "Adapter: exclusive firmware update mode on")
@@ -167,37 +167,41 @@ class AdapterGateway private constructor(context: Context) {
         requestAdapterInfo(true)
     }
 
-    /** The current mVite route. Works with or without an adapter; a new USB connection starts a new route. */
+    /** The current direct navigation session. Works with or without an adapter; a new USB connection starts a new route. */
     @Synchronized
-    fun mviteRouteSession(): MviteRouteSession? {
-        if (exclusiveUpdateMode || !mviteSelected()) return null
+    fun directRouteSession(): DirectRouteSession? {
+        if (exclusiveUpdateMode || !directSelected()) return null
         val epoch = transport.readyEpoch().coerceAtLeast(0L)
-        mviteSession?.let { if (it.usbEpoch == epoch) return it }
-        return MviteRouteSession(epoch).also { mviteSession = it }
+        val ynk = AppSettings.ynkProfile(app!!)
+        directSession?.let {
+            if (it.matches(epoch, ynk)) return it
+            if (it.ynkProfile != ynk) directReconnect.clear()
+        }
+        return DirectRouteSession(epoch, ynk).also { directSession = it }
     }
 
     @Synchronized
-    internal fun mviteReconnectStatus(previous: MviteRouteSession, candidate: MviteRouteSession? = mviteRouteSession()): MviteReconnectStatus {
-        if (exclusiveUpdateMode || !mviteSelected()) {
-            mviteReconnect.clear()
-            return MviteReconnectStatus.NONE
+    internal fun directReconnectStatus(previous: DirectRouteSession, candidate: DirectRouteSession? = directRouteSession()): DirectReconnectStatus {
+        if (exclusiveUpdateMode || !directSelected()) {
+            directReconnect.clear()
+            return DirectReconnectStatus.NONE
         }
         return synchronized(transport) {
             val ready = transport.readyEpoch()
-            mviteReconnect.status(previous, transport.watchdogOriginEpoch, ready,
-                infoDiscovery.snapshot(ready).uid, candidate === mviteSession && candidate?.usbEpoch == ready,
+            directReconnect.status(previous, transport.watchdogOriginEpoch, ready,
+                infoDiscovery.snapshot(ready).uid, candidate === directSession && candidate?.usbEpoch == ready,
                 SystemClock.elapsedRealtime())
         }
     }
 
     /** Writes only to the USB connection the route started on and never queues for a later one. */
-    internal fun sendMviteNavigation(command: AdapterCommand, session: MviteRouteSession): AdapterTxOutcome? {
+    internal fun sendDirectNavigation(command: AdapterCommand, session: DirectRouteSession): AdapterTxOutcome? {
         val frame = command.frame ?: return AdapterTxOutcome.BLOCKED
-        return (if (session !== mviteRouteSession() || session.usbEpoch <= 0L) AdapterTxOutcome.BLOCKED
+        return (if (session !== directRouteSession() || session.usbEpoch <= 0L) AdapterTxOutcome.BLOCKED
             else transport.writeQuietIfConnected(frame, session.usbEpoch)).also { supportTx(command, it) }
     }
 
-    internal fun clearMviteNavigation(session: MviteRouteSession) {
+    internal fun clearDirectNavigation(session: DirectRouteSession) {
         val outcome = if (!exclusiveUpdateMode && session.usbEpoch > 0L)
             transport.writeQuietIfConnected(AdapterProtocol.navOn(false)!!, session.usbEpoch)
         else AdapterTxOutcome.BLOCKED
@@ -205,13 +209,13 @@ class AdapterGateway private constructor(context: Context) {
     }
 
     @Synchronized
-    fun resetMviteRouteSession() {
-        mviteReconnect.clear()
-        mviteSession = null
+    fun resetDirectRouteSession() {
+        directReconnect.clear()
+        directSession = null
     }
 
-    private fun mviteSelected(): Boolean =
-        AppSettings.navSourceMode(app!!) == AppSettings.NAV_SOURCE_MVITE && AppSettings.navigationEnabled(app)
+    private fun directSelected(): Boolean =
+        AppSettings.navSourceMode(app!!) == AppSettings.NAV_SOURCE_DIRECT && AppSettings.navigationEnabled(app)
 
     /** Read-only probe for an unusually quiet adapter. Never queues or opens another port. */
     @Synchronized

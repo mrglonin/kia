@@ -15,13 +15,60 @@ import org.junit.Test;
 
 public final class AppSettingsNavigationValuesTest {
     @Test
+    public void switchingDirectProfilesKeepsModeAndRestoresPerProfileOptions() throws Exception {
+        Context context = new AppSettingsMediaSessionPreferencesTest.TestContext();
+        SharedPreferences prefs = context.getSharedPreferences("Kia", Context.MODE_PRIVATE);
+        AppSettings.applyDefaults(context);
+        // New installs and the historic Yandex value both start as YNK.
+        assertTrue(AppSettings.ynkProfile(context));
+        AppSettings.setNavOutputMode(context, NavigationOutputMode.FINISH_DIRECTION);
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_DIRECT, false);
+        assertEquals("mVite", AppSettings.navSourceLabel(context));
+        assertTrue(AppSettings.mviteProfile(context));
+        assertFalse(AppSettings.ynkProfile(context));
+        assertFalse(AppSettings.navFinishDirectionAvailable(context));
+        AppSettings.setNavOutputMode(context, NavigationOutputMode.TBT);
+
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_DIRECT, true);
+        assertEquals("YNK", AppSettings.navSourceLabel(context));
+        assertFalse(AppSettings.mviteProfile(context));
+        assertTrue(AppSettings.ynkProfile(context));
+        assertEquals(3, prefs.getInt("nav_source_mode", -1));
+        assertTrue(prefs.getBoolean("nav_ynk_profile", false));
+        assertEquals(NavigationOutputMode.FINISH_DIRECTION, AppSettings.navOutputMode(context));
+        JSONObject exported = new JSONObject(SettingsTransfer.exportJson(context))
+                .getJSONObject("preferences").getJSONObject("Kia");
+        assertEquals(3, exported.getInt("nav_source_mode"));
+        assertTrue(exported.getBoolean("nav_ynk_profile"));
+
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_DIRECT, false);
+        assertEquals(NavigationOutputMode.TBT, AppSettings.navOutputMode(context));
+        assertFalse(prefs.getBoolean("nav_ynk_profile", true));
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_2GIS, false);
+        assertFalse(AppSettings.ynkProfile(context));
+        assertFalse(AppSettings.mviteProfile(context));
+        assertEquals("2GIS", AppSettings.navSourceLabel(context));
+    }
+
+    @Test
+    public void saved411YnkProfileKeepsItsSelectionOnImport() {
+        Context context = new AppSettingsMediaSessionPreferencesTest.TestContext();
+        Map<String, ?> saved = Map.of("nav_source_mode", 3, "nav_ynk_profile", true);
+        SettingsTransfer.applyValidated(context, SettingsTransfer.validatePreferenceMaps(
+                Collections.singletonMap("Kia", saved), 55));
+        assertEquals("YNK", AppSettings.navSourceLabel(context));
+        assertFalse(AppSettings.mviteProfile(context));
+        assertTrue(AppSettings.navFinishDirectionAvailable(context));
+    }
+
+    @Test
     public void mviteHidesFinishModesAndKeepsOutputChoiceForOtherSources() {
         Context context = new AppSettingsMediaSessionPreferencesTest.TestContext();
         AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_YANDEX);
         AppSettings.setNavOutputMode(context, NavigationOutputMode.FINISH_DIRECTION);
         AppSettings.setNavFinishCompassAuto(context, true);
 
-        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_MVITE);
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_DIRECT);
         assertFalse(AppSettings.navFinishDirectionAvailable(context));
         assertEquals(NavigationOutputMode.NORMAL, AppSettings.navOutputMode(context));
         assertFalse(AppSettings.navFinishCompassAuto(context));
@@ -36,7 +83,7 @@ public final class AppSettingsNavigationValuesTest {
         assertEquals(NavigationOutputMode.FINISH_DIRECTION, AppSettings.navOutputMode(context));
         assertTrue(AppSettings.navFinishCompassAuto(context));
 
-        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_MVITE);
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_DIRECT);
         assertEquals(NavigationOutputMode.TBT, AppSettings.navOutputMode(context));
     }
 
@@ -45,12 +92,12 @@ public final class AppSettingsNavigationValuesTest {
         Context context = new AppSettingsMediaSessionPreferencesTest.TestContext();
         assertTrue("новая установка", AppSettings.ynkProfile(context));
         AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_YANDEX);
-        assertEquals(AppSettings.NAV_SOURCE_MVITE, AppSettings.navSourceMode(context));
+        assertEquals(AppSettings.NAV_SOURCE_DIRECT, AppSettings.navSourceMode(context));
         assertTrue(AppSettings.ynkProfile(context));
         assertFalse(AppSettings.mviteProfile(context));
         assertEquals("YNK", AppSettings.navSourceLabel(context));
 
-        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_MVITE);
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_DIRECT);
         assertTrue(AppSettings.mviteProfile(context));
         AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_2GIS);
         assertFalse(AppSettings.ynkProfile(context));
@@ -64,13 +111,17 @@ public final class AppSettingsNavigationValuesTest {
     @Test
     public void importingMviteWithSavedFinishModesKeepsTheirPreferenceButDisablesTheirEffect() {
         Context context = new AppSettingsMediaSessionPreferencesTest.TestContext();
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_DIRECT, true);
+        assertTrue(AppSettings.ynkProfile(context));
         Map<String, ?> saved = Map.of(
-                "nav_source_mode", AppSettings.NAV_SOURCE_MVITE,
+                "nav_source_mode", 3,
                 "nav_output_mode", NavigationOutputMode.FINISH_DIRECTION,
                 "nav_mvite_output_mode", NavigationOutputMode.FINISH_DIRECTION,
                 "nav_finish_compass_auto", true);
         SettingsTransfer.applyValidated(context, SettingsTransfer.validatePreferenceMaps(
                 Collections.singletonMap("Kia", saved), 55));
+        assertTrue(AppSettings.mviteProfile(context));
+        assertFalse(AppSettings.ynkProfile(context));
         assertEquals(NavigationOutputMode.NORMAL, AppSettings.navOutputMode(context));
         assertFalse(AppSettings.navFinishCompassAuto(context));
 

@@ -4827,7 +4827,7 @@ class MainActivity : Activity() {
             "Выберите источник подсказок. Нажмите mVite, чтобы открыть его настройки.",
             ynkSourceAction(),
             navSourceAction(AppSettings.NAV_SOURCE_2GIS, "2GIS", "только dashboard 2GIS"),
-            navSourceAction(AppSettings.NAV_SOURCE_MVITE, "mVite", "прямой приём от Навигатора"),
+            navSourceAction(AppSettings.NAV_SOURCE_DIRECT, "mVite", "прямой приём от Навигатора"),
         )
         root.addView(navigationOptionsPanel())
 
@@ -5045,7 +5045,7 @@ class MainActivity : Activity() {
     private fun navigationSourceOutputHint(): String {
         val mode: Int = AppSettings.navSourceMode(this)
         if (mode == AppSettings.NAV_SOURCE_2GIS) return "только 2GIS"
-        if (mode == AppSettings.NAV_SOURCE_MVITE) return if (AppSettings.ynkProfile(this)) "только YNK" else "только MVite"
+        if (mode == AppSettings.NAV_SOURCE_DIRECT) return if (AppSettings.ynkProfile(this)) "только YNK" else "только mVite"
         return "Yandex и 2GIS"
     }
 
@@ -7065,11 +7065,10 @@ class MainActivity : Activity() {
         refresh()
     }
 
-    private fun setNavSourceMode(mode: Int) {
+    private fun setNavSourceMode(mode: Int, ynkProfile: Boolean) {
         AppService.start(this)
-        val previousMode = AppSettings.navSourceMode(this)
-        NavigationFeature.get(this).setSourceMode(mode)
-        if (previousMode != AppSettings.navSourceMode(this)) renderTab()
+        NavigationFeature.get(this).setSourceMode(mode, ynkProfile)
+        renderTab()
         refresh()
         UpdateNotificationController.refresh(this)
     }
@@ -7127,9 +7126,7 @@ class MainActivity : Activity() {
             "Яндекс Навигатор для Kia",
             AppSettings.ynkProfile(this),
             Runnable {
-                AppSettings.setYnkProfile(this, true)
-                setNavSourceMode(AppSettings.NAV_SOURCE_MVITE)
-                renderTab()
+                setNavSourceMode(AppSettings.NAV_SOURCE_DIRECT, ynkProfile = true)
             },
             navSourceModeViews,
             navSourceModeChecks,
@@ -7142,15 +7139,13 @@ class MainActivity : Activity() {
             title,
             hint,
             AppSettings.navSourceMode(this) == mode &&
-                !(mode == AppSettings.NAV_SOURCE_MVITE && AppSettings.ynkProfile(this)),
+                !(mode == AppSettings.NAV_SOURCE_DIRECT && AppSettings.ynkProfile(this)),
             Runnable {
                 // Профиль YNK снимаем только вместе с выбором: отмена в окне mVite ничего не меняет.
                 val select = {
-                    AppSettings.setYnkProfile(this, false)
-                    setNavSourceMode(mode)
-                    renderTab()
+                    setNavSourceMode(mode, ynkProfile = false)
                 }
-                if (mode == AppSettings.NAV_SOURCE_MVITE) MviteSetup.show(this) { select() } else select()
+                if (mode == AppSettings.NAV_SOURCE_DIRECT) MviteSetup.show(this) { select() } else select()
             },
             navSourceModeViews,
             navSourceModeChecks,

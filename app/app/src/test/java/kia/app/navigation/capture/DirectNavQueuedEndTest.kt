@@ -1,12 +1,12 @@
 package kia.app.navigation.capture
 
-import kia.app.protocol.adapter.MviteReconnectStatus.*
+import kia.app.protocol.adapter.DirectReconnectStatus.*
 import org.junit.Assert.*
 import org.junit.Test
 
-class MviteQueuedEndTest {
+class DirectNavQueuedEndTest {
     @Test fun onlyAnExplicitStopForTheUnchangedRouteCanCrossAWatchdogReopen() {
-        val queue = MviteQueuedEnd()
+        val queue = DirectNavQueuedEnd()
         val route = Any()
         val off = queue.admit()
         assertTrue(queue.mayEnd(off, route, route, true, WAITING))
@@ -18,7 +18,7 @@ class MviteQueuedEndTest {
     }
 
     @Test fun newerDeliveredEventPreventsDelayedStopEvenIfStateWasUnchanged() {
-        val queue = MviteQueuedEnd()
+        val queue = DirectNavQueuedEnd()
         val early = queue.admit()
         val queuedStop = queue.admit()
         val direct = queue.admit()

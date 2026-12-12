@@ -15,7 +15,7 @@ import kia.app.core.settings.AppSettings
 import kia.app.entry.AppService
 import kia.app.navigation.domain.NavigationFeature
 import kia.app.protocol.adapter.AdapterGateway
-import kia.app.protocol.adapter.MviteRouteSession
+import kia.app.protocol.adapter.DirectRouteSession
 
 class NavBroadcastReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
@@ -53,23 +53,23 @@ class NavBroadcastReceiver : BroadcastReceiver() {
         private var lastSuppressedLogAt: Long = 0
         private var wakeLock: PowerManager.WakeLock? = null
 
-        internal fun resetMviteReception() = DirectMviteIngress.clear()
+        internal fun resetDirectNavReception() = DirectNavIngress.clear()
 
-        fun mviteDiagnostics(context: Context): String? =
-            if (AppSettings.navSourceMode(context) == AppSettings.NAV_SOURCE_MVITE)
+        fun directNavDiagnostics(context: Context): String? =
+            if (AppSettings.navSourceMode(context) == AppSettings.NAV_SOURCE_DIRECT)
                 if (AppSettings.ynkProfile(context)) YnkDiagnostics.text(context)
-                else DirectMviteIngress.diagnostics(context)
+                else DirectNavIngress.diagnostics(context)
             else null
 
-        internal fun receiveDirect(context: Context, update: DirectNavigationUpdate, session: MviteRouteSession) {
-            if (!sourceIngressAllowed(context, NavigationSourcePolicy.SOURCE_MVITE)) return
+        internal fun receiveDirect(context: Context, update: DirectNavigationUpdate, session: DirectRouteSession) {
+            if (!sourceIngressAllowed(context, NavigationSourcePolicy.SOURCE_DIRECT)) return
             val gateway = AdapterGateway.get(context)
-            if (gateway.mviteRouteSession() !== session) return
+            if (gateway.directRouteSession() !== session) return
             if (!AppService.isRunning()) prepareService(context)
             val feature = NavigationFeature.get(context)
             update.ynk?.let { feature.handleYnk(it, session) }
             update.base?.let { message ->
-                feature.handleMvite(message, session)
+                feature.handleDirect(message, session)
             }
             feature.handleDirectNavigationUpdate(update, session)
         }
@@ -78,8 +78,8 @@ class NavBroadcastReceiver : BroadcastReceiver() {
         fun receiveLegacy(context: Context?, intent: Intent?) {
             if (context == null || intent == null) return
             val action = intent.getAction()
-            if (MviteNavigationMessage.ACTION.equals(action)) {
-                // Direct navigation must enter through an authenticated, dedicated component.
+            if (MviteDecoder.ACTION.equals(action)) {
+                // События mVite принимает отдельный компонент NaviReceiver.
                 return
             }
             if (!NavBroadcastReceiver.knownLegacyAction(action)) {

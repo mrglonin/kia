@@ -348,7 +348,7 @@ class NavigationOverlayController private constructor(context: Context) {
         }
         statusText!!.setText(
             NavigationOverlayController.styledOverlayDetails(
-                NavBroadcastReceiver.mviteDiagnostics(app!!) ?: StateStore.navigation()!!.overlayDetails()
+                NavBroadcastReceiver.directNavDiagnostics(app!!) ?: StateStore.navigation()!!.overlayDetails()
             )
         )
         txText!!.setText(

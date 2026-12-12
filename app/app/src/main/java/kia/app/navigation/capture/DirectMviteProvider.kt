@@ -15,7 +15,7 @@ class DirectMviteProvider : ContentProvider() {
         require(uri == events)
         val token = Binder.clearCallingIdentity()
         return try {
-            if (DirectMviteIngress.accept(ctx) {
+            if (DirectNavIngress.accept(ctx, DirectNavProfile.MVITE) {
                 if (values?.size() == 1) values["payload"] else null
             }) events else null
         } finally { Binder.restoreCallingIdentity(token) }

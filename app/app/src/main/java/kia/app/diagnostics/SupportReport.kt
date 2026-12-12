@@ -4,7 +4,7 @@ import android.content.Context
 import android.os.Build
 import kia.app.core.StateStore
 import kia.app.core.settings.AppSettings
-import kia.app.navigation.domain.MviteSupportTrace
+import kia.app.navigation.domain.DirectSupportTrace
 import kia.app.protocol.adapter.AdapterGateway
 import kia.app.protocol.adapter.AdapterSessionInfo
 import org.json.JSONArray
@@ -27,9 +27,9 @@ object SupportReport {
             addAll(AndroidSupportSnapshot.events(context))
             if (topic == "media" || topic == "general") addAll(MediaSupportTrace.snapshot())
             if (topic == "nav" || topic == "general") {
-                addAll(MviteSupportTrace.snapshot())
-                if (AppSettings.navSourceMode(context) == AppSettings.NAV_SOURCE_MVITE)
-                    add(MviteSupportTrace.speedLimitSnapshot())
+                addAll(DirectSupportTrace.snapshot())
+                if (AppSettings.navSourceMode(context) == AppSettings.NAV_SOURCE_DIRECT)
+                    add(DirectSupportTrace.speedLimitSnapshot())
             }
         }
         return assemble(topic, id, AdapterGateway.currentSessionInfo(), appVersion, Build.VERSION.SDK_INT,

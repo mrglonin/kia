@@ -1,5 +1,6 @@
 package kia.app.update.mvite
 
+import kia.app.update.NavigatorPackage
 import java.net.URL
 import java.util.Locale
 import org.json.JSONObject
@@ -9,7 +10,7 @@ internal object MviteNavigatorCatalog {
     const val FOLDER = "/Навигация"
     const val REFERENCE_SHA = "9003853708dd6e8dc8a247214bd651bbabf5fa8d1ae175991ad5061905547af4"
     const val TRUSTED_SIGNER = "167197a6b22734cb462fdc7700127f19298e20eca0ee5147c0a338c2f03be6d1"
-    const val NAV_PACKAGE = "ru.yandex.yandexnavi"
+    const val NAV_PACKAGE = NavigatorPackage.NAME
     const val MAX_SIZE = 2_147_483_647L
     private val digest = Regex("[0-9a-f]{64}")
     private val mvite = Regex("(?i)(?:^|[_. -])mvite(?:[_. -]|$)")

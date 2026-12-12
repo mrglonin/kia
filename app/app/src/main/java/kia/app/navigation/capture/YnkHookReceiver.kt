@@ -5,16 +5,18 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import kia.app.core.AppLog
+import kia.app.core.settings.AppSettings
 import org.json.JSONObject
 
 /**
  * Приёмник событий YNK (Yandex Navigator Kia): действие [ACTION], JSON-строка в extra "payload".
- * Каждое событие запоминается в [YnkHookState]; события, понятные приборке, передаются в тот же
- * конвейер, что и прямой поток навигации ([DirectMviteIngress]).
+ * При выбранном профиле приёмник запоминает сообщения в [YnkHookState].
+ * События для приборки передаёт в [DirectNavIngress] с декодером YNK.
  */
 class YnkHookReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
         if (context == null || intent == null || intent.action != ACTION) return
+        if (!AppSettings.ynkProfile(context)) return
         val payload = intent.getStringExtra(EXTRA_PAYLOAD)
         if (payload.isNullOrEmpty() || payload.length > MAX_PAYLOAD) return
         val json = try { JSONObject(payload) } catch (_: Exception) { return }
@@ -29,8 +31,8 @@ class YnkHookReceiver : BroadcastReceiver() {
         }
         // RouteState точнее RouteActive: знает про загрузку, перестроение и финиш. Старым версиям YNK хватает RouteActive.
         if (event == "RouteActive" && routeStateFresh(now)) return
-        if (event in FORWARD && kia.app.core.settings.AppSettings.ynkProfile(context)) {
-            try { DirectMviteIngress.accept(context.applicationContext, YnkDecoder::read) { payload } }
+        if (event in FORWARD) {
+            try { DirectNavIngress.accept(context.applicationContext, DirectNavProfile.YNK) { payload } }
             catch (e: Exception) { AppLog.navigation(context, "YNK hook: пересылка $event: ${e.javaClass.simpleName}") }
         }
     }

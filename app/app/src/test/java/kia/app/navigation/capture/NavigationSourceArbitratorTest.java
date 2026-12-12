@@ -20,10 +20,10 @@ public final class NavigationSourceArbitratorTest {
     @Test public void changingExplicitSelectionCanChangeOwner() {
         NavigationSourceArbitrator a = new NavigationSourceArbitrator();
         a.seed(1);
-        NavigationSourceArbitrator.Result switchToMvite = a.accept(true, 3, 3, 1);
-        assertTrue(switchToMvite.switchedOwner);
-        assertEquals(1, switchToMvite.previousOwner);
-        assertEquals(3, switchToMvite.owner);
+        NavigationSourceArbitrator.Result switchToDirect = a.accept(true, 3, 3, 1);
+        assertTrue(switchToDirect.switchedOwner);
+        assertEquals(1, switchToDirect.previousOwner);
+        assertEquals(3, switchToDirect.owner);
     }
     @Test public void releaseAndResetDoNotEnableFallback() {
         NavigationSourceArbitrator a = new NavigationSourceArbitrator();

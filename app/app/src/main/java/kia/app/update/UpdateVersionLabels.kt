@@ -2,8 +2,6 @@ package kia.app.update
 
 import android.content.Context
 import android.content.pm.PackageManager
-import kia.app.update.mvite.MviteNavigatorCatalog
-import kia.app.update.mvite.currentNavigatorSigner
 
 internal object UpdateVersionLabels {
     /** Подпись сборок YNK. Имя пакета у всех модов Навигатора общее, поэтому сборку узнаём по ней. */
@@ -17,9 +15,9 @@ internal object UpdateVersionLabels {
     fun readYnk(context: Context, release: String): String {
         val available = if (release.isBlank()) "" else " · выпуск $release"
         val info = try {
-            context.packageManager.getPackageInfo(MviteNavigatorCatalog.NAV_PACKAGE, PackageManager.GET_SIGNING_CERTIFICATES)
+            context.packageManager.getPackageInfo(NavigatorPackage.NAME, PackageManager.GET_SIGNING_CERTIFICATES)
         } catch (_: PackageManager.NameNotFoundException) { return "Не установлен$available" }
-        return if (isYnk(currentNavigatorSigner(info), info.longVersionCode)) "Установлен ${info.versionName}$available"
+        return if (isYnk(NavigatorPackage.signer(info), info.longVersionCode)) "Установлен ${info.versionName}$available"
             else "Установлен другой Навигатор. Чтобы поставить YNK, сначала удалите его"
     }
 }

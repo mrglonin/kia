@@ -1,5 +1,6 @@
 package kia.app.update.mvite
 
+import kia.app.update.NavigatorPackage
 import kia.app.ui.KiaDialog
 
 import android.app.Activity
@@ -232,7 +233,7 @@ object MviteNavigatorInstaller {
         // The identity comparison still uses only the current, single APK signer.
         val flags = PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
         val archive = pm.getPackageArchiveInfo(file.absolutePath, flags) ?: throw IOException("Android не смог проверить APK.")
-        MviteNavigatorCatalog.archiveIdentityError(archive.packageName, currentNavigatorSigner(archive))?.let { throw IOException(it) }
+        MviteNavigatorCatalog.archiveIdentityError(archive.packageName, NavigatorPackage.signer(archive))?.let { throw IOException(it) }
         if ((archive.applicationInfo?.minSdkVersion ?: Int.MAX_VALUE) > Build.VERSION.SDK_INT) throw IOException("Этот APK требует более новой версии Android.")
         val abis = ZipFile(file).use { zip ->
             val lib = Regex("^lib/([^/]+)/[^/]+\\.so$")
@@ -241,7 +242,7 @@ object MviteNavigatorInstaller {
         if (abis.isNotEmpty() && abis.none { it in Build.SUPPORTED_ABIS }) throw IOException("Архитектура библиотек APK не подходит этому устройству.")
         val installed = if (checkInstalled) try { pm.getPackageInfo(NAV_PACKAGE, flags) } catch (_: PackageManager.NameNotFoundException) { null } else null
         if (installed != null) {
-            MviteNavigatorCatalog.compatibilityError(currentNavigatorSigner(installed) == MviteNavigatorCatalog.TRUSTED_SIGNER, installed.longVersionCode, archive.longVersionCode)?.let { throw IOException(it) }
+            MviteNavigatorCatalog.compatibilityError(NavigatorPackage.signer(installed) == MviteNavigatorCatalog.TRUSTED_SIGNER, installed.longVersionCode, archive.longVersionCode)?.let { throw IOException(it) }
         }
         return archive.versionName ?: archive.longVersionCode.toString()
     }

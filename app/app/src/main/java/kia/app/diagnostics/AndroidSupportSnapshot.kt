@@ -7,7 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import kia.app.core.settings.AppSettings
 import kia.app.media.capture.MediaNotificationListener
-import kia.app.update.mvite.MviteNavigatorCatalog
+import kia.app.update.NavigatorPackage
 
 /** Read once when the user submits a report. Never enumerate installed apps or notifications. */
 internal object AndroidSupportSnapshot {
@@ -27,7 +27,7 @@ internal object AndroidSupportSnapshot {
             }
         }
         when (nav) {
-            AppSettings.NAV_SOURCE_MVITE, AppSettings.NAV_SOURCE_YANDEX -> add(MviteNavigatorCatalog.NAV_PACKAGE)
+            AppSettings.NAV_SOURCE_DIRECT, AppSettings.NAV_SOURCE_YANDEX -> add(NavigatorPackage.NAME)
             AppSettings.NAV_SOURCE_2GIS -> {
                 add("ru.dublgis.dgismobile")
                 add("ru.dublgis.dgismobile4preview")
@@ -42,7 +42,7 @@ internal object AndroidSupportSnapshot {
         val navEnabled = try { AppSettings.navigationEnabled(context).toString() } catch (_: RuntimeException) { "unknown" }
         val mediaName = media?.let { AppSettings.mediaProfileLabel(it) } ?: "unknown"
         val navName = when (nav) {
-            AppSettings.NAV_SOURCE_MVITE -> if (AppSettings.ynkProfile(context)) "YNK" else "mVite"
+            AppSettings.NAV_SOURCE_DIRECT -> if (AppSettings.ynkProfile(context)) "YNK" else "mVite"
             AppSettings.NAV_SOURCE_YANDEX -> "Yandex"
             AppSettings.NAV_SOURCE_2GIS -> "2GIS"
             else -> "unknown"

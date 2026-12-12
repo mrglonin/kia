@@ -4,12 +4,13 @@ package kia.app.navigation.capture
 object NavigationSourcePolicy {
     const val MODE_YANDEX: Int = 1
     const val MODE_DGIS: Int = 2
-    const val MODE_MVITE: Int = 3
+    /** Путь прямой навигации. Профиль YNK или mVite выбирается отдельно в AppSettings. */
+    const val MODE_DIRECT: Int = 3
 
     const val SOURCE_NONE: Int = 0
     const val SOURCE_YANDEX: Int = 1
     const val SOURCE_DGIS: Int = 2
-    const val SOURCE_MVITE: Int = 3
+    const val SOURCE_DIRECT: Int = 3
 
     const val EVENT_PASSIVE: Int = 0
     const val EVENT_ROUTE_ACTIVE: Int = 1
@@ -43,7 +44,7 @@ object NavigationSourcePolicy {
     fun sourceName(source: Int): String {
         if (source == NavigationSourcePolicy.SOURCE_YANDEX) return "yandex"
         if (source == NavigationSourcePolicy.SOURCE_DGIS) return "2gis"
-        if (source == NavigationSourcePolicy.SOURCE_MVITE) return "mvite"
+        if (source == NavigationSourcePolicy.SOURCE_DIRECT) return "direct"
         return "none"
     }
 
@@ -63,6 +64,6 @@ object NavigationSourcePolicy {
     fun validSource(source: Int): Boolean {
         return source == NavigationSourcePolicy.SOURCE_YANDEX ||
             source == NavigationSourcePolicy.SOURCE_DGIS ||
-            source == NavigationSourcePolicy.SOURCE_MVITE
+            source == NavigationSourcePolicy.SOURCE_DIRECT
     }
 }

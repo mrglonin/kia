@@ -42,9 +42,12 @@ class YnkDecoderTest {
         assertNull(YnkDecoder.read("""{"event":"Position"}"""))
     }
 
-    @Test fun commonEventsStillUseTheMviteDecoder() {
-        val raw = """{"event":"Eta.DistanceLeft","value":1200,"unit":"m"}"""
-        assertEquals(MviteDecoder.read(raw)?.base, YnkDecoder.read(raw)?.base)
+    @Test fun commonEventsUseTheDirectDecoder() {
+        val raw = """{"event":"Eta.DistanceLeft","value":1200,"metric":"m"}"""
+        val parsed = requireNotNull(DirectNavDecoder.read(raw))
+        assertEquals(DirectNavigationMessage.Kind.ROUTE_DISTANCE, parsed.base?.kind)
+        assertEquals(1200.0, requireNotNull(parsed.base).distanceMeters, 0.0)
+        assertEquals(parsed, YnkDecoder.read(raw))
     }
 
     private fun sign(items: String) = YnkDecoder.read("""{"event":"Lanes","items":$items}""")!!.ynk!!.also {

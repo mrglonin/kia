@@ -1,16 +1,16 @@
 package kia.app.navigation.domain
 
-import kia.app.navigation.capture.MviteNavigationMessage
-import kia.app.navigation.capture.MviteNavigationMessage.Kind
-import kia.app.protocol.adapter.MviteRouteSession
+import kia.app.navigation.capture.DirectNavigationMessage
+import kia.app.navigation.capture.DirectNavigationMessage.Kind
+import kia.app.protocol.adapter.DirectRouteSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class MvitePendingMetricsTest {
+class DirectPendingMetricsTest {
     @Test fun initialMetricsAreAvailableOnceWhenTheRouteStarts() {
-        val pending = MvitePendingMetrics()
-        val session = MviteRouteSession(1L)
+        val pending = DirectPendingMetrics()
+        val session = DirectRouteSession(1L, ynkProfile = true)
         val distance = metric(Kind.ROUTE_DISTANCE, distanceMeters = 10_000.0)
         val duration = metric(Kind.REMAINING_TIME, value = 34)
         val arrival = metric(Kind.ARRIVAL_TIME, text = "14:55")
@@ -24,8 +24,8 @@ class MvitePendingMetricsTest {
     }
 
     @Test fun eachMetricExpiresIndependentlyAndOnlyItsLatestValueIsUsed() {
-        val pending = MvitePendingMetrics()
-        val session = MviteRouteSession(1L)
+        val pending = DirectPendingMetrics()
+        val session = DirectRouteSession(1L, ynkProfile = true)
         val arrival = metric(Kind.ARRIVAL_TIME, text = "14:50")
         val earlierDistance = metric(Kind.ROUTE_DISTANCE, distanceMeters = 12_000.0)
         val latestDistance = metric(Kind.ROUTE_DISTANCE, distanceMeters = 10_000.0)
@@ -40,9 +40,9 @@ class MvitePendingMetricsTest {
     }
 
     @Test fun metricsAreClearedWhenTheRouteEndsOrTheSessionChanges() {
-        val pending = MvitePendingMetrics()
-        val session = MviteRouteSession(1L)
-        val newSession = MviteRouteSession(1L)
+        val pending = DirectPendingMetrics()
+        val session = DirectRouteSession(1L, ynkProfile = true)
+        val newSession = DirectRouteSession(1L, ynkProfile = true)
         val distance = metric(Kind.ROUTE_DISTANCE, distanceMeters = 10_000.0)
 
         pending.keep(session, distance, 1_000L)
@@ -55,7 +55,7 @@ class MvitePendingMetricsTest {
     }
 
     private fun metric(kind: Kind, distanceMeters: Double = 0.0, value: Int = 0, text: String? = null) =
-        MviteNavigationMessage(
+        DirectNavigationMessage(
             kind = kind,
             maneuver = null,
             distanceMeters = distanceMeters,

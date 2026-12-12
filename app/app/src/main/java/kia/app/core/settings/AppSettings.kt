@@ -38,7 +38,8 @@ object AppSettings {
     private const val KEY_NAV_FINISH_COMPASS_METERS: String = "nav_finish_compass_meters"
     private const val KEY_NAV_TEXT_MODE: String = "nav_text_mode"
     private const val KEY_NAV_MANEUVER_TEXT_SECONDS: String = "nav_maneuver_text_seconds"
-    private const val KEY_NAV_SOURCE_MODE: String = "nav_source_mode"
+    internal const val KEY_NAV_YNK_PROFILE = "nav_ynk_profile"
+    internal const val KEY_NAV_SOURCE_MODE: String = "nav_source_mode"
     private const val KEY_NAV_ETA_TIME_MODE: String = "nav_eta_time_mode"
     private const val KEY_LAST_ADAPTER_UID: String = "last_adapter_uid"
     private const val KEY_NAV_OVERSPEED_TEXT: String = "nav_overspeed_text"
@@ -117,7 +118,7 @@ object AppSettings {
     private const val LEGACY_NAV_SOURCE_AUTO: Int = 0
     const val NAV_SOURCE_YANDEX: Int = 1
     const val NAV_SOURCE_2GIS: Int = 2
-    const val NAV_SOURCE_MVITE: Int = 3
+    const val NAV_SOURCE_DIRECT: Int = 3
     const val NAV_ETA_TIME_ARRIVAL: Int = 0
     const val NAV_ETA_TIME_REMAINING: Int = 1
     const val FIRMWARE_SOURCE_LATEST: Int = 0
@@ -768,7 +769,7 @@ object AppSettings {
 
     @JvmStatic
     fun navFinishDirectionAvailable(context: Context): Boolean =
-        AppSettings.navSourceMode(context) != AppSettings.NAV_SOURCE_MVITE || AppSettings.ynkProfile(context)
+        AppSettings.navSourceMode(context) != AppSettings.NAV_SOURCE_DIRECT || AppSettings.ynkProfile(context)
 
     @JvmStatic
     fun navFinishDirectionLeadMeters(context: Context?): Int {
@@ -938,7 +939,7 @@ object AppSettings {
     @JvmStatic
     fun navSourceMode(context: Context): Int {
         val stored = storedNavSource(context)
-        return if (stored == NAV_SOURCE_YANDEX) NAV_SOURCE_MVITE else stored
+        return if (stored == NAV_SOURCE_YANDEX) NAV_SOURCE_DIRECT else stored
     }
 
     /**
@@ -953,30 +954,25 @@ object AppSettings {
     /** Выбран именно mVite, а не YNK, который пользуется тем же конвейером. */
     @JvmStatic
     fun mviteProfile(context: Context): Boolean =
-        navSourceMode(context) == NAV_SOURCE_MVITE && !ynkProfile(context)
+        navSourceMode(context) == NAV_SOURCE_DIRECT && !ynkProfile(context)
 
     /** Профиль YNK: тот же приём, что у mVite, но источник — Yandex Navigator Kia (kia.ynk.NAVI_HOOK). */
     @JvmStatic
     fun ynkProfile(context: Context): Boolean =
         when (storedNavSource(context)) {
             NAV_SOURCE_YANDEX -> true
-            NAV_SOURCE_MVITE -> AppSettings.prefs(context).getBoolean("nav_ynk_profile", false)
+            NAV_SOURCE_DIRECT -> AppSettings.prefs(context).getBoolean(KEY_NAV_YNK_PROFILE, false)
             else -> false
         }
 
+    /** Одна запись на выбор источника. Сохранённые значения 1, 2, 3 и ключи резервных копий не меняются. */
     @JvmStatic
-    fun setYnkProfile(context: Context, value: Boolean) {
-        AppSettings.prefs(context).edit().putBoolean("nav_ynk_profile", value).apply()
-    }
-
-    @JvmStatic
-    fun setNavSourceMode(context: Context, value: Int) {
-        AppSettings.prefs(context)
-            .edit()
-            .putInt(
-                AppSettings.KEY_NAV_SOURCE_MODE,
-                kia.app.navigation.capture.NavigationSourcePolicy.normalizeStoredMode(value),
-            )
+    @JvmOverloads
+    fun setNavSourceMode(context: Context, value: Int, ynkProfile: Boolean = false) {
+        val mode = kia.app.navigation.capture.NavigationSourcePolicy.normalizeStoredMode(value)
+        prefs(context).edit()
+            .putInt(KEY_NAV_SOURCE_MODE, mode)
+            .putBoolean(KEY_NAV_YNK_PROFILE, mode == NAV_SOURCE_DIRECT && ynkProfile)
             .apply()
     }
 
@@ -997,7 +993,7 @@ object AppSettings {
         when (AppSettings.navSourceMode(context)) {
             AppSettings.NAV_SOURCE_YANDEX -> return "Yandex"
             AppSettings.NAV_SOURCE_2GIS -> return "2GIS"
-            AppSettings.NAV_SOURCE_MVITE -> return if (AppSettings.ynkProfile(context)) "YNK" else "MVite"
+            AppSettings.NAV_SOURCE_DIRECT -> return if (AppSettings.ynkProfile(context)) "YNK" else "mVite"
             else -> return "Yandex"
         }
     }

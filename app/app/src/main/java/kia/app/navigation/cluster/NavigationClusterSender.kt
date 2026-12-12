@@ -3,16 +3,16 @@ package kia.app.navigation.cluster
 import android.content.Context
 import android.os.SystemClock
 import kia.app.core.AppLog
-import kia.app.navigation.domain.MviteSupportTrace
-import kia.app.navigation.domain.MviteStartupTrace
+import kia.app.navigation.domain.DirectSupportTrace
+import kia.app.navigation.domain.DirectStartupTrace
 import kia.app.core.StateStore
-import kia.app.navigation.domain.MviteReconnectRoute
+import kia.app.navigation.domain.DirectReconnectRoute
 import kia.app.navigation.domain.NavigationModeSettings
 import kia.app.protocol.adapter.AdapterCommand
 import kia.app.protocol.adapter.AdapterGateway
 import kia.app.protocol.adapter.AdapterProtocol
 import kia.app.protocol.adapter.AdapterTxOutcome
-import kia.app.protocol.adapter.MviteRouteSession
+import kia.app.protocol.adapter.DirectRouteSession
 
 class NavigationClusterSender(context: Context) {
     private val app: Context?
@@ -24,8 +24,8 @@ class NavigationClusterSender(context: Context) {
     private var lastFinishDirectionFrameAt: Long = 0
     private var lastRouteManeuverId: String? = ""
     private var lastNavigationActive: Boolean? = null
-    internal val mviteReconnect = MviteReconnectRoute()
-    internal var mviteSession: MviteRouteSession? = null
+    internal val directReconnect = DirectReconnectRoute()
+    internal var directSession: DirectRouteSession? = null
 
     init {
         this.app = context.getApplicationContext()
@@ -42,8 +42,8 @@ class NavigationClusterSender(context: Context) {
 
     private fun sendRoute(command: AdapterCommand): AdapterTxOutcome? {
         val gateway = AdapterGateway.get(app!!)
-        val session = mviteSession
-        return if (session == null) gateway.send(command) else gateway.sendMviteNavigation(command, session)
+        val session = directSession
+        return if (session == null) gateway.send(command) else gateway.sendDirectNavigation(command, session)
     }
 
     fun sendManeuver(imageId: String?, distance: Float, km: Boolean) {
@@ -51,7 +51,7 @@ class NavigationClusterSender(context: Context) {
     }
 
     fun sendManeuver(imageId: String?, distance: Float, km: Boolean, progressBucket: Int) {
-        if (mviteReconnect.holdsVisual(mviteSession)) return
+        if (directReconnect.holdsVisual(directSession)) return
         val logicalProgress: Int = NavigationClusterSender.normalizeProgress(progressBucket)
         val txProgress: Int = AdapterProtocol.txProgressBucket(logicalProgress)
         val tbt: Boolean = NavigationModeSettings.isTbt(app)
@@ -86,7 +86,7 @@ class NavigationClusterSender(context: Context) {
         km: Boolean,
         progressBucket: Int,
     ) {
-        if (mviteReconnect.holdsVisual(mviteSession)) return
+        if (directReconnect.holdsVisual(directSession)) return
         val logicalProgress: Int = NavigationClusterSender.normalizeProgress(progressBucket)
         val txProgress: Int = AdapterProtocol.txProgressBucket(logicalProgress)
         val tbt: Boolean = NavigationModeSettings.isTbt(app)
@@ -105,8 +105,8 @@ class NavigationClusterSender(context: Context) {
         resetFinishDirectionOnManeuverChange(imageId)
         val outcome: AdapterTxOutcome? =
             sendRoute(AdapterCommand.loud("nav maneuver gray", frame))
-        if (mviteSession != null && outcome == AdapterTxOutcome.WRITTEN)
-            MviteSupportTrace.road(MviteStartupTrace.RoadUpdate.WRITTEN)
+        if (outcome == AdapterTxOutcome.WRITTEN)
+            directSession?.let { DirectSupportTrace.road(it, DirectStartupTrace.RoadUpdate.WRITTEN) }
         val summary: String =
             ("maneuver+gray " +
                 imageId +
@@ -189,7 +189,7 @@ class NavigationClusterSender(context: Context) {
     }
 
     fun sendDirectionToFinish(uiStep: Int, distance: Float, km: Boolean) {
-        if (mviteReconnect.holdsVisual(mviteSession)) return
+        if (directReconnect.holdsVisual(directSession)) return
         val frame = finishDirectionOutput.directionToFinish(uiStep, distance, km)
         val hex = AdapterProtocol.hex(frame)
         val visualKey = NavigationClusterSender.finishDirectionVisualKey(frame)

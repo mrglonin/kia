@@ -35,7 +35,7 @@ public final class RoadSpeedLimitTxPolicyTest {
     }
 
     @Test
-    public void mviteCurrentSpeedAloneDoesNotRevokeAPendingRoadSignOrRenewItsLease() {
+    public void directCurrentSpeedAloneDoesNotRevokeAPendingRoadSignOrRenewItsLease() {
         RoadSpeedLimitTxPolicy sign = new RoadSpeedLimitTxPolicy();
         assertTrue(sign.acceptFreshSample(60, true, 1000));
         if (RoadSpeedLimitTxPolicy.revokesDelivery(true, false, true, true)) sign.cancelPending();

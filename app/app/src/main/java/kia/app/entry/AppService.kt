@@ -524,7 +524,9 @@ class AppService : Service() {
 
     private fun syncNavigationCapture() {
         val navigationEnabled: Boolean = AppSettings.navigationEnabled(this)
-        NavigationFeature.get(this).syncNavigationEnabled(navigationEnabled)
+        val navigation = NavigationFeature.get(this)
+        navigation.syncSourceSelection()
+        navigation.syncNavigationEnabled(navigationEnabled)
         val yandexEnabled: Boolean =
             NavigationSourceGate.yandexEnabled(
                 navigationEnabled,

@@ -28,7 +28,7 @@ class DirectRouteTextTest {
         val text = DirectRouteText()
         fun turn(sign: String, meters: Int, roadField: String = ""): Boolean {
             val event = """{"event":"Maneuver","sign":"$sign","distance":$meters,"metric":"m"$roadField}"""
-            val m = requireNotNull(MviteDecoder.read(event)?.base)
+            val m = requireNotNull(DirectNavDecoder.read(event)?.base)
             return text.maneuver(m.maneuver, m.distanceMeters.toFloat(), m.text)
         }
         assertFalse(turn("turn_left", 220, ""","nextRoad":"Абая" """))

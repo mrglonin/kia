@@ -1,17 +1,17 @@
 package kia.app.navigation.domain
 
-import kia.app.navigation.capture.MviteNavigationMessage
-import kia.app.navigation.capture.MviteNavigationMessage.Kind
-import kia.app.protocol.adapter.MviteRouteSession
+import kia.app.navigation.capture.DirectNavigationMessage
+import kia.app.navigation.capture.DirectNavigationMessage.Kind
+import kia.app.protocol.adapter.DirectRouteSession
 
-/** mVite may emit a route's initial metrics shortly before notifying Kia that the route is active. */
-internal class MvitePendingMetrics {
-    private data class Sample(val message: MviteNavigationMessage, val receivedAt: Long)
+/** A direct source may emit a route's initial metrics shortly before notifying Kia that the route is active. */
+internal class DirectPendingMetrics {
+    private data class Sample(val message: DirectNavigationMessage, val receivedAt: Long)
 
-    private var session: MviteRouteSession? = null
+    private var session: DirectRouteSession? = null
     private val samples = linkedMapOf<Kind, Sample>()
 
-    fun keep(currentSession: MviteRouteSession, message: MviteNavigationMessage, receivedAt: Long) {
+    fun keep(currentSession: DirectRouteSession, message: DirectNavigationMessage, receivedAt: Long) {
         val kind = message.kind ?: return
         when (kind) {
             Kind.ROUTE_DISTANCE, Kind.REMAINING_TIME, Kind.ARRIVAL_TIME -> Unit
@@ -23,7 +23,7 @@ internal class MvitePendingMetrics {
         samples[kind] = Sample(message, receivedAt)
     }
 
-    fun take(currentSession: MviteRouteSession, now: Long): List<MviteNavigationMessage> {
+    fun take(currentSession: DirectRouteSession, now: Long): List<DirectNavigationMessage> {
         val fresh = if (session === currentSession) {
             samples.values.filter { now - it.receivedAt in 0L..STARTUP_WINDOW_MS }.map { it.message }
         } else {
