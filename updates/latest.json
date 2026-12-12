@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.48-sunroof",
-    "version_code": 402,
-    "asset_name": "Kia_CANBUS_402.apk",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.48-402/Kia_CANBUS_402.apk",
-    "sha256": "1a7424939328bbac135a4ca560a08603f32337f34f41493ad08d9b270f733329",
-    "size": 8944748,
-    "release_notes": "Убрано повторное уведомление о том же треке, которое появлялось, когда Kia переоткрывала USB-сессию после паузы в данных от работающего адаптера. Улучшено восстановление активного маршрута mVite: Kia сохраняет следующую улицу и время прибытия при кратком сбое связи. На главном экране подтверждённый знак ограничения скорости дольше остаётся видимым на том же участке."
+    "version_name": "23.57-sunroof",
+    "version_code": 411,
+    "asset_name": "Kia_CANBUS_411.apk",
+    "release_notes": "Важно: Яндекс 7.10 больше не поддерживается, его заменяет YNK. Если у вас 7.10, после обновления удалите его и установите YNK в «Общее → Обновления приложений». Новое: источник YNK, названия FM-станций по городу, «Загрузка маршрута», короткие названия улиц, станции радио из плееров, меньше нагрузка на магнитолу.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.57-411/Kia_CANBUS_411.apk",
+    "sha256": "b4071f76579ca08538260731527573facf35958bd829097b2f63c66c4ec989ff",
+    "size": 9067697
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
@@ -20,6 +20,22 @@
         "download_url": "https://github.com/mrglonin/kia/releases/download/v23.40-394/yandex_navi-7_10-universal-kia-mod-teyes-compat.apk",
         "sha256": "4933982fff578e64fe7b2d31a67dd0346afa167a27004fcc70e9c0f7646c72b8",
         "size": 115302487
+      }
+    ]
+  },
+  "ynk": {
+    "name": "YNK Навигатор",
+    "version": "1.2.14",
+    "version_code": 800010214,
+    "package": "ru.yandex.yandexnavi",
+    "abi": "arm64-v8a",
+    "apk_dir": "updates/yandex",
+    "files": [
+      {
+        "name": "YNK_v1.2.14.apk",
+        "download_url": "https://github.com/mrglonin/kia/releases/download/v23.57-411/YNK_v1.2.14.apk",
+        "sha256": "48085ebe211cd993eddc2001eb801d9f00f91bb714b2199f8c674e2e56fb4ac1",
+        "size": 166235079
       }
     ]
   },
