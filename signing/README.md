@@ -13,13 +13,13 @@
 
 ## Сверка готового файла
 
-Для примера взят общий выпуск 411. Выполните команды в каталоге с загруженным APK с Android Build Tools 37 в `PATH`.
+Для примера взят общий выпуск 412. Выполните команды в каталоге с загруженным APK с Android Build Tools 37 в `PATH`.
 
 ```sh
-apksigner verify --verbose --print-certs Kia_CANBUS_411.apk
-aapt dump badging Kia_CANBUS_411.apk | head -n 1
-zipalign -c -P 16 4 Kia_CANBUS_411.apk
-shasum -a 256 Kia_CANBUS_411.apk
+apksigner verify --verbose --print-certs Kia_CANBUS_412.apk
+aapt dump badging Kia_CANBUS_412.apk | head -n 1
+zipalign -c -P 16 4 Kia_CANBUS_412.apk
+shasum -a 256 Kia_CANBUS_412.apk
 ```
 
 Убедитесь, что пакет называется `kia.app`, код версии соответствует манифесту, а текущий сертификат совпадает с указанным выше. SHA-256 **самого файла** сверяется с полем `app.sha256` для выбранного выпуска. При каждой новой сборке контрольная сумма файла может измениться.
