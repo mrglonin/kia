@@ -114,6 +114,14 @@ class NavigationFeature private constructor(context: Context) {
         ManeuverProgressRolloverMarker(NavigationFeature.MANEUVER_PROGRESS_MARKER_TTL_MS)
     private var lastSentEtaKey: String = ""
     private var lastSentEtaTimeKey: String = ""
+    // Повторяем только время. Приборка может пропустить первый кадр, идущий сразу за расстоянием.
+    private val etaRepeat = Runnable {
+        synchronized(this@NavigationFeature) {
+            if (state.active && !state.finishReached && state.source == DIRECT_SOURCE) {
+                sendEtaTimeIfChanged(repeat = true)
+            }
+        }
+    }
     private var lastSentNavigationText: String = ""
     private var activeManeuverHintText: String = ""
     private var lastSentFinishDirectionKey: String = ""
@@ -230,7 +238,7 @@ class NavigationFeature private constructor(context: Context) {
                             displayedFinishDirectionStep,
                             targetFinishDirectionStep,
                         )
-                    sendFinishDirectionStep(
+                    val advanced = sendFinishDirectionStep(
                         next,
                         targetFinishDirectionStep,
                         activeFinishDirectionDistance,
@@ -241,7 +249,7 @@ class NavigationFeature private constructor(context: Context) {
                         ),
                         false,
                     )
-                    scheduleFinishDirectionAnimation()
+                    if (advanced) scheduleFinishDirectionAnimation()
                 }
             }
         }
@@ -1249,6 +1257,8 @@ class NavigationFeature private constructor(context: Context) {
         if (dashboardRoadLimit.source == NavigationSourcePolicy.SOURCE_DIRECT) dashboardRoadLimit = DashboardRoadSpeedLimit.NONE
         pendingDirectRoad.clear()
         pendingDirectMetrics.clear()
+        handler.removeCallbacks(etaRepeat)
+        handler.removeCallbacks(ynkStatusRepeat)
         ynkLanes.clear()
         ynkText.clearRoute()
         handler.removeCallbacks(ynkLanesExpiry)
@@ -9841,38 +9851,21 @@ class NavigationFeature private constructor(context: Context) {
         }
     }
 
-    private fun sendEtaTimeIfChanged() {
-        val remainingMode: Boolean =
-            AppSettings.navEtaTimeMode(app) == AppSettings.NAV_ETA_TIME_REMAINING
-        var hourMinute: IntArray? =
-            if (remainingMode) NavigationFeature.durationHourMinute(state.routeTime) else null
-        if (hourMinute == null) hourMinute = NavigationFeature.arrivalHourMinute(state.arrivalTime)
-        if (hourMinute == null) return
-        val key: String =
-            (if (remainingMode) "remaining|" else "arrival|") +
-                hourMinute.get(0) +
-                ":" +
-                hourMinute.get(1)
-        if (key.equals(lastSentEtaTimeKey)) return
+    private fun sendEtaTimeIfChanged(repeat: Boolean = false) {
+        val remaining = AppSettings.navEtaTimeMode(app) == AppSettings.NAV_ETA_TIME_REMAINING
+        val duration = if (remaining) durationHourMinute(state.routeTime) else null
+        // YNK transmits these fields separately. After a mid-trip start ArrivalTime may arrive first.
+        // Displaying 23:08 until the actual 00:06 arrives makes a short drive look like a day.
+        if (remaining && duration == null && state.source == DIRECT_SOURCE && AppSettings.ynkProfile(app)) return
+        val time = duration ?: arrivalHourMinute(state.arrivalTime) ?: return
+        val key = (if (remaining) "remaining|" else "arrival|") + time[0] + ":" + time[1]
+        if (!repeat && key == lastSentEtaTimeKey) return
         rememberRouteWrite(confirmedDirectRoute(), { lastSentEtaTimeKey = key }) {
-            sender.sendEtaTime(hourMinute.get(0), hourMinute.get(1))
+            sender.sendEtaTime(time[0], time[1])
         }
         handler.removeCallbacks(etaRepeat)
-        if (state.source == DIRECT_SOURCE) handler.postDelayed(etaRepeat, ETA_FIRST_REPEAT_MS)
-    }
-
-    /**
-     * Время уходит вплотную за расстоянием и меняется раз в минуту. Если приборка пропустила кадр,
-     * она осталась бы без времени, поэтому повторяем его отдельно от остальных.
-     */
-    private val etaRepeat: Runnable = Runnable {
-        synchronized(this@NavigationFeature) {
-            if (!state.active || state.finishReached || state.source != DIRECT_SOURCE)
-                return@synchronized
-            lastSentEtaTimeKey = ""
-            sendEtaTimeIfChanged()
-            handler.removeCallbacks(etaRepeat)
-            handler.postDelayed(etaRepeat, ETA_REPEAT_MS)
+        if (state.source == DIRECT_SOURCE) {
+            handler.postDelayed(etaRepeat, if (repeat) ETA_REPEAT_MS else ETA_FIRST_REPEAT_MS)
         }
     }
 
@@ -10335,8 +10328,9 @@ class NavigationFeature private constructor(context: Context) {
                     displayedFinishDirectionStep,
                     targetFinishDirectionStep,
                 )
-        sendFinishDirectionStep(next, targetFinishDirectionStep, sendDistance, km, reason, force)
-        scheduleFinishDirectionAnimation()
+        if (sendFinishDirectionStep(next, targetFinishDirectionStep, sendDistance, km, reason, force)) {
+            scheduleFinishDirectionAnimation()
+        }
     }
 
     private fun sendFinishDirectionStep(
@@ -10346,7 +10340,7 @@ class NavigationFeature private constructor(context: Context) {
         km: Boolean,
         reason: String?,
         force: Boolean,
-    ) {
+    ): Boolean {
         val step: Int = NavigationFeature.normalizeCompassStep(uiStep)
         val target: Int = NavigationFeature.normalizeCompassStep(targetStep)
         val now: Long = System.currentTimeMillis()
@@ -10358,9 +10352,23 @@ class NavigationFeature private constructor(context: Context) {
                 key.equals(lastSentFinishDirectionKey) &&
                 age < NavigationFeature.FINISH_DIRECTION_DUPLICATE_TX_MS
         )
-            return
-        lastSentFinishDirectionKey = key
-        lastFinishDirectionAt = now
+            return true
+        when (sender.sendDirectionToFinish(step, sendDistance, km, force)) {
+            AdapterTxOutcome.WRITTEN -> {
+                lastSentFinishDirectionKey = key
+                lastFinishDirectionAt = now
+            }
+            null -> {
+                // Several adjacent steps may encode the same arrow. Advance without logging a write.
+                displayedFinishDirectionStep = step
+                return true
+            }
+            else -> {
+                lastSentFinishDirectionKey = ""
+                lastFinishDirectionAt = 0L
+                return false
+            }
+        }
         displayedFinishDirectionStep = step
         lastKnownFinishDirectionStep = step
         val visual: String =
@@ -10371,7 +10379,7 @@ class NavigationFeature private constructor(context: Context) {
                 " / " +
                 NavigationFeature.clusterDistanceText(sendDistance, km))
         clusterTx.markCustomManeuverVisual("finish_direction|" + key, visual, true)
-        sender.sendDirectionToFinish(step, sendDistance, km)
+        return true
     }
 
     private fun scheduleFinishDirectionAnimation() {
@@ -11062,6 +11070,7 @@ class NavigationFeature private constructor(context: Context) {
     private fun resetNavigationSendCache() {
         lastSentEtaKey = ""
         lastSentEtaTimeKey = ""
+        handler.removeCallbacks(etaRepeat)
         lastSentFinishDirectionKey = ""
         lastFinishDirectionAt = 0L
         lastRouteFinishEtaAt = 0L
@@ -15652,9 +15661,14 @@ class NavigationFeature private constructor(context: Context) {
                 .format(Date(System.currentTimeMillis() + addMinutes * 60000L))
         }
 
+        private val ARRIVAL_CLOCK = Pattern.compile("(\\d{1,2})\\s*[:.]\\s*(\\d{2})")
+        private val DURATION_CLOCK = Pattern.compile("(\\d{1,3})\\s*[:.]\\s*(\\d{1,2})")
+        private val DURATION_HOURS = Pattern.compile("(\\d+)\\s*(?:ч|час|часа|часов|h|hr|hrs|hour|hours)")
+        private val DURATION_MINUTES = Pattern.compile("(\\d+)\\s*(?:мин|минута|минуты|минут|min|mins|minute|minutes|m)")
+
         private fun arrivalHourMinute(value: String?): IntArray? {
             if (value.isNullOrEmpty()) return null
-            val matcher = Pattern.compile("(\\d{1,2})\\s*[:.]\\s*(\\d{2})").matcher(value.trim { it <= ' ' })
+            val matcher = ARRIVAL_CLOCK.matcher(value.trim { it <= ' ' })
             if (!matcher.find()) return null
             try {
                 val hour: Int = Integer.parseInt(matcher.group(1))
@@ -15669,43 +15683,33 @@ class NavigationFeature private constructor(context: Context) {
         private fun durationHourMinute(value: String?): IntArray? {
             if (value.isNullOrEmpty()) return null
             val text = value.lowercase(Locale.US).replace(',', '.').trim { it <= ' ' }
-            val clock = Pattern.compile("(\\d{1,3})\\s*[:.]\\s*(\\d{1,2})").matcher(text)
+            val clock = DURATION_CLOCK.matcher(text)
             if (clock.find()) {
                 return NavigationFeature.normalizedHourMinute(
                     NavigationFeature.parseInt(clock.group(1), 0),
                     NavigationFeature.parseInt(clock.group(2), 0),
                 )
             }
-            val hours: Int =
-                NavigationFeature.numberBeforeUnit(text, "(?:ч|час|часа|часов|h|hr|hrs|hour|hours)")
-            var minutes: Int =
-                NavigationFeature.numberBeforeUnit(
-                    text,
-                    "(?:мин|минута|минуты|минут|min|mins|minute|minutes|m)",
-                )
+            val hours = numberBeforeUnit(text, DURATION_HOURS)
+            var minutes = numberBeforeUnit(text, DURATION_MINUTES)
             if (hours <= 0 && minutes <= 0) {
                 val number = NavigationFeature.NUMBER!!.matcher(text)
                 if (number.find())
                     minutes = Math.round(NavigationFeature.parseFloat(number.group()))
             }
-            if (hours <= 0 && minutes <= 0) return null
+            if (hours <= 0 && minutes <= 0 && text != "0 мин") return null
             return NavigationFeature.normalizedHourMinute(hours, minutes)
         }
 
         private fun normalizedHourMinute(hours: Int, minutes: Int): IntArray {
-            var hours: Int = hours
-            var minutes: Int = minutes
-            if (minutes >= 60) {
-                hours += minutes / 60
-                minutes = minutes % 60
-            }
-            if (hours < 0) hours = 0
-            if (minutes < 0) minutes = 0
-            return intArrayOf(Math.min(hours, 23), Math.min(minutes, 59))
+            // 0x49 has a 24-hour clock. A duration crossing midnight must not jump back to 23:00.
+            val total = (hours.coerceAtLeast(0) * 60L + minutes.coerceAtLeast(0))
+                .coerceAtMost(23 * 60L + 59).toInt()
+            return intArrayOf(total / 60, total % 60)
         }
 
-        private fun numberBeforeUnit(text: String?, unitPattern: String?): Int {
-            val matcher = Pattern.compile("(\\d+)\\s*" + unitPattern).matcher(text)
+        private fun numberBeforeUnit(text: String?, unitPattern: Pattern): Int {
+            val matcher = unitPattern.matcher(text)
             if (!matcher.find()) return 0
             return NavigationFeature.parseInt(matcher.group(1), 0)
         }

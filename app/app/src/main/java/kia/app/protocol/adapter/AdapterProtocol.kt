@@ -37,6 +37,7 @@ object AdapterProtocol {
 
     private const val TEXT_MAX_CHARS: Int = 28
     private const val NAV_TEXT_MAX_UTF16_BYTES: Int = 56
+    private const val HEX_DIGITS = "0123456789ABCDEF"
     private var mediaSecond: Int = 1
 
     @JvmStatic
@@ -317,7 +318,8 @@ object AdapterProtocol {
 
     @JvmStatic
     fun navText(value: String?): ByteArray? {
-        if (value.isNullOrEmpty()) {
+        val trimmed = value.orEmpty().trim()
+        if (trimmed.isEmpty()) {
             return AdapterProtocol.checksum(
                 byteArrayOf(
                     0xBB.toByte(),
@@ -332,16 +334,18 @@ object AdapterProtocol {
                 )
             )
         }
-        val text = value.trim().toByteArray(StandardCharsets.UTF_16LE)
-        val length: Int = Math.min(text.size, AdapterProtocol.NAV_TEXT_MAX_UTF16_BYTES) and 1.inv()
-        val frame: ByteArray = ByteArray(length + 7)
+        // Limit the payload before encoding, keeping surrogate pairs intact at the boundary.
+        var end = minOf(trimmed.length, NAV_TEXT_MAX_UTF16_BYTES / 2)
+        if (end < trimmed.length && Character.isSurrogatePair(trimmed[end - 1], trimmed[end])) end--
+        val text = trimmed.substring(0, end).toByteArray(StandardCharsets.UTF_16LE)
+        val frame = ByteArray(text.size + 7)
         frame[0] = 0xBB.toByte()
         frame[1] = 0x41
         frame[2] = 0xA1.toByte()
         frame[3] = frame.size.toByte()
         frame[4] = AdapterProtocol.CMD_NAV_TEXT.toByte()
         frame[5] = 0xF0.toByte()
-        System.arraycopy(text, 0, frame, 6, length)
+        text.copyInto(frame, destinationOffset = 6)
         return AdapterProtocol.checksum(frame)
     }
 
@@ -617,13 +621,12 @@ object AdapterProtocol {
 
     @JvmStatic
     fun hex(data: ByteArray?): String {
-        if (data == null) return ""
-        val out: StringBuilder = StringBuilder()
-        for (b: Byte in data) {
-            if (out.length > 0) out.append(' ')
-            val v: Int = b.toInt() and 0xff
-            if (v < 16) out.append('0')
-            out.append(Integer.toHexString(v).uppercase(Locale.US))
+        if (data == null || data.isEmpty()) return ""
+        val out = StringBuilder(data.size * 3 - 1)
+        for (b in data) {
+            if (out.isNotEmpty()) out.append(' ')
+            val v = b.toInt() and 0xff
+            out.append(HEX_DIGITS[v ushr 4]).append(HEX_DIGITS[v and 0x0f])
         }
         return out.toString()
     }

@@ -87,6 +87,44 @@ public final class PendingFrameQueueTest {
     }
 
     @Test
+    public void reconnectUnderLoadPreservesOnAndLatestArrivalInWireOrder() {
+        PendingFrameQueue queue = new PendingFrameQueue(80);
+        queue.offer(AdapterProtocol.navOn(true));
+        queue.offer(AdapterProtocol.etaTime(18, 29));
+        queue.offer(AdapterProtocol.navText("Абая"));
+        queue.offer(AdapterProtocol.etaDistance(278.4f, true));
+        queue.offer(AdapterProtocol.maneuver("context_ra_turn_right", 120f, false, false, 3));
+        queue.offer(AdapterProtocol.etaTime(18, 30));
+        for (int i = 0; i < 80; i++) queue.offer(frame(0x30, i));
+
+        assertEquals(80, queue.size());
+        assertEquals("BB 41 A1 07 48 01 ED", AdapterProtocol.hex(queue.poll()));
+        assertEquals("BB 41 A1 0E 45 0D 00 00 0C 00 78 00 30 B1", AdapterProtocol.hex(queue.poll()));
+        assertEquals("BB 41 A1 0B 47 00 01 16 04 01 0B", AdapterProtocol.hex(queue.poll()));
+        assertEquals("BB 41 A1 08 49 12 1E 1E", AdapterProtocol.hex(queue.poll()));
+        assertEquals("BB 41 A1 0F 4A F0 10 04 31 04 30 04 4F 04 B6", AdapterProtocol.hex(queue.poll()));
+        for (int i = 5; i < 80; i++) assertEquals(i, queue.poll()[5] & 0xff);
+        assertNull(queue.poll());
+    }
+
+    @Test
+    public void offSurvivesOverflowAndDiscardsEveryFieldOfTheOldRoute() {
+        PendingFrameQueue queue = new PendingFrameQueue(80);
+        queue.offer(AdapterProtocol.navOn(true));
+        queue.offer(AdapterProtocol.etaTime(18, 30));
+        queue.offer(AdapterProtocol.navText("Абая"));
+        queue.offer(AdapterProtocol.etaDistance(250f, false));
+        queue.offer(AdapterProtocol.directionToFinish(6, 120f, false));
+        queue.offer(AdapterProtocol.navOn(false));
+        assertEquals(1, queue.size());
+        for (int i = 0; i < 80; i++) queue.offer(frame(0x30, i));
+
+        assertEquals("BB 41 A1 07 48 00 EC", AdapterProtocol.hex(queue.poll()));
+        for (int i = 1; i < 80; i++) assertEquals(i, queue.poll()[5] & 0xff);
+        assertNull(queue.poll());
+    }
+
+    @Test
     public void offlineSpeedLimitChangesAreNeverReplayed() {
         PendingFrameQueue queue = new PendingFrameQueue(80);
 

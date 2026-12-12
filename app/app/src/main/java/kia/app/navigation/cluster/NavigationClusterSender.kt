@@ -20,25 +20,19 @@ class NavigationClusterSender(context: Context) {
     private val tbtOutput: TbtNavigationOutput = TbtNavigationOutput()
     private val finishDirectionOutput: FinishDirectionNavigationOutput =
         FinishDirectionNavigationOutput()
-    private var lastFinishDirectionVisualKey: String? = ""
-    private var lastFinishDirectionFrameAt: Long = 0
-    private var lastRouteManeuverId: String? = ""
-    private var lastNavigationActive: Boolean? = null
+    private val visuals = NavigationVisualWriter(::sendRoute) { SystemClock.elapsedRealtime() }
     internal val directReconnect = DirectReconnectRoute()
     internal var directSession: DirectRouteSession? = null
+        set(value) {
+            if (value !== field) visuals.reset()
+            field = value
+        }
 
     init {
         this.app = context.getApplicationContext()
     }
 
-    fun sendActive(active: Boolean): AdapterTxOutcome? {
-        if (lastNavigationActive == null || lastNavigationActive != active) {
-            resetNavigationRoute()
-        }
-        lastNavigationActive = active
-        val frame = AdapterProtocol.navOn(active)
-        return sendRoute(AdapterCommand.loud(if (active) "nav active on" else "nav active off", frame))
-    }
+    fun sendActive(active: Boolean): AdapterTxOutcome = visuals.sendActive(active)
 
     private fun sendRoute(command: AdapterCommand): AdapterTxOutcome? {
         val gateway = AdapterGateway.get(app!!)
@@ -46,22 +40,18 @@ class NavigationClusterSender(context: Context) {
         return if (session == null) gateway.send(command) else gateway.sendDirectNavigation(command, session)
     }
 
-    fun sendManeuver(imageId: String?, distance: Float, km: Boolean) {
+    fun sendManeuver(imageId: String?, distance: Float, km: Boolean): AdapterTxOutcome =
         sendManeuver(imageId, distance, km, -1)
-    }
 
-    fun sendManeuver(imageId: String?, distance: Float, km: Boolean, progressBucket: Int) {
-        if (directReconnect.holdsVisual(directSession)) return
+    fun sendManeuver(imageId: String?, distance: Float, km: Boolean, progressBucket: Int): AdapterTxOutcome {
+        if (directReconnect.holdsVisual(directSession)) return AdapterTxOutcome.BLOCKED
         val logicalProgress: Int = NavigationClusterSender.normalizeProgress(progressBucket)
         val txProgress: Int = AdapterProtocol.txProgressBucket(logicalProgress)
         val tbt: Boolean = NavigationModeSettings.isTbt(app)
         val frame =
             if (tbt) tbtOutput.maneuver(imageId, distance, km, logicalProgress)
             else normalOutput.maneuver(imageId, distance, km, logicalProgress)
-        sendActive(true)
-        resetFinishDirectionOnManeuverChange(imageId)
-        val outcome: AdapterTxOutcome? =
-            sendRoute(AdapterCommand.loud("nav maneuver", frame))
+        val outcome = visuals.sendManeuver(AdapterCommand.loud("nav maneuver", frame))
         val summary: String =
             ("maneuver " +
                 imageId +
@@ -77,6 +67,7 @@ class NavigationClusterSender(context: Context) {
                 " bytes=" +
                 AdapterProtocol.hex(frame))
         recordTx(summary, outcome)
+        return outcome
     }
 
     fun sendManeuverWithGrayRoad(
@@ -85,8 +76,8 @@ class NavigationClusterSender(context: Context) {
         distance: Float,
         km: Boolean,
         progressBucket: Int,
-    ) {
-        if (directReconnect.holdsVisual(directSession)) return
+    ): AdapterTxOutcome {
+        if (directReconnect.holdsVisual(directSession)) return AdapterTxOutcome.BLOCKED
         val logicalProgress: Int = NavigationClusterSender.normalizeProgress(progressBucket)
         val txProgress: Int = AdapterProtocol.txProgressBucket(logicalProgress)
         val tbt: Boolean = NavigationModeSettings.isTbt(app)
@@ -101,10 +92,7 @@ class NavigationClusterSender(context: Context) {
                     km,
                     logicalProgress,
                 )
-        sendActive(true)
-        resetFinishDirectionOnManeuverChange(imageId)
-        val outcome: AdapterTxOutcome? =
-            sendRoute(AdapterCommand.loud("nav maneuver gray", frame))
+        val outcome = visuals.sendManeuver(AdapterCommand.loud("nav maneuver gray", frame))
         if (outcome == AdapterTxOutcome.WRITTEN)
             directSession?.let { DirectSupportTrace.road(it, DirectStartupTrace.RoadUpdate.WRITTEN) }
         val summary: String =
@@ -124,6 +112,7 @@ class NavigationClusterSender(context: Context) {
                 " bytes=" +
                 AdapterProtocol.hex(frame))
         recordTx(summary, outcome)
+        return outcome
     }
 
     fun sendEta(distance: Float, km: Boolean): AdapterTxOutcome? {
@@ -159,7 +148,7 @@ class NavigationClusterSender(context: Context) {
     }
 
     fun sendText(text: String?): AdapterTxOutcome? {
-        val frame = AdapterProtocol.navText(text!!)
+        val frame = AdapterProtocol.navText(text)
         val outcome: AdapterTxOutcome? =
             sendRoute(AdapterCommand.loud("nav text", frame))
         recordTx(
@@ -188,50 +177,23 @@ class NavigationClusterSender(context: Context) {
         return outcome
     }
 
-    fun sendDirectionToFinish(uiStep: Int, distance: Float, km: Boolean) {
-        if (directReconnect.holdsVisual(directSession)) return
+    fun sendDirectionToFinish(
+        uiStep: Int,
+        distance: Float,
+        km: Boolean,
+        force: Boolean = false,
+    ): AdapterTxOutcome? {
+        if (directReconnect.holdsVisual(directSession)) return AdapterTxOutcome.BLOCKED
         val frame = finishDirectionOutput.directionToFinish(uiStep, distance, km)
-        val hex = AdapterProtocol.hex(frame)
-        val visualKey = NavigationClusterSender.finishDirectionVisualKey(frame)
-        val now: Long = SystemClock.elapsedRealtime()
-        if (
-            visualKey.equals(lastFinishDirectionVisualKey) &&
-                now - lastFinishDirectionFrameAt <
-                    NavigationClusterSender.FINISH_DIRECTION_DUPLICATE_TX_MS
-        ) {
-            return
-        }
-        sendActive(true)
-        lastFinishDirectionVisualKey = visualKey
-        lastFinishDirectionFrameAt = now
-        val outcome: AdapterTxOutcome? =
-            sendRoute(AdapterCommand.loud("nav finish direction", frame))
+        val outcome = visuals.sendFinish(frame, force) ?: return null
         recordTx(
-            ("finish direction step=" +
-                uiStep +
-                " dist=" +
-                distance +
-                (if (km) "km" else "m") +
-                " bytes=" +
-                hex),
+            "finish direction step=$uiStep dist=$distance${if (km) "km" else "m"} bytes=${AdapterProtocol.hex(frame)}",
             outcome,
         )
+        return outcome
     }
 
-    fun resetNavigationRoute() {
-        lastFinishDirectionVisualKey = ""
-        lastFinishDirectionFrameAt = 0L
-        lastRouteManeuverId = ""
-    }
-
-    private fun resetFinishDirectionOnManeuverChange(imageId: String?) {
-        val cleanId = NavigationClusterSender.clean(imageId)
-        if (!lastRouteManeuverId!!.isEmpty() && !lastRouteManeuverId.equals(cleanId)) {
-            lastFinishDirectionVisualKey = ""
-            lastFinishDirectionFrameAt = 0L
-        }
-        lastRouteManeuverId = cleanId
-    }
+    fun resetNavigationRoute() = visuals.reset()
 
     private fun recordTx(line: String?, outcome: AdapterTxOutcome?) {
         val recorded: String = NavigationClusterSender.clean(line) + " outcome=" + outcome
@@ -243,8 +205,6 @@ class NavigationClusterSender(context: Context) {
     }
 
     companion object {
-        private const val FINISH_DIRECTION_DUPLICATE_TX_MS: Long = 5000L
-
         @JvmStatic
         fun finishDirectionVisualKey(frame: ByteArray?): String? {
             if (frame == null || frame.size < 13) return AdapterProtocol.hex(frame)

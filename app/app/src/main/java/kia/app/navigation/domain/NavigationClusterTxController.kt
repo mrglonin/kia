@@ -2,6 +2,7 @@ package kia.app.navigation.domain
 
 import java.util.Locale
 import kia.app.navigation.cluster.NavigationClusterSender
+import kia.app.protocol.adapter.AdapterTxOutcome
 
 internal class NavigationClusterTxController(
     sender: NavigationClusterSender?,
@@ -99,9 +100,8 @@ internal class NavigationClusterTxController(
     }
 
     fun resendLastManeuver(): Boolean {
-        if (lastManeuverKey == null) return false
-        send(lastManeuverKey!!, lastManeuverKey!!.equals(lastMainManeuverKey))
-        return true
+        val key = lastManeuverKey ?: return false
+        return send(key, key == lastMainManeuverKey)
     }
 
     fun rememberMainManeuver(imageId: String?, distance: Float, km: Boolean, progressBucket: Int) {
@@ -132,9 +132,7 @@ internal class NavigationClusterTxController(
     }
 
     fun resendLastMainManeuver(): Boolean {
-        if (lastMainManeuverKey == null) return false
-        send(lastMainManeuverKey!!, true)
-        return true
+        return send(lastMainManeuverKey ?: return false, true)
     }
 
     fun clear() {
@@ -144,44 +142,30 @@ internal class NavigationClusterTxController(
         lastCustomVisual = ""
     }
 
-    private fun send(key: NavigationTxKey, rememberAsMain: Boolean) {
-        if (key.grayRoad!!.isEmpty()) {
-            visualSink!!.onClusterVisual(
-                NavigationClusterTxController.clusterVisualText(
-                    key.maneuver,
-                    key.progress,
-                    key.distance,
-                    key.km,
-                )
-            )
+    private fun send(key: NavigationTxKey, rememberAsMain: Boolean): Boolean {
+        val gray = key.grayRoad.orEmpty()
+        val outcome = if (gray.isEmpty()) {
             sender!!.sendManeuver(key.maneuver, key.distance, key.km, key.progress)
         } else {
-            visualSink!!.onClusterVisual(
-                (key.maneuver.toString() +
-                    " + " +
-                    key.grayRoad +
-                    " / " +
-                    NavigationClusterTxController.clusterDistanceText(key.distance, key.km) +
-                    " / progress=" +
-                    key.progress)
-            )
-            sender!!.sendManeuverWithGrayRoad(
-                key.maneuver,
-                key.grayRoad,
-                key.distance,
-                key.km,
-                key.progress,
-            )
+            sender!!.sendManeuverWithGrayRoad(key.maneuver, gray, key.distance, key.km, key.progress)
+        }
+        // A queued or refused turn must never suppress the next attempt, even for the same icon.
+        if (outcome != AdapterTxOutcome.WRITTEN) {
+            lastManeuverKey = null
+            if (rememberAsMain) lastMainManeuverKey = null
+            return false
+        }
+        val visual = if (gray.isEmpty()) {
+            clusterVisualText(key.maneuver, key.progress, key.distance, key.km)
+        } else {
+            "${key.maneuver} + $gray / ${clusterDistanceText(key.distance, key.km)} / progress=${key.progress}"
         }
         lastManeuverKey = key
-        lastMainManeuverKey =
-            NavigationClusterTxController.updatedMainManeuverKey(
-                lastMainManeuverKey,
-                key,
-                rememberAsMain,
-            )
+        lastMainManeuverKey = updatedMainManeuverKey(lastMainManeuverKey, key, rememberAsMain)
         lastCustomKey = ""
         lastCustomVisual = ""
+        visualSink!!.onClusterVisual(visual)
+        return true
     }
 
     companion object {

@@ -31,21 +31,18 @@ internal class PendingFrameQueue(maxSize: Int) {
                 removeSemantic(frame)
             }
         }
-        while (frames.size >= maxSize) frames.pollFirst()
+        if (frames.size >= maxSize) {
+            // A burst of unrelated traffic must not evict ON ahead of its maneuver and ETA,
+            // or lose the only OFF. There are at most five replayable navigation commands.
+            val oldestOther = frames.firstOrNull { !isNavigationFrame(it) }
+            if (oldestOther != null) frames.remove(oldestOther) else frames.pollFirst()
+        }
         frames.offerLast(frame)
         return true
     }
 
     fun poll(): ByteArray? {
-        val navigationOrder: IntArray =
-            intArrayOf(
-                AdapterProtocol.CMD_NAV_ON,
-                AdapterProtocol.CMD_MANEUVER,
-                AdapterProtocol.CMD_ETA,
-                AdapterProtocol.CMD_ETA_TIME,
-                AdapterProtocol.CMD_NAV_TEXT,
-            )
-        for (command: Int in navigationOrder) {
+        for (command in NAVIGATION_ORDER) {
             val iterator: MutableIterator<ByteArray?>? = frames.iterator()
             while (iterator!!.hasNext()) {
                 val frame = iterator.next()
@@ -89,6 +86,15 @@ internal class PendingFrameQueue(maxSize: Int) {
     }
 
     companion object {
+        private val NAVIGATION_ORDER =
+            intArrayOf(
+                AdapterProtocol.CMD_NAV_ON,
+                AdapterProtocol.CMD_MANEUVER,
+                AdapterProtocol.CMD_ETA,
+                AdapterProtocol.CMD_ETA_TIME,
+                AdapterProtocol.CMD_NAV_TEXT,
+            )
+
         @JvmStatic
         fun isNavigationFrame(frame: ByteArray?): Boolean {
             val command: Int = PendingFrameQueue.command(frame)
