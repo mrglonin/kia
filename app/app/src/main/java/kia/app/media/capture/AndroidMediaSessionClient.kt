@@ -19,6 +19,7 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
     private val listenerComponent: ComponentName
     private var lastError: String? = ""
     private var lastInfoKey: String = ""
+    private var lastTitleTraceAt = -TITLE_TRACE_MS
 
     init {
         this.app = context.applicationContext ?: context
@@ -80,6 +81,7 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
         var fallback: AndroidMediaSessionClient.Snapshot? = null
         val universalCandidates: MutableList<AndroidMediaSessionClient.Snapshot?>? =
             if (applyUniversalSelection) ArrayList() else null
+        val untitled = ArrayList<Snapshot>()
         for (controller: MediaController in controllers) {
             if (
                 !TextUtils.isEmpty(packageName) &&
@@ -94,7 +96,10 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
                     else if (yandexTitle == MediaSupportTrace.YandexTitle.UNKNOWN)
                         yandexTitle = MediaSupportTrace.YandexTitle.EMPTY
                 } else null)
-            if (snapshot == null) continue
+            if (snapshot == null) {
+                if (applyUniversalSelection) untitled(controller)?.let { untitled.add(it) }
+                continue
+            }
             if (applyUniversalSelection) {
                 universalCandidates!!.add(snapshot)
                 continue
@@ -107,6 +112,8 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
             if (fallback == null) fallback = snapshot
         }
         if (applyUniversalSelection) {
+            // Играет плеер без названия: на приборке не должен остаться трек другого, стоящего на паузе.
+            if (universalCandidates!!.none { it?.playing == true }) universalCandidates.addAll(0, untitled)
             val selectedIndex: Int =
                 MediaSessionSelectionPolicy.selectIndex(
                     AndroidMediaSessionClient.selectionCandidates(universalCandidates),
@@ -118,6 +125,7 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
                     universalCandidates.get(selectedIndex)
                 else null
             observed(selected, true)
+            traceOtherTitles(controllers, selected)
             reportInfo(selected)
             return selected
         }
@@ -179,6 +187,48 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
             title,
             remainingMs,
             stateCode == PlaybackState.STATE_PLAYING,
+        )
+    }
+
+    /** Радио и эфир часто не отдают название трека. Берём имя станции из очереди или уведомления, иначе имя плеера. */
+    private fun untitled(controller: MediaController): Snapshot? {
+        val pkg = controller.packageName
+        if (pkg == app.packageName || ignore(pkg)) return null
+        val state = controller.playbackState ?: return null
+        if (state.state != PlaybackState.STATE_PLAYING) return null
+        val active = controller.queue?.firstOrNull { it.queueId == state.activeQueueItemId }
+        val title = first(
+            active?.description?.title?.toString(),
+            MediaNotificationListener.mediaTitle(pkg),
+            controller.queueTitle?.toString(),
+            appLabel(pkg),
+        )
+        return if (title.isNullOrEmpty()) null else Snapshot(pkg, "", title, -1L, true)
+    }
+
+    private fun appLabel(pkg: String): String = try {
+        app.packageManager.run { getApplicationLabel(getApplicationInfo(pkg, 0)).toString() }
+    } catch (_: android.content.pm.PackageManager.NameNotFoundException) { "" }
+
+    /** Для отчёта: есть ли у играющего плеера другое название. Сами названия не сохраняются. */
+    private fun traceOtherTitles(controllers: List<MediaController>, selected: Snapshot?) {
+        if (selected?.playing != true) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastTitleTraceAt < TITLE_TRACE_MS) return
+        lastTitleTraceAt = now
+        val controller = controllers.firstOrNull { it.packageName == selected.packageName } ?: return
+        val active = controller.playbackState?.activeQueueItemId
+        fun compare(value: String?) = when (clean(value)) {
+            "" -> "none"
+            selected.title -> "same"
+            else -> "differs"
+        }
+        MediaSupportTrace.titles(
+            selected.packageName,
+            controller.metadata != null,
+            compare(controller.queue?.firstOrNull { it.queueId == active }?.description?.title?.toString()),
+            compare(controller.queueTitle?.toString()),
+            compare(MediaNotificationListener.mediaTitle(selected.packageName)),
         )
     }
 
@@ -253,6 +303,7 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
     }
 
     companion object {
+        private const val TITLE_TRACE_MS = 5_000L
         private val YANDEX_PACKAGES = setOf("ru.yandex.music", "ru.yandex.radio")
         private var instance: AndroidMediaSessionClient? = null
 

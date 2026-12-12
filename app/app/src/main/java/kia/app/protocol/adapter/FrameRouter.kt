@@ -62,7 +62,9 @@ class FrameRouter(context: Context) {
         val len: Int = frame.get(3).toInt() and 0xff
         val current: AdapterState? = StateStore.adapter()
         if (len == 18 && frame.size >= 17) {
-            StateStore.setAdapter(app, current!!.withInfo(AdapterInfoDiscoveryPolicy.decodeUid(frame), null))
+            val uid = AdapterInfoDiscoveryPolicy.decodeUid(frame)
+            kia.app.core.settings.AppSettings.rememberAdapterUid(app!!, uid)
+            StateStore.setAdapter(app, current!!.withInfo(uid, null))
             return
         }
         if (len == 10 && frame.size >= 9) {

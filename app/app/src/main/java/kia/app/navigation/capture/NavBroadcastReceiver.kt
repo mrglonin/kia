@@ -57,7 +57,8 @@ class NavBroadcastReceiver : BroadcastReceiver() {
 
         fun mviteDiagnostics(context: Context): String? =
             if (AppSettings.navSourceMode(context) == AppSettings.NAV_SOURCE_MVITE)
-                DirectMviteIngress.diagnostics(context)
+                if (AppSettings.ynkProfile(context)) YnkDiagnostics.text(context)
+                else DirectMviteIngress.diagnostics(context)
             else null
 
         internal fun receiveDirect(context: Context, update: DirectNavigationUpdate, session: MviteRouteSession) {
@@ -66,6 +67,7 @@ class NavBroadcastReceiver : BroadcastReceiver() {
             if (gateway.mviteRouteSession() !== session) return
             if (!AppService.isRunning()) prepareService(context)
             val feature = NavigationFeature.get(context)
+            update.ynk?.let { feature.handleYnk(it, session) }
             update.base?.let { message ->
                 feature.handleMvite(message, session)
             }

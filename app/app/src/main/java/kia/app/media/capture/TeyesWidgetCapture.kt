@@ -70,6 +70,8 @@ internal class TeyesWidgetCapture(context: Context) {
         onlineRadio!!.stop()
     }
 
+    private var providerMissingUntil = 0L
+
     fun scanNow(): Boolean {
         pokeWidget()
         try {
@@ -177,10 +179,14 @@ internal class TeyesWidgetCapture(context: Context) {
     }
 
     private fun readWidget(): WidgetState? {
+        val now = android.os.SystemClock.elapsedRealtime()
+        // На устройстве без проигрывателя TEYES незачем искать его каждую секунду.
+        if (now < providerMissingUntil) return null
         return try {
             val cursor = app.contentResolver.query(TeyesWidgetCapture.PROGRESS_URI!!, null, null, null, null)
             if (cursor == null) {
                 MediaSupportTrace.widget(MediaSupportTrace.WidgetRead.NO_CURSOR)
+                providerMissingUntil = now + PROVIDER_RETRY_MS
                 return null
             }
             val best = cursor.use {
@@ -567,6 +573,7 @@ internal class TeyesWidgetCapture(context: Context) {
         private val START_ACTION: String = "com.teyes.widget.action.START_SERVICE"
         private val PROGRESS_URI: Uri? = Uri.parse("content://com.teyes.music.provider/progress")
         private const val POLL_MS: Long = 1000L
+        private const val PROVIDER_RETRY_MS: Long = 5000L
         private const val RADIO_SEARCH_POLL_MS: Long = 100L
         private const val RADIO_SEARCH_FAST_HOLD_MS: Long = 1500L
         private const val AM_STABLE_MS: Long = 1500L

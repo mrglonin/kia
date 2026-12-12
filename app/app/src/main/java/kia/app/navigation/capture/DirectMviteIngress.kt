@@ -102,7 +102,7 @@ internal object DirectMviteIngress {
     }
 
     /** Do not access extras/ContentValues before mVite is selected. */
-    fun accept(ctx: Context, raw: () -> Any?): Boolean {
+    fun accept(ctx: Context, decode: (String) -> DirectNavigationUpdate? = MviteDecoder::read, raw: () -> Any?): Boolean {
         if (!enabled(ctx)) return false
         val gateway = AdapterGateway.get(ctx)
         val stamp = SystemClock.elapsedRealtime()
@@ -119,7 +119,7 @@ internal object DirectMviteIngress {
                 if (!enabled(ctx) || SystemClock.elapsedRealtime() - stamp > 2500L) return@Runnable
                 val current = gateway.mviteRouteSession() ?: return@Runnable
                 if (current !== session && activeRoute == null) return@Runnable
-                val update = MviteDecoder.read(event.raw)
+                val update = decode(event.raw)
                 val routeEnded = update?.base?.let { it.kind == MviteNavigationMessage.Kind.ROUTE_ACTIVE && !it.active } == true
                 if (current !== session) {
                     // Only the explicit stop of the unchanged route may survive this race.

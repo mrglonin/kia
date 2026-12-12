@@ -16,6 +16,7 @@ internal data class DirectNavigationUpdate(
     val panelStatus: String? = null,
     val afterRoad: String? = null,
     val diagnosticDescription: String = description,
+    val ynk: YnkUpdate? = null,
 )
 internal interface NavigationEventDecoder {
     fun read(payload: String): DirectNavigationUpdate?
@@ -29,7 +30,11 @@ internal object MviteDecoder {
     }
     fun read(payload: String): DirectNavigationUpdate? {
         installed?.read(payload)?.let { return it }
-        val base = MviteNavigationMessage.parse(payload) ?: return null
+        return MviteNavigationMessage.parse(payload)?.let(::describe)
+    }
+
+    /** Подписи для отладки к уже разобранному событию. */
+    fun describe(base: MviteNavigationMessage): DirectNavigationUpdate? {
         val label = when(base.kind) {
             MviteNavigationMessage.Kind.ROUTE_ACTIVE -> "Маршрут"
             MviteNavigationMessage.Kind.MANEUVER -> "Манёвр"

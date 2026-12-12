@@ -1,5 +1,6 @@
 package kia.app.media.capture
 
+import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import kia.app.core.AppLog
@@ -12,7 +13,18 @@ import kia.app.navigation.domain.NavigationFeature
 class MediaNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
+        connected = this
         MediaNotificationListener.scanActive(this)
+    }
+
+    override fun onListenerDisconnected() {
+        if (connected === this) connected = null
+        super.onListenerDisconnected()
+    }
+
+    override fun onDestroy() {
+        if (connected === this) connected = null
+        super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -36,6 +48,20 @@ class MediaNotificationListener : NotificationListenerService() {
     }
 
     companion object {
+        @Volatile private var connected: MediaNotificationListener? = null
+
+        /** Заголовок уведомления плеера или пустая строка. */
+        internal fun mediaTitle(packageName: String?): String {
+            val listener = connected ?: return ""
+            return try {
+                listener.activeNotifications.orEmpty()
+                    .filter { it.packageName == packageName }
+                    .map { it.notification.extras }
+                    .firstOrNull { it.containsKey(Notification.EXTRA_MEDIA_SESSION) }
+                    ?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+            } catch (_: RuntimeException) { "" }
+        }
+
         private const val IGNORED_LOG_MS: Long = 10000L
         private var lastIgnoredDgis: String = ""
         private var lastIgnoredDgisAt: Long = 0

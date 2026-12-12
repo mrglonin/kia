@@ -50,6 +50,7 @@ class MediaFeature private constructor(context: Context) {
                 MediaTxPolicy.isPhysicalRadioSource(cleanSource, packageName)
             else MediaFeature.isRadioSource(cleanSource, packageName)
         if (radioSource && !TextUtils.isEmpty(cleanArtist)) {
+            RadioDirectory.refresh(app)
             cleanTitle =
                 if (AppSettings.universalMediaProfile(app))
                     RadioStationStore.resolveUniversal(app, cleanSource, cleanArtist, cleanTitle)
@@ -240,6 +241,18 @@ class MediaFeature private constructor(context: Context) {
         if (status.radio() && !TextUtils.isEmpty(status.frequency)) {
             report(status.source, "uart.real", status.frequency, "", -1L, true)
         }
+    }
+
+    /** Справочник загрузился или сменился город: обновляем имя играющей станции, живое имя тюнера не трогаем. */
+    @kotlin.jvm.Synchronized
+    fun onRadioDirectoryChanged(oldNames: Map<String, String>) {
+        val media = StateStore.media()
+        val frequency = RadioStationStore.currentFrequency(media)
+        if (frequency.isEmpty() || !media.playing) return
+        val band = RadioStationStore.currentBand(media)
+        val shown = RadioStationStore.displayName(band, frequency, media.title)
+        if (shown.isNotEmpty() && shown != oldNames[frequency]) return
+        report(media.source, media.packageName, media.artist, "", media.durationMs, true)
     }
 
     @kotlin.jvm.Synchronized

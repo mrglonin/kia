@@ -13,8 +13,8 @@ internal object GithubUpdateManifest {
     const val API = "https://api.github.com/repos/mrglonin/kia/contents/updates/latest.json?ref=main"
     private const val MAX_BYTES = 1024 * 1024
 
-    fun component(name: String, fetch: (String) -> String = ::read): JSONObject {
-        require(name == "app" || name == "navigator")
+    fun component(name: String, adapterKey: String = "", fetch: (String) -> String = ::read): JSONObject {
+        require(name == "app" || name == "navigator" || name == "ynk")
         var last: Exception? = null
         for (source in listOf(RAW, API)) {
             try {
@@ -24,7 +24,7 @@ internal object GithubUpdateManifest {
                     if (content.size > MAX_BYTES) throw IOException("Oversized manifest")
                     manifest = JSONObject(String(content, Charsets.UTF_8))
                 }
-                return manifest.getJSONObject(name)
+                return PrivateUpdates.select(manifest, name, adapterKey) ?: throw IOException("No $name in manifest")
             } catch (ex: Exception) { last = ex }
         }
         throw IOException("Unable to read update manifest", last)

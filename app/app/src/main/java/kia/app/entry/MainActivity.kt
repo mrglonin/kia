@@ -91,6 +91,7 @@ import kia.app.media.cluster.UniversalMediaTxCoordinator
 import kia.app.media.domain.CallFeature
 import kia.app.media.domain.MediaFeature
 import kia.app.media.domain.MediaSettingsVisibilityPolicy
+import kia.app.media.domain.RadioDirectory
 import kia.app.media.domain.RadioStationStore
 import kia.app.media.overlay.MediaOverlayController
 import kia.app.navigation.domain.NavigationFeature
@@ -184,8 +185,8 @@ class MainActivity : Activity() {
     private var sasRatioStatus: TextView? = null
     private var sasRatioInput: EditText? = null
     private var sasRatioPreview: View? = null
-    private val navSourceModeViews: kotlin.Array<View?> = arrayOfNulls<View>(4)
-    private val navSourceModeChecks: kotlin.Array<TextView?> = arrayOfNulls<TextView>(4)
+    private val navSourceModeViews: kotlin.Array<View?> = arrayOfNulls<View>(5)
+    private val navSourceModeChecks: kotlin.Array<TextView?> = arrayOfNulls<TextView>(5)
     private val navTextModeViews: kotlin.Array<View?> = arrayOfNulls<View>(3)
     private val navTextModeChecks: kotlin.Array<TextView?> = arrayOfNulls<TextView>(3)
     private val navRouteModeViews: kotlin.Array<View?> = arrayOfNulls<View>(3)
@@ -314,13 +315,13 @@ class MainActivity : Activity() {
         val now: Long = System.currentTimeMillis()
         val appDue: Boolean =
             force || AppUpdateCheckPolicy.shouldCheck(now, AppSettings.lastAppUpdateCheckAt(this))
-        val navigatorDue = !usingMvite() &&
+        val navigatorDue = ynkUpdatesUsed() &&
             (force || AppUpdateCheckPolicy.shouldCheck(now, AppSettings.lastNavigatorUpdateCheckAt(this)))
         if (!appDue && !navigatorDue) return
         launchUpdateCheckStarted = true
         AppLog.line(
             this,
-            (reason.toString() + " update check: Kia=" + appDue + " Yandex=" + navigatorDue),
+            (reason.toString() + " update check: Kia=" + appDue + " YNK=" + navigatorDue),
         )
         if (appDue) appUpdater!!.checkAsync()
         if (navigatorDue) navigatorUpdater!!.checkAsync()
@@ -357,10 +358,10 @@ class MainActivity : Activity() {
             return
         }
         if (notificationReview) {
-            if (s.appChecking || (!usingMvite() && s.navigatorChecking)) return
+            if (s.appChecking || (ynkUpdatesUsed() && s.navigatorChecking)) return
             notificationReview = false
             if (s.appAvailable && !UpdateOffers.isDismissed(this, s, true)) showUpdateDetails(true, s)
-            else if (!usingMvite() && s.navigatorAvailable && !UpdateOffers.isDismissed(this, s, false)) showUpdateDetails(false, s)
+            else if (ynkUpdatesUsed() && s.navigatorAvailable && !UpdateOffers.isDismissed(this, s, false)) showUpdateDetails(false, s)
             return
         }
 
@@ -374,7 +375,7 @@ class MainActivity : Activity() {
             (motion == NavigationMotionPolicy.State.UNKNOWN && AdapterGateway.get(this).usbReady())) return
         for (app in listOf(true, false)) {
             val ready = if (app) s.appAvailable && !s.appChecking && !s.appDownloading
-                else !usingMvite() && s.navigatorAvailable && !s.navigatorChecking && !s.navigatorDownloading && !s.navigatorInstalling
+                else ynkUpdatesUsed() && s.navigatorAvailable && !s.navigatorChecking && !s.navigatorDownloading && !s.navigatorInstalling
             if (ready && !UpdateOffers.isDismissed(this, s, app) && !UpdateOffers.wasAnnounced(this, s, app)) {
                 UpdateOffers.markAnnounced(this, s, app)
                 showUpdateDetails(app, s, automatic = true)
@@ -385,7 +386,7 @@ class MainActivity : Activity() {
 
     private fun showUpdateDetails(app: Boolean, state: UpdateState, automatic: Boolean = false) {
         val available = if (app) state.appAvailable || state.appDownloaded else state.navigatorAvailable || state.navigatorDownloaded
-        val title = if (app) "Kia CANBUS" else "Яндекс с Kia Core Bridge"
+        val title = if (app) "Kia CANBUS" else "YNK Навигатор"
         val dialog = KiaDialog(this, title, PopupPurpose.UPDATES)
         val key = UpdateOffers.versionKey(state, app)
         val version = if (app) AppUpdateController.releaseNameFor(state) else state.navigatorVersion
@@ -1282,11 +1283,21 @@ class MainActivity : Activity() {
             MainActivity.COLOR_ACCENT_BLUE,
         )
 
+        RadioDirectory.refresh(this)
         val entries: List<RadioStationStore.Entry?>? = RadioStationStore.entries(this)
         val media = StateStore.media()
         val frequency = RadioStationStore.currentFrequency(media)
         val band: String = RadioStationStore.currentBand(media)
         panel.addView(radioStationStats(entries!!))
+        val directory = text(
+            if (RadioDirectory.city.isEmpty()) "Названия FM подтянутся по городу, когда будут координаты и интернет"
+            else if (RadioDirectory.stations().isEmpty()) "Город: ${RadioDirectory.city} · названия ещё не загружены"
+            else "Город: ${RadioDirectory.city} · ${RadioDirectory.CREDIT}",
+            if (isCompact()) 12 else 14,
+            MainActivity.COLOR_MUTED,
+        )
+        directory.setPadding(0, dp(8), 0, 0)
+        panel.addView(directory)
         panel.addView(currentRadioStationCard(band, frequency, media.title))
 
         addActionGrid(
@@ -1690,6 +1701,7 @@ class MainActivity : Activity() {
         ampVisualizer = null
         ampSummary = null
         updatesStatus = null
+        ynkTile = null
         updatesPanelView = null
         firmwareStatus = null
         firmwareActionButton = null
@@ -2940,7 +2952,7 @@ class MainActivity : Activity() {
                 val query: String? = input.getText().toString()
                 val target: Int = settingsTabForQuery(query)
                 if (target < 0) {
-                    input.setError("Не найдено. Попробуйте TPMS, медиа, Yandex, CAN или RCTA")
+                    input.setError("Не найдено. Попробуйте TPMS, медиа, YNK, CAN или RCTA")
                     return@setOnClickListener
                 }
                 if (target == MainActivity.SETTINGS_GENERAL && query.orEmpty().contains("разреш", ignoreCase = true)) focusPermissionsAfterRender = true
@@ -4813,7 +4825,7 @@ class MainActivity : Activity() {
             root,
             "Источник",
             "Выберите источник подсказок. Нажмите mVite, чтобы открыть его настройки.",
-            navSourceAction(AppSettings.NAV_SOURCE_YANDEX, "Yandex", "только Yandex Core Bridge"),
+            ynkSourceAction(),
             navSourceAction(AppSettings.NAV_SOURCE_2GIS, "2GIS", "только dashboard 2GIS"),
             navSourceAction(AppSettings.NAV_SOURCE_MVITE, "mVite", "прямой приём от Навигатора"),
         )
@@ -5032,9 +5044,8 @@ class MainActivity : Activity() {
 
     private fun navigationSourceOutputHint(): String {
         val mode: Int = AppSettings.navSourceMode(this)
-        if (mode == AppSettings.NAV_SOURCE_YANDEX) return "только Yandex"
         if (mode == AppSettings.NAV_SOURCE_2GIS) return "только 2GIS"
-        if (mode == AppSettings.NAV_SOURCE_MVITE) return "только MVite"
+        if (mode == AppSettings.NAV_SOURCE_MVITE) return if (AppSettings.ynkProfile(this)) "только YNK" else "только MVite"
         return "Yandex и 2GIS"
     }
 
@@ -5076,13 +5087,13 @@ class MainActivity : Activity() {
         if (mode == NavigationOutputMode.TBT) return "ETA в TBT"
         if (mode == NavigationOutputMode.FINISH_DIRECTION) return "заменён стрелкой"
         val main: String =
-            if (AppSettings.yandexNavigationEnabled(this) && AppSettings.navStraightUntilMain(this))
+            if (AppSettings.ynkProfile(this) && AppSettings.navStraightUntilMain(this))
                 "основной за " + AppSettings.navMainRevealDistanceMeters(this) + " м"
             else "основной сразу"
         val micro: String =
-            if (AppSettings.navMicroManeuvers(this))
-                "микро до " + AppSettings.navMicroMaxDistanceMeters(this) + " м"
-            else "микро выкл"
+            if (AppSettings.ynkProfile(this) && AppSettings.navMicroManeuvers(this))
+                "полосы за " + AppSettings.navMicroMaxDistanceMeters(this) + " м"
+            else "полосы выкл"
         return main + " · " + micro
     }
 
@@ -5100,27 +5111,24 @@ class MainActivity : Activity() {
     private fun navigationNormalExtraText(): String {
         var speed: String =
             if (AppSettings.navOverspeedTextEnabled(this)) "warning" else "знак скорости"
-        if (AppSettings.navStraightUntilMain(this)) speed += " + прямо"
-        if (AppSettings.navMicroManeuvers(this)) speed += " + ассистент"
+        if (AppSettings.ynkProfile(this) && AppSettings.navStraightUntilMain(this)) speed += " + прямо"
+        if (AppSettings.ynkProfile(this) && AppSettings.navMicroManeuvers(this)) speed += " + ассистент"
         return speed
     }
 
     private fun navigationTextOutputText(mode: Int): String {
         when (mode) {
             1 -> return "после манёвра"
-            2 -> return if (usingMvite()) "остаток маршрута" else "финиш"
+            2 -> return if (AppSettings.mviteProfile(this)) "остаток маршрута" else "финиш"
             0 -> return "текущая улица"
             else -> return "текущая улица"
         }
     }
 
     private fun navigationAssistantOutputText(): String {
+        if (!AppSettings.ynkProfile(this)) return "только с YNK"
         if (!AppSettings.navMicroManeuvers(this)) return "выключен"
-        return ("подсказка до " +
-            AppSettings.navMicroMaxDistanceMeters(this) +
-            " м, держать " +
-            AppSettings.navMicroHoldSeconds(this) +
-            "с")
+        return "подсказка за " + AppSettings.navMicroMaxDistanceMeters(this) + " м"
     }
 
     private fun navNormalSettingsEnabled(): Boolean {
@@ -5156,12 +5164,24 @@ class MainActivity : Activity() {
             finishCompassAutoToggle = addInlineSwitch(
                 panel,
                 "Компас к финишу",
-                "300 м всегда, до 1 км после последнего манёвра",
+                "Стрелка на финиш вместо манёвров в конце маршрута",
                 AppSettings.navFinishCompassAuto(this),
                 CompoundButton.OnCheckedChangeListener { button, enabled ->
                     toggleFinishCompassAuto(button, enabled)
                 },
             )
+            if (AppSettings.navFinishCompassAuto(this)) {
+                addSettingsSubHeader(panel, "Включать стрелку за", "Остаток пути до финиша. Манёвры на этом участке не показываются.")
+                val choices = AppSettings.NAV_FINISH_COMPASS_CHOICES
+                addActionGridColumns(panel, choices.size, *choices.map { meters ->
+                    choiceAction(
+                        if (meters < 1000) "$meters м" else "${meters / 1000} км",
+                        null,
+                        AppSettings.navFinishCompassMeters(this) == meters,
+                        Runnable { AppSettings.setNavFinishCompassMeters(this, meters); renderTab(); refresh() },
+                    )
+                }.toTypedArray())
+            }
         }
         panel.addView(settingsDivider())
         addSettingsSubHeader(
@@ -5190,7 +5210,7 @@ class MainActivity : Activity() {
             if (normalMode) "манёвр маршрута, серая дорога и текстовые строки"
             else "доступно только в режиме маршрута Обычный",
         )
-        val yandexNormalMode: Boolean = normalMode && AppSettings.yandexNavigationEnabled(this)
+        val yandexNormalMode: Boolean = normalMode && AppSettings.ynkProfile(this)
         addActionGrid(
             panel,
             navSettingsAction(navAddressAction(0, "Улица сейчас", "текущая улица"), normalMode),
@@ -5199,7 +5219,7 @@ class MainActivity : Activity() {
                 normalMode,
             ),
             navSettingsAction(
-                if (usingMvite()) navAddressAction(2, "Остаток маршрута", "расстояние и время до финиша")
+                if (AppSettings.mviteProfile(this)) navAddressAction(2, "Остаток маршрута", "расстояние и время до финиша")
                 else navAddressAction(2, "Улица финиша", "адрес или место назначения"),
                 normalMode,
             ),
@@ -5220,14 +5240,15 @@ class MainActivity : Activity() {
                 normalMode,
             ),
         )
+        if (AppSettings.ynkProfile(this)) {
         straightUntilMainToggle =
             addInlineSwitch(
                 panel,
-                "До манёвра показывать прямо · Яндекс",
+                "До манёвра показывать прямо · YNK",
                 if (yandexNormalMode)
-                    "основной знак появится только за выбранное расстояние; микроподсказки сохраняются"
+                    "основной знак появится только за выбранное расстояние; подсказки по полосам сохраняются"
                 else if (!normalMode) "доступно только в режиме маршрута Обычный"
-                else "доступно для источника Яндекс",
+                else "доступно для источника YNK",
                 AppSettings.navStraightUntilMain(this),
                 CompoundButton.OnCheckedChangeListener { button: CompoundButton?, enabled: Boolean
                     ->
@@ -5237,18 +5258,22 @@ class MainActivity : Activity() {
         straightUntilMainToggle!!.setEnabled(yandexNormalMode)
         straightUntilMainToggle!!.setAlpha(if (yandexNormalMode) 1f else 0.45f)
         addActionGrid(panel, navMainRevealDistanceCycleAction(yandexNormalMode))
+        }
+        // Полосы с расстоянием присылает только YNK: у 2GIS и mVite переключатель ничего бы не делал.
+        if (!AppSettings.ynkProfile(this)) return panel
         panel.addView(settingsDivider())
         addSettingsSubHeader(
             panel,
             "2. Ассистент манёвров",
-            if (normalMode) "короткая жёлтая подсказка перед сложным манёвром"
+            if (normalMode) "куда ехать на перекрёстке раньше манёвра, по полосам YNK"
             else "доступно только в режиме маршрута Обычный",
         )
         microManeuverToggle =
             addInlineSwitch(
                 panel,
                 "Ассистент подсказок",
-                if (normalMode) "может заменить основной манёвр рядом с lane-подсказкой"
+                if (normalMode)
+                    "перед перекрёстком покажет стрелку по полосам и метры до него, потом вернёт манёвр"
                 else "сначала выберите режим маршрута Обычный",
                 AppSettings.navMicroManeuvers(this),
                 CompoundButton.OnCheckedChangeListener { button: CompoundButton?, enabled: Boolean
@@ -5258,12 +5283,71 @@ class MainActivity : Activity() {
             )
         microManeuverToggle!!.setEnabled(normalMode)
         microManeuverToggle!!.setAlpha(if (normalMode) 1f else 0.45f)
-        addActionGrid(
-            panel,
-            navMicroDistanceCycleAction(normalMode),
-            navMicroHoldAfterCycleAction(normalMode),
-        )
+        addActionGrid(panel, navMicroDistanceCycleAction(normalMode))
+        addYnkTextOptions(panel, normalMode)
         return panel
+    }
+
+    /** Светофоры, события и пробки временно встают на место улицы; предупреждения о скорости и камере важнее. */
+    private fun addYnkTextOptions(panel: LinearLayout, normalMode: Boolean) {
+        panel.addView(settingsDivider())
+        addSettingsSubHeader(
+            panel,
+            "3. Текст вместо улицы · YNK",
+            if (normalMode) "на время заменяет улицу на панели, потом возвращает её"
+            else "доступно только в режиме маршрута Обычный",
+        )
+        fun changed() {
+            NavigationFeature.get(this)!!.onYnkTextSettingsChanged()
+            renderTab()
+            refresh()
+        }
+        fun switch(title: String, hint: String, checked: Boolean, set: (Boolean) -> Unit) {
+            val toggle = addInlineSwitch(panel, title, hint, checked,
+                CompoundButton.OnCheckedChangeListener { _, enabled -> set(enabled); changed() })
+            toggle.setEnabled(normalMode)
+            toggle.setAlpha(if (normalMode) 1f else 0.45f)
+        }
+        fun choice(title: String, hint: String, enabled: Boolean, dialog: String, current: Int,
+                   values: IntArray, label: (Int) -> String, set: (Int) -> Unit): View {
+            val button = action(title, hint,
+                if (enabled) MainActivity.COLOR_ACCENT_BLUE else MainActivity.COLOR_MUTED, false,
+                Runnable {
+                    if (!enabled) return@Runnable
+                    KiaAlertBuilder(this).setTitle(dialog)
+                        .setSingleChoiceItems(Array<String?>(values.size) { label(values[it]) }, values.indexOf(current),
+                            { view, which -> set(values[which]); view.dismiss(); changed() })
+                        .setNegativeButton("Отмена", null).show()
+                })
+            button.setEnabled(enabled)
+            button.setAlpha(if (enabled) 1f else 0.45f)
+            return button
+        }
+
+        val lights = AppSettings.navYnkLightText(this)
+        switch("Светофор", "расстояние, а где Яндекс знает сигнал — цвет и секунды", lights) {
+            AppSettings.setNavYnkLightText(this, it)
+        }
+        val meters = AppSettings.navYnkLightMeters(this)
+        addActionGrid(panel, choice("Показывать за $meters м",
+            if (lights) "расстояние до светофора" else "сначала включите светофор", normalMode && lights,
+            "За сколько показывать светофор", meters, AppSettings.NAV_YNK_LIGHT_METERS_CHOICES, { "$it м" }) {
+            AppSettings.setNavYnkLightMeters(this, it)
+        })
+
+        val events = AppSettings.navYnkEventText(this)
+        val jams = AppSettings.navYnkJamText(this)
+        switch("Дорожные события", "камера, ДТП, ремонт, школа и другое ближе 1 км", events) {
+            AppSettings.setNavYnkEventText(this, it)
+        }
+        switch("Пробки", "балл пробок в городе", jams) { AppSettings.setNavYnkJamText(this, it) }
+        val interval = AppSettings.navYnkTextIntervalSeconds(this)
+        addActionGrid(panel, choice("Раз в $interval с",
+            if (events || jams) "события и пробки, каждое на 5 секунд" else "сначала включите события или пробки",
+            normalMode && (events || jams), "Как часто показывать события и пробки", interval,
+            AppSettings.NAV_YNK_TEXT_INTERVAL_CHOICES, { "$it с" }) {
+            AppSettings.setNavYnkTextIntervalSeconds(this, it)
+        })
     }
 
     private fun renderAdasSettingsTab(root: LinearLayout) {
@@ -5687,6 +5771,15 @@ class MainActivity : Activity() {
             )
         privacyLp.setMargins(0, dp(8), 0, 0)
         panel.addView(privacy, privacyLp)
+        addInlineSwitch(
+            panel,
+            "Отчёты о вылетах",
+            "Если Kia закроется с ошибкой, отправить на glonin.kz место ошибки, версию Kia, Android и модель устройства. Без маршрутов, музыки и номера адаптера.",
+            AppSettings.crashReportsEnabled(this),
+            CompoundButton.OnCheckedChangeListener { _, enabled ->
+                AppSettings.setCrashReportsEnabled(this, enabled)
+            },
+        )
         panel.addView(settingsDivider())
         addSettingsSubHeader(panel, "Проверка работы", null)
         addActionGrid(panel,
@@ -6179,7 +6272,9 @@ class MainActivity : Activity() {
             canbusDebugStatus!!.setText(canbusDebugText())
         }
         if (updatesStatus != null) {
-            updatesStatus!!.setText(updatesText())
+            val text = updatesText()
+            if (text != updatesStatus!!.text.toString()) refreshYnkTile()
+            updatesStatus!!.setText(text)
         }
         maybeShowLaunchUpdatePrompt()
         if (firmwareStatus != null) {
@@ -7026,15 +7121,36 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun ynkSourceAction(): View {
+        return choiceAction(
+            "YNK",
+            "Яндекс Навигатор для Kia",
+            AppSettings.ynkProfile(this),
+            Runnable {
+                AppSettings.setYnkProfile(this, true)
+                setNavSourceMode(AppSettings.NAV_SOURCE_MVITE)
+                renderTab()
+            },
+            navSourceModeViews,
+            navSourceModeChecks,
+            4,
+        )
+    }
+
     private fun navSourceAction(mode: Int, title: String?, hint: String?): View {
         return choiceAction(
             title,
             hint,
-            AppSettings.navSourceMode(this) == mode,
+            AppSettings.navSourceMode(this) == mode &&
+                !(mode == AppSettings.NAV_SOURCE_MVITE && AppSettings.ynkProfile(this)),
             Runnable {
-                if (mode == AppSettings.NAV_SOURCE_MVITE) {
-                    MviteSetup.show(this) { setNavSourceMode(mode) }
-                } else setNavSourceMode(mode)
+                // Профиль YNK снимаем только вместе с выбором: отмена в окне mVite ничего не меняет.
+                val select = {
+                    AppSettings.setYnkProfile(this, false)
+                    setNavSourceMode(mode)
+                    renderTab()
+                }
+                if (mode == AppSettings.NAV_SOURCE_MVITE) MviteSetup.show(this) { select() } else select()
             },
             navSourceModeViews,
             navSourceModeChecks,
@@ -7086,11 +7202,11 @@ class MainActivity : Activity() {
         val enabled: Boolean = normalMode && AppSettings.navMicroManeuvers(this)
         val hint: String =
             if (!normalMode) "доступно только в обычном режиме"
-            else if (enabled) "максимальная дистанция для краткой подсказки"
+            else if (enabled) "расстояние до перекрёстка, с которого видна подсказка"
             else "сначала включите ассистент подсказок"
         val button: View =
             action(
-                "Микро до " + navMicroDistanceText(meters),
+                "Показывать за " + navMicroDistanceText(meters),
                 hint,
                 if (enabled) MainActivity.COLOR_ACCENT_BLUE else MainActivity.COLOR_MUTED,
                 false,
@@ -7098,7 +7214,7 @@ class MainActivity : Activity() {
                     if (!navNormalSettingsEnabled() || !AppSettings.navMicroManeuvers(this))
                         return@Runnable
                     showMeterChoice(
-                        "Дистанция микроподсказки",
+                        "За сколько показывать подсказку",
                         meters,
                         intArrayOf(100, 150, 200, 250, 300, 400, 500),
                         IntSetter { meters: Int -> this.setNavMicroMaxDistanceMeters(meters) },
@@ -7113,7 +7229,7 @@ class MainActivity : Activity() {
         val enabled: Boolean = available && AppSettings.navStraightUntilMain(this)
         val hint: String =
             if (!navNormalSettingsEnabled()) "доступно только в обычном режиме"
-            else if (!AppSettings.yandexNavigationEnabled(this)) "доступно для источника Яндекс"
+            else if (!AppSettings.ynkProfile(this)) "доступно для источника YNK"
             else if (enabled) "100 / 200 / 300 / 400 / 500 м"
             else "сначала включите показ прямо до манёвра"
         val button: View =
@@ -7125,7 +7241,7 @@ class MainActivity : Activity() {
                 Runnable {
                     if (
                         !navNormalSettingsEnabled() ||
-                            !AppSettings.yandexNavigationEnabled(this) ||
+                            !AppSettings.ynkProfile(this) ||
                             !AppSettings.navStraightUntilMain(this)
                     )
                         return@Runnable
@@ -7159,28 +7275,6 @@ class MainActivity : Activity() {
             )
             .setNegativeButton("Отмена", null)
             .show()
-    }
-
-    private fun navMicroHoldAfterCycleAction(normalMode: Boolean): View? {
-        val seconds: Int = AppSettings.navMicroHoldSeconds(this)
-        val enabled: Boolean = normalMode && AppSettings.navMicroManeuvers(this)
-        val hint: String =
-            if (!normalMode) "доступно только в обычном режиме"
-            else if (enabled) "сколько держать подсказку после проезда"
-            else "сначала включите ассистент подсказок"
-        val button: View =
-            action(
-                "После проезда " + seconds + "с",
-                hint,
-                if (enabled) MainActivity.COLOR_ACCENT_BLUE else MainActivity.COLOR_MUTED,
-                false,
-                Runnable {
-                    if (!navNormalSettingsEnabled() || !AppSettings.navMicroManeuvers(this))
-                        return@Runnable
-                    setNavMicroHoldSeconds(nextValue(seconds, intArrayOf(5, 10, 15)))
-                },
-            )
-        return navSettingsAction(button, enabled)
     }
 
     private fun navManeuverTextCycleAction(): View? {
@@ -7230,17 +7324,6 @@ class MainActivity : Activity() {
             this,
             "Navigation finish direction lead meters: " +
                 AppSettings.navFinishDirectionLeadMeters(this),
-        )
-        renderTab()
-        refresh()
-    }
-
-    private fun setNavMicroHoldSeconds(seconds: Int) {
-        AppSettings.setNavMicroHoldSeconds(this, seconds)
-        AppLog.line(
-            this,
-            "Navigation maneuver assistant hold after seconds: " +
-                AppSettings.navMicroHoldSeconds(this),
         )
         renderTab()
         refresh()
@@ -7354,7 +7437,7 @@ class MainActivity : Activity() {
     }
 
     private fun toggleStraightUntilMain(button: CompoundButton?, enabled: Boolean) {
-        if (!navNormalSettingsEnabled() || !AppSettings.yandexNavigationEnabled(this)) {
+        if (!navNormalSettingsEnabled() || !AppSettings.ynkProfile(this)) {
             updateStraightUntilMainToggle()
             return
         }
@@ -7489,7 +7572,7 @@ class MainActivity : Activity() {
     private fun updatesText(): String {
         val s = StateStore.updates()
         fun status(value: String) = displayStatus(value).ifBlank { "ещё не проверялось" }
-        return "Kia CANBUS · " + status(s.appStatus) + "\nЯндекс с Kia Core Bridge · " + status(s.navigatorStatus)
+        return "Kia CANBUS · " + status(s.appStatus) + "\nYNK Навигатор · " + status(s.navigatorStatus)
     }
 
     private fun firmwareStatusText(): String {
@@ -7503,7 +7586,8 @@ class MainActivity : Activity() {
             (if (s.exclusiveUsbMode) "\nUSB занят прошивкой" else ""))
     }
 
-    private fun usingMvite(): Boolean = AppSettings.navSourceMode(this) == AppSettings.NAV_SOURCE_MVITE
+    /** Онлайн-обновление есть только у YNK; у mVite свой каталог, 2GIS ставится из магазина. */
+    private fun ynkUpdatesUsed(): Boolean = AppSettings.ynkProfile(this)
 
     private fun reviewComponent(app: Boolean) {
         val s = StateStore.updates()
@@ -7706,6 +7790,23 @@ class MainActivity : Activity() {
         return footer
     }
 
+    private var ynkTile: View? = null
+
+    private fun refreshYnkTile() {
+        val tile = ynkTile ?: return
+        val release = StateStore.updates().navigatorVersion
+        fileExecutor?.execute {
+            val value = kia.app.update.UpdateVersionLabels.readYnk(applicationContext, release)
+            runOnUiThread {
+                if (isDestroyed || isFinishing || ynkTile !== tile) return@runOnUiThread
+                val label = tile.findViewWithTag<TextView>("kia-action-subtitle") ?: return@runOnUiThread
+                label.text = value
+                label.maxLines = 4
+                tile.contentDescription = "YNK Навигатор. $value"
+            }
+        }
+    }
+
     private fun generalUpdatesPanel(): LinearLayout {
         val panel: LinearLayout = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
         addSettingsPanelHeader(
@@ -7725,7 +7826,7 @@ class MainActivity : Activity() {
         panel.addView(updatesStatus, statusLp)
 
         val kiaTile = action("Kia CANBUS", "Версия " + appVersionText().replace("-sunroof", ""), MainActivity.COLOR_ACCENT_BLUE, Runnable { reviewComponent(true) })
-        val bridge = action("Яндекс с Kia Core Bridge", "Выпуск 7.10 · проверка установки", MainActivity.COLOR_ACCENT_BLUE, Runnable { reviewComponent(false) })
+        val bridge = action("YNK Навигатор", "Проверка версии", MainActivity.COLOR_ACCENT_BLUE, Runnable { reviewComponent(false) })
         val mvite = action("mVite", "Каталог выпусков", MainActivity.COLOR_ACCENT_BLUE, Runnable { MviteNavigatorInstaller.show(this) })
         addActionGrid(panel, kiaTile, bridge, mvite)
         fun caption(view: View, title: String, value: String) {
@@ -7737,13 +7838,8 @@ class MainActivity : Activity() {
         val snapshot = StateStore.updates()
         if (snapshot.appAvailable) caption(kiaTile, "Kia CANBUS", "Установлена " + appVersionText().replace("-sunroof","") +
             " · доступна " + AppUpdateController.releaseNameFor(snapshot).removeSuffix("-sunroof"))
-        fileExecutor?.execute {
-            val bridgeLabel = kia.app.update.UpdateVersionLabels.readBridge(applicationContext, snapshot.navigatorVersion, snapshot.navigatorFingerprint)
-            runOnUiThread {
-                if (isDestroyed || isFinishing) return@runOnUiThread
-                caption(bridge, "Яндекс с Kia Core Bridge", bridgeLabel)
-            }
-        }
+        ynkTile = bridge
+        refreshYnkTile()
         addSettingSwitch(panel, "Карточки поверх приложений",
             "Краткая подсказка вне Kia. Обычные уведомления об обновлениях работают и без неё.",
             AppSettings.updateOverlayEnabled(this)) { _, enabled ->

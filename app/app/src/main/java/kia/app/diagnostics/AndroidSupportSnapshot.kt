@@ -42,7 +42,7 @@ internal object AndroidSupportSnapshot {
         val navEnabled = try { AppSettings.navigationEnabled(context).toString() } catch (_: RuntimeException) { "unknown" }
         val mediaName = media?.let { AppSettings.mediaProfileLabel(it) } ?: "unknown"
         val navName = when (nav) {
-            AppSettings.NAV_SOURCE_MVITE -> "mVite"
+            AppSettings.NAV_SOURCE_MVITE -> if (AppSettings.ynkProfile(context)) "YNK" else "mVite"
             AppSettings.NAV_SOURCE_YANDEX -> "Yandex"
             AppSettings.NAV_SOURCE_2GIS -> "2GIS"
             else -> "unknown"

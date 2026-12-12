@@ -23,6 +23,7 @@ object AppSettings {
     private const val KEY_CALL: String = "call_enabled"
     private const val KEY_MEDIA_OVERLAY: String = "media_overlay"
     internal const val KEY_ADAS_ENABLED: String = "adas_enabled"
+    private const val KEY_CRASH_REPORTS: String = "crash_reports"
     private const val KEY_NAVIGATION: String = "navigation_enabled"
     private const val KEY_COMPASS: String = "compass_enabled"
     private const val KEY_COMPASS_FORCE: String = "compass_force"
@@ -34,11 +35,18 @@ object AppSettings {
     private const val KEY_NAV_FINISH_DIRECTION_LEAD_METERS: String =
         "nav_finish_direction_lead_meters"
     private const val KEY_NAV_FINISH_COMPASS_AUTO: String = "nav_finish_compass_auto"
+    private const val KEY_NAV_FINISH_COMPASS_METERS: String = "nav_finish_compass_meters"
     private const val KEY_NAV_TEXT_MODE: String = "nav_text_mode"
     private const val KEY_NAV_MANEUVER_TEXT_SECONDS: String = "nav_maneuver_text_seconds"
     private const val KEY_NAV_SOURCE_MODE: String = "nav_source_mode"
     private const val KEY_NAV_ETA_TIME_MODE: String = "nav_eta_time_mode"
+    private const val KEY_LAST_ADAPTER_UID: String = "last_adapter_uid"
     private const val KEY_NAV_OVERSPEED_TEXT: String = "nav_overspeed_text"
+    private const val KEY_NAV_YNK_LIGHT_TEXT: String = "nav_ynk_light_text"
+    private const val KEY_NAV_YNK_LIGHT_METERS: String = "nav_ynk_light_meters"
+    private const val KEY_NAV_YNK_EVENT_TEXT: String = "nav_ynk_event_text"
+    private const val KEY_NAV_YNK_JAM_TEXT: String = "nav_ynk_jam_text"
+    private const val KEY_NAV_YNK_TEXT_INTERVAL: String = "nav_ynk_text_interval_seconds"
     private const val KEY_NAV_SPEED_LIMIT_ROUTE_ONLY: String = "nav_speed_limit_route_only"
     private const val KEY_NAV_SPEED_LIMIT_REPEAT_ENABLED: String = "nav_speed_limit_repeat_enabled"
     private const val KEY_NAV_OVERLAY: String = "nav_overlay"
@@ -650,6 +658,16 @@ object AppSettings {
         AppSettings.prefs(context).edit().putBoolean(AppSettings.KEY_NAVIGATION, value).apply()
     }
 
+    /** Отчёты о вылетах: только место ошибки в коде, версия Kia и модель устройства. */
+    @JvmStatic
+    fun crashReportsEnabled(context: Context): Boolean =
+        AppSettings.prefs(context).getBoolean(KEY_CRASH_REPORTS, true)
+
+    @JvmStatic
+    fun setCrashReportsEnabled(context: Context, value: Boolean) {
+        AppSettings.prefs(context).edit().putBoolean(KEY_CRASH_REPORTS, value).apply()
+    }
+
     @JvmStatic
     fun adasEnabled(context: Context): Boolean {
         val prefs = AppSettings.prefs(context)
@@ -750,7 +768,7 @@ object AppSettings {
 
     @JvmStatic
     fun navFinishDirectionAvailable(context: Context): Boolean =
-        AppSettings.navSourceMode(context) != AppSettings.NAV_SOURCE_MVITE
+        AppSettings.navSourceMode(context) != AppSettings.NAV_SOURCE_MVITE || AppSettings.ynkProfile(context)
 
     @JvmStatic
     fun navFinishDirectionLeadMeters(context: Context?): Int {
@@ -778,6 +796,20 @@ object AppSettings {
             .edit()
             .putBoolean(AppSettings.KEY_NAV_FINISH_COMPASS_AUTO, value)
             .apply()
+    }
+
+    /** С какого остатка маршрута стрелка к финишу заменяет манёвры, м. */
+    @JvmField val NAV_FINISH_COMPASS_CHOICES = intArrayOf(300, 500, 1000, 2000, 5000)
+
+    @JvmStatic
+    fun navFinishCompassMeters(context: Context): Int =
+        AppSettings.prefs(context).getInt(KEY_NAV_FINISH_COMPASS_METERS, NAV_FINISH_COMPASS_CHOICES[0])
+            .takeIf { it in NAV_FINISH_COMPASS_CHOICES } ?: NAV_FINISH_COMPASS_CHOICES[0]
+
+    @JvmStatic
+    fun setNavFinishCompassMeters(context: Context, value: Int) {
+        if (value in NAV_FINISH_COMPASS_CHOICES)
+            AppSettings.prefs(context).edit().putInt(KEY_NAV_FINISH_COMPASS_METERS, value).apply()
     }
 
     @JvmStatic
@@ -857,11 +889,84 @@ object AppSettings {
             .apply()
     }
 
+    /** Текст YNK вместо улицы: за сколько метров до светофора, м, и как часто события и пробки, с. */
+    @JvmField val NAV_YNK_LIGHT_METERS_CHOICES = intArrayOf(50, 100, 150, 200, 300)
+    @JvmField val NAV_YNK_TEXT_INTERVAL_CHOICES = intArrayOf(15, 30, 60, 120, 300)
+
+    @JvmStatic
+    fun navYnkLightText(context: Context): Boolean = AppSettings.prefs(context).getBoolean(KEY_NAV_YNK_LIGHT_TEXT, false)
+
+    @JvmStatic
+    fun setNavYnkLightText(context: Context, value: Boolean) {
+        AppSettings.prefs(context).edit().putBoolean(KEY_NAV_YNK_LIGHT_TEXT, value).apply()
+    }
+
+    @JvmStatic
+    fun navYnkLightMeters(context: Context): Int =
+        AppSettings.prefs(context).getInt(KEY_NAV_YNK_LIGHT_METERS, 100).takeIf { it in NAV_YNK_LIGHT_METERS_CHOICES } ?: 100
+
+    @JvmStatic
+    fun setNavYnkLightMeters(context: Context, value: Int) {
+        if (value in NAV_YNK_LIGHT_METERS_CHOICES) AppSettings.prefs(context).edit().putInt(KEY_NAV_YNK_LIGHT_METERS, value).apply()
+    }
+
+    @JvmStatic
+    fun navYnkEventText(context: Context): Boolean = AppSettings.prefs(context).getBoolean(KEY_NAV_YNK_EVENT_TEXT, false)
+
+    @JvmStatic
+    fun setNavYnkEventText(context: Context, value: Boolean) {
+        AppSettings.prefs(context).edit().putBoolean(KEY_NAV_YNK_EVENT_TEXT, value).apply()
+    }
+
+    @JvmStatic
+    fun navYnkJamText(context: Context): Boolean = AppSettings.prefs(context).getBoolean(KEY_NAV_YNK_JAM_TEXT, false)
+
+    @JvmStatic
+    fun setNavYnkJamText(context: Context, value: Boolean) {
+        AppSettings.prefs(context).edit().putBoolean(KEY_NAV_YNK_JAM_TEXT, value).apply()
+    }
+
+    @JvmStatic
+    fun navYnkTextIntervalSeconds(context: Context): Int =
+        AppSettings.prefs(context).getInt(KEY_NAV_YNK_TEXT_INTERVAL, 30).takeIf { it in NAV_YNK_TEXT_INTERVAL_CHOICES } ?: 30
+
+    @JvmStatic
+    fun setNavYnkTextIntervalSeconds(context: Context, value: Int) {
+        if (value in NAV_YNK_TEXT_INTERVAL_CHOICES) AppSettings.prefs(context).edit().putInt(KEY_NAV_YNK_TEXT_INTERVAL, value).apply()
+    }
+
     @JvmStatic
     fun navSourceMode(context: Context): Int {
-        return kia.app.navigation.capture.NavigationSourcePolicy.normalizeStoredMode(
+        val stored = storedNavSource(context)
+        return if (stored == NAV_SOURCE_YANDEX) NAV_SOURCE_MVITE else stored
+    }
+
+    /**
+     * Источника «Yandex» (мод 7.10, Core Bridge) больше нет: его место занял YNK. Прежний выбор 1
+     * и пустая настройка читаются как YNK, поэтому обновление и старые резервные копии не требуют миграции.
+     */
+    private fun storedNavSource(context: Context): Int =
+        kia.app.navigation.capture.NavigationSourcePolicy.normalizeStoredMode(
             AppSettings.prefs(context).getInt(AppSettings.KEY_NAV_SOURCE_MODE, AppSettings.NAV_SOURCE_YANDEX)
         )
+
+    /** Выбран именно mVite, а не YNK, который пользуется тем же конвейером. */
+    @JvmStatic
+    fun mviteProfile(context: Context): Boolean =
+        navSourceMode(context) == NAV_SOURCE_MVITE && !ynkProfile(context)
+
+    /** Профиль YNK: тот же приём, что у mVite, но источник — Yandex Navigator Kia (kia.ynk.NAVI_HOOK). */
+    @JvmStatic
+    fun ynkProfile(context: Context): Boolean =
+        when (storedNavSource(context)) {
+            NAV_SOURCE_YANDEX -> true
+            NAV_SOURCE_MVITE -> AppSettings.prefs(context).getBoolean("nav_ynk_profile", false)
+            else -> false
+        }
+
+    @JvmStatic
+    fun setYnkProfile(context: Context, value: Boolean) {
+        AppSettings.prefs(context).edit().putBoolean("nav_ynk_profile", value).apply()
     }
 
     @JvmStatic
@@ -892,7 +997,7 @@ object AppSettings {
         when (AppSettings.navSourceMode(context)) {
             AppSettings.NAV_SOURCE_YANDEX -> return "Yandex"
             AppSettings.NAV_SOURCE_2GIS -> return "2GIS"
-            AppSettings.NAV_SOURCE_MVITE -> return "MVite"
+            AppSettings.NAV_SOURCE_MVITE -> return if (AppSettings.ynkProfile(context)) "YNK" else "MVite"
             else -> return "Yandex"
         }
     }
@@ -1844,6 +1949,19 @@ object AppSettings {
             .edit()
             .putLong(AppSettings.KEY_LAST_UPDATE_CHECK_AT, Math.max(0L, value))
             .apply()
+    }
+
+    /** Последний подключённый адаптер: обновление можно проверить и без него. В «Сохранить настройки» не входит. */
+    @JvmStatic
+    fun lastAdapterUid(context: Context): String =
+        AppSettings.updateCheckPrefs(context)!!.getString(KEY_LAST_ADAPTER_UID, "").orEmpty()
+
+    @JvmStatic
+    fun rememberAdapterUid(context: Context, uid: String) {
+        if (uid.isEmpty() || uid == lastAdapterUid(context)) return
+        // У другого адаптера может быть своя сборка, поэтому проверяем обновления заново.
+        AppSettings.updateCheckPrefs(context)!!.edit().putString(KEY_LAST_ADAPTER_UID, uid)
+            .putLong(KEY_LAST_APP_UPDATE_CHECK_AT, 0L).putLong(KEY_LAST_NAVIGATOR_UPDATE_CHECK_AT, 0L).apply()
     }
 
     @JvmStatic

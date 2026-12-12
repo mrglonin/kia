@@ -28,12 +28,16 @@ object RadioStationStore {
         val normalized: String? = RadioStationStore.normalizeFrequency(source, frequency)
         val learned: String? = RadioStationStore.cleanStationName(candidateName)
         if (RadioStationStore.empty(normalized)) return learned
+        val listed = RadioDirectory.name(band, normalized)
+        // Имя из справочника зависит от города, поэтому в базу станций оно не записывается.
+        if (!RadioStationStore.empty(learned) && learned == listed) return learned
         if (!RadioStationStore.empty(learned)) {
             RadioStationStore.setLegacyStationName(context, band, normalized, learned)
             return learned
         }
         val stored: String? = RadioStationStore.stationName(context, band, normalized)
-        if (!RadioStationStore.empty(stored)) return stored
+        if (!RadioStationStore.empty(stored) && (listed.isEmpty() || !looksLikeFrequency(stored))) return stored
+        if (listed.isNotEmpty()) return listed
         val fallback: String = RadioStationStore.defaultLabel(band, normalized)!!
         RadioStationStore.ensureLegacyStation(context, band, normalized, fallback)
         return fallback
@@ -60,6 +64,8 @@ object RadioStationStore {
         if (stored != null && RadioStationStore.ORIGIN_MANUAL.equals(stored.origin)) {
             return stored.name
         }
+        val listed = RadioDirectory.name(band, normalized)
+        if (!RadioStationStore.empty(learned) && learned == listed) return learned
         if (!RadioStationStore.empty(learned)) {
             if (
                 stored == null ||
@@ -86,6 +92,7 @@ object RadioStationStore {
             fallback,
             RadioStationStore.ORIGIN_FALLBACK,
         )
+        if (listed.isNotEmpty()) return listed
         return fallback
     }
 
@@ -204,6 +211,18 @@ object RadioStationStore {
             if (value !is String) continue
             val parsed: Entry? = RadioStationStore.parseEntry(context, key, value as String)
             if (parsed != null) out.add(parsed)
+        }
+        val directory = RadioDirectory.stations()
+        for (i in out.indices) {
+            val entry = out[i]
+            val listed = RadioDirectory.name(entry.band, entry.frequency)
+            if (!entry.manual && listed.isNotEmpty() && looksLikeFrequency(entry.name)) {
+                out[i] = Entry(entry.band, entry.frequency, listed, ORIGIN_FALLBACK)
+            }
+        }
+        val known = out.filter { it.band == "FM" }.mapTo(HashSet()) { it.frequency }
+        directory.forEach { (frequency, name) ->
+            if (frequency !in known) out.add(Entry("FM", frequency, name, ORIGIN_FALLBACK))
         }
         Collections.sort(
             out,

@@ -445,17 +445,16 @@ object StateStore {
 
     private fun appendNavigationTxLine(current: String?, line: String?): String? {
         val previousCompass: String = StateStore.lastLineStarting(current, "compass step=")!!
-        val previousFinishDirection: String =
-            StateStore.lastLineStarting(current, "finish direction ")!!
+        val previousVisual: String = lastVisualLine(current)
         var rolled: String? = StateStore.appendRollingLine(current, line, 16, 3600)
         if (!previousCompass.isEmpty() && !StateStore.hasLineStarting(rolled, "compass step=")) {
             rolled = previousCompass + "\n" + rolled
         }
         if (
-            !previousFinishDirection.isEmpty() &&
-                !StateStore.hasLineStarting(rolled, "finish direction ")
+            !previousVisual.isEmpty() &&
+                lastVisualLine(rolled).isEmpty()
         ) {
-            rolled = previousFinishDirection + "\n" + rolled
+            rolled = previousVisual + "\n" + rolled
         }
         return StateStore.trimRollingLines(rolled, 18, 4200)
     }
@@ -463,18 +462,17 @@ object StateStore {
     private fun mergeProtectedNavigationTx(previous: String?, next: String?): String? {
         var merged: String? = if (next == null) "" else next.trim()
         val previousCompass: String = StateStore.lastLineStarting(previous, "compass step=")!!
-        val previousFinishDirection: String =
-            StateStore.lastLineStarting(previous, "finish direction ")!!
+        val previousVisual: String = lastVisualLine(previous)
         if (!previousCompass.isEmpty() && !StateStore.hasLineStarting(merged, "compass step=")) {
             merged = if (merged!!.isEmpty()) previousCompass else previousCompass + "\n" + merged
         }
         if (
-            !previousFinishDirection.isEmpty() &&
-                !StateStore.hasLineStarting(merged, "finish direction ")
+            !previousVisual.isEmpty() &&
+                lastVisualLine(merged).isEmpty()
         ) {
             merged =
-                if (merged!!.isEmpty()) previousFinishDirection
-                else previousFinishDirection + "\n" + merged
+                if (merged!!.isEmpty()) previousVisual
+                else previousVisual + "\n" + merged
         }
         return StateStore.trimRollingLines(merged, 18, 4200)
     }
@@ -510,3 +508,8 @@ object StateStore {
         return !StateStore.lastLineStarting(text, prefix)!!.isEmpty()
     }
 }
+
+/** Последний кадр, который сейчас видно на приборке: манёвр или стрелка к финишу. */
+internal fun lastVisualLine(text: String?): String =
+    text.orEmpty().lineSequence().map { it.trim() }
+        .lastOrNull { it.startsWith("maneuver") || it.startsWith("finish direction ") }.orEmpty()

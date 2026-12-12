@@ -851,6 +851,238 @@ class NavigationFeature private constructor(context: Context) {
         }
     }
 
+    private val ynkLanes = YnkLaneGuide()
+    private val ynkText = YnkTextGuide()
+    /** Отсчёт секунд и смена сообщений идут и тогда, когда новых событий от YNK нет. */
+    private val ynkTextTick = Runnable { synchronized(this@NavigationFeature) { refreshYnkText() } }
+    private val ynkLanesExpiry = Runnable {
+        synchronized(this@NavigationFeature) { ynkLanes.clear(); refreshYnkLanes() }
+    }
+    private var ynkStatusRepeats = 0
+    /** Приборка могла пропустить единственный кадр с текстом, поэтому статус маршрута повторяем. */
+    private val ynkStatusRepeat = Runnable { synchronized(this@NavigationFeature) { repeatYnkStatus() } }
+    private var ynkRerouting = false
+    private var ynkRouteState: kia.app.navigation.capture.YnkRouteState? = null
+    private var ynkFinishName: String? = null
+    private val ynkRouteTimeout = Runnable {
+        synchronized(this@NavigationFeature) {
+            when (ynkRouteState) {
+                // Маршрут построен, но ведение не начали: не держим «Загрузка маршрута» на приборке.
+                kia.app.navigation.capture.YnkRouteState.READY,
+                kia.app.navigation.capture.YnkRouteState.LOADING ->
+                    if (state.active && state.loading() && state.source == MVITE_SOURCE) setActive(false, MVITE_SOURCE)
+                kia.app.navigation.capture.YnkRouteState.REROUTING -> endYnkRerouting()
+                else -> Unit
+            }
+        }
+    }
+
+    /** События YNK, которых нет у mVite. Активация и завершение идут через общий обработчик mVite. */
+    @Synchronized
+    internal fun handleYnk(update: kia.app.navigation.capture.YnkUpdate, session: MviteRouteSession) {
+        if (!AppSettings.ynkProfile(app) || session !== AdapterGateway.get(app).mviteRouteSession()) return
+        update.routeState?.let { applyYnkRouteState(it, session) }
+        val now = System.currentTimeMillis()
+        if (update.replaceLaneSign) {
+            ynkLanes.update(update.laneSign, SystemClock.elapsedRealtime())
+            handler.removeCallbacks(ynkLanesExpiry)
+            if (update.laneSign != null) handler.postDelayed(ynkLanesExpiry, YnkLaneGuide.FRESH_MS)
+            refreshYnkLanes()
+        }
+        val tick = SystemClock.elapsedRealtime()
+        if (update.replaceLight) ynkText.updateLight(update.light, tick)
+        update.events?.let { ynkText.updateEvents(it, tick) }
+        if (update.replaceJam) ynkText.updateJam(update.jam, tick)
+        if (update.replaceLight || update.events != null || update.replaceJam) refreshYnkText()
+        if (update.hasPosition) {
+            rememberCurrentPoint(update.lat, update.lon, now, update.accuracy, MVITE_SOURCE)
+            // На месте курс GPS случаен: тогда стрелку ведёт датчик устройства.
+            if (update.speedKmh >= YNK_HEADING_MIN_KMH && !update.heading.isNaN()) {
+                lastYandexHeading = normalizeDegrees(update.heading)
+                lastYandexHeadingAt = now
+            }
+            onGpsUpdated(now)
+        }
+        if (!state.active || state.finishReached || state.source != MVITE_SOURCE) return
+        if (update.hasFinish) {
+            if (update.finishName != null && update.finishName != ynkFinishName) {
+                ynkFinishName = update.finishName
+                handleEta(Intent(ACTION_ETA).putExtra("source", MVITE_SOURCE).putExtra("finish_street", update.finishName), false)
+            }
+            // Адрес финиша присылает сам YNK, поэтому по точке его отдельно не ищем.
+            rememberFinishPoint(update.finishLat, update.finishLon, MVITE_SOURCE, false)
+        }
+        if (!update.road.isNullOrEmpty() && update.road != state.currentStreet) {
+            handleEta(Intent(ACTION_ETA).putExtra("source", MVITE_SOURCE).putExtra("current_street", update.road), false)
+        }
+    }
+
+    /** Пересчитывает стрелку на приборке: полосы ближайшего перекрёстка или сам манёвр. */
+    private fun refreshYnkLanes() {
+        if (!state.active || state.finishReached || state.source != MVITE_SOURCE || state.loading() || routeWaiting() ||
+            !AppSettings.navMicroManeuvers(app) || !NavigationModeSettings.isNormal(app) ||
+            routeReroutingActive(System.currentTimeMillis()) || finishDirectionShouldOverride()) return
+        val distance = nonZeroDistance(state.maneuverDistance)
+        if (state.maneuver.isNullOrEmpty() || distance.isNullOrEmpty()) return
+        sendManeuverWithFallbackGray(state.maneuver, distance, maneuverProgressBucket(state.maneuver, distance), false)
+    }
+
+    private fun ynkTextOptions(): YnkTextOptions = YnkTextOptions(
+        AppSettings.navYnkLightText(app), AppSettings.navYnkLightMeters(app), AppSettings.navYnkEventText(app),
+        AppSettings.navYnkJamText(app), AppSettings.navYnkTextIntervalSeconds(app))
+
+    private fun ynkTextAllowed(): Boolean =
+        state.active && !state.finishReached && state.source == MVITE_SOURCE && AppSettings.ynkProfile(app) &&
+            NavigationModeSettings.isNormal(app)
+
+    /** Светофор, событие или пробки вместо улицы; null — обычная строка. */
+    private fun ynkGuideText(): String? {
+        if (!ynkTextAllowed()) return null
+        val options = ynkTextOptions()
+        return if (options.any) ynkText.text(options, SystemClock.elapsedRealtime()) else null
+    }
+
+    private fun refreshYnkText() {
+        handler.removeCallbacks(ynkTextTick)
+        if (!ynkTextAllowed() || !ynkTextOptions().any) return
+        handler.postDelayed(ynkTextTick, YNK_TEXT_TICK_MS)
+        resendYnkText()
+    }
+
+    /** При загрузке, перестроении и стрелке к финишу строку ведут они сами. */
+    private fun resendYnkText() {
+        if (state.loading() || routeWaiting() || routeReroutingActive(System.currentTimeMillis()) ||
+            finishDirectionShouldOverride()) return
+        sendConfiguredText()
+    }
+
+    @Synchronized
+    fun onYnkTextSettingsChanged() {
+        refreshYnkText()
+        // Выключенный текст надо сразу заменить улицей.
+        if (ynkTextAllowed()) resendYnkText()
+    }
+
+    /** Последний шаг перед отправкой: манёвр в состоянии не меняется, подменяется только картинка. */
+    private fun interceptYnkLanes(
+        actualManeuver: String, grayRoad: String?, distance: Float, km: Boolean, progressBucket: Int, force: Boolean,
+    ): Boolean {
+        if (state.source != MVITE_SOURCE || !AppSettings.ynkProfile(app) || !AppSettings.navMicroManeuvers(app) ||
+            !NavigationModeSettings.isNormal(app)) return false
+        val hint = ynkLanes.hint(if (km) distance * 1000f else distance,
+            AppSettings.navMicroMaxDistanceMeters(app), SystemClock.elapsedRealtime()) ?: return false
+        clusterTx.rememberMainManeuver(actualManeuver, clean(grayRoad), distance, km, progressBucket)
+        if (hint.grayRoad.isEmpty() || grayRoadIncompatibleWithManeuver(hint.maneuver, hint.grayRoad))
+            clusterTx.sendManeuver(hint.maneuver, hint.meters.toFloat(), false, hint.progress, force, false)
+        else clusterTx.sendManeuverWithGrayRoad(
+            hint.maneuver, hint.grayRoad, hint.meters.toFloat(), false, hint.progress, force, false)
+        return true
+    }
+
+    /** «Прямо до манёвра» работает у старого Яндекса и у YNK, но не у mVite и 2GIS. */
+    private fun mainPreviewSource(): Boolean =
+        if (state.source == MVITE_SOURCE) AppSettings.ynkProfile(app) else isYandexSource(state.source)
+
+    private fun applyYnkRouteState(next: kia.app.navigation.capture.YnkRouteState, session: MviteRouteSession) {
+        val previous = ynkRouteState
+        val changed = previous != next
+        ynkRouteState = next
+        fun route(active: Boolean) = handleMvite(
+            MviteNavigationMessage(MviteNavigationMessage.Kind.ROUTE_ACTIVE, "", 0.0, "", 0, active), session)
+        if (changed) {
+            handler.removeCallbacks(ynkRouteTimeout)
+            AppLog.line(app, "YNK route state: $previous -> $next")
+        }
+        when (next) {
+            kia.app.navigation.capture.YnkRouteState.LOADING,
+            kia.app.navigation.capture.YnkRouteState.READY -> {
+                // Повтор состояния значит, что YNK жив: показ загрузки не должен погаснуть по таймеру тишины.
+                if (state.active && state.loading() && state.source == MVITE_SOURCE) touchYandexWatchdog(MVITE_SOURCE)
+                if (!changed) return
+                // READY — выбор маршрута: «Поехали» ещё не нажато, показываем загрузку, пока он открыт.
+                if (next == kia.app.navigation.capture.YnkRouteState.LOADING && !state.active) {
+                    ynkFinishName = null
+                    route(true)
+                    startYnkStatusRepeat()
+                }
+                handler.postDelayed(ynkRouteTimeout,
+                    if (next == kia.app.navigation.capture.YnkRouteState.READY) YNK_READY_HOLD_MS else YNK_LOADING_HOLD_MS)
+            }
+            kia.app.navigation.capture.YnkRouteState.ACTIVE -> {
+                if (state.finishReached && previous != kia.app.navigation.capture.YnkRouteState.ACTIVE) {
+                    // Новый маршрут, начатый до того, как погас флаг прежнего финиша.
+                    cancelFinishHold()
+                    finishHoldUntil = 0L
+                    setActive(false, MVITE_SOURCE)
+                }
+                if (ynkRerouting) endYnkRerouting()
+                if (!state.finishReached) route(true)
+            }
+            kia.app.navigation.capture.YnkRouteState.REROUTING -> {
+                if (!state.active || state.finishReached || ynkRerouting) return
+                ynkRerouting = true
+                ynkLanes.clear()
+                ynkText.clearRoute()
+                startRouteReroutingHold(MVITE_SOURCE)
+                routeReroutingUntil = System.currentTimeMillis() + YNK_REROUTING_MAX_MS
+                handler.postDelayed(ynkRouteTimeout, YNK_REROUTING_MAX_MS)
+                startYnkStatusRepeat()
+            }
+            kia.app.navigation.capture.YnkRouteState.FINISHED -> {
+                ynkRerouting = false
+                if (changed && state.active && !state.finishReached && state.source == MVITE_SOURCE) {
+                    markFinishReached(MVITE_SOURCE)
+                    finishRecoverySuppressUntil = System.currentTimeMillis() + FINISH_HOLD_MS
+                }
+            }
+            kia.app.navigation.capture.YnkRouteState.OFF,
+            kia.app.navigation.capture.YnkRouteState.ERROR -> {
+                ynkRerouting = false
+                ynkFinishName = null
+                if (state.active || changed) route(false)
+            }
+        }
+    }
+
+    private fun startYnkStatusRepeat() {
+        handler.removeCallbacks(ynkStatusRepeat)
+        ynkStatusRepeats = 0
+        handler.postDelayed(ynkStatusRepeat, ynkStatusRepeatDelay(0))
+    }
+
+    private fun repeatYnkStatus() {
+        if (!state.active || state.finishReached || state.source != MVITE_SOURCE || !AppSettings.ynkProfile(app)) return
+        val loading = state.loading() && (ynkRouteState == kia.app.navigation.capture.YnkRouteState.LOADING ||
+            ynkRouteState == kia.app.navigation.capture.YnkRouteState.READY)
+        if (!loading && !ynkRerouting) return
+        lastSentNavigationText = ""
+        sendNavigationText(if (loading) "Загрузка маршрута" else "Перестроение маршрута")
+        handler.postDelayed(ynkStatusRepeat, ynkStatusRepeatDelay(++ynkStatusRepeats))
+    }
+
+    private fun endYnkRerouting() {
+        ynkRerouting = false
+        val now = System.currentTimeMillis()
+        routeReroutingUntil = now + ROUTE_REROUTING_HOLD_MS
+        if (finishRouteReroutingIfReady(now, "ynk_route_ready")) return
+        // Данные нового маршрута ещё не пришли или минимальный показ не истёк.
+        val generation = ++routeReroutingGeneration
+        handler.postDelayed({
+            synchronized(this@NavigationFeature) {
+                if (generation != routeReroutingGeneration || ynkRerouting) return@postDelayed
+                routeReroutingMinUntil = 0L
+                if (finishRouteReroutingIfReady(System.currentTimeMillis(), "ynk_route_settled")) return@postDelayed
+                routeReroutingUntil = 0L
+                if (routeReroutingVisualActive()) {
+                    clearClusterVisualHold()
+                    resetNavigationTextCache()
+                    resendCurrentVisual()
+                    sendConfiguredText()
+                }
+            }
+        }, ROUTE_REROUTING_MIN_HOLD_MS)
+    }
+
     @Synchronized
     internal fun handleDirectNavigationUpdate(update: kia.app.navigation.capture.DirectNavigationUpdate, session: MviteRouteSession) {
         if (update.speedKmh == null && !update.replaceRoad && !update.replaceSignal && update.panelStatus == null && update.afterRoad == null) return
@@ -1015,6 +1247,10 @@ class NavigationFeature private constructor(context: Context) {
         if (dashboardRoadLimit.source == NavigationSourcePolicy.SOURCE_MVITE) dashboardRoadLimit = DashboardRoadSpeedLimit.NONE
         pendingMviteRoad.clear()
         pendingMviteMetrics.clear()
+        ynkLanes.clear()
+        ynkText.clearRoute()
+        handler.removeCallbacks(ynkLanesExpiry)
+        handler.removeCallbacks(ynkTextTick)
         mviteText.clear()
         mviteExitNumber = 0
         mviteRoundabout = null
@@ -2614,6 +2850,16 @@ class NavigationFeature private constructor(context: Context) {
         )
     }
 
+    /**
+     * YNK шлёт Heartbeat раз в 5 с даже на стоянке. Тишина значит, что Навигатор закрыт или упал,
+     * и держать старую стрелку нельзя, даже если у Kia есть свой свежий GPS.
+     */
+    private fun ynkStopped(): Boolean {
+        if (state.source != MVITE_SOURCE || !AppSettings.ynkProfile(app)) return false
+        val newest = kia.app.navigation.capture.YnkHookState.newestAt()
+        return newest >= 0L && SystemClock.elapsedRealtime() - newest >= YANDEX_WATCHDOG_STALE_MS
+    }
+
     private fun scheduleYandexWatchdog(generation: Int, delayMs: Long) {
         handler.postDelayed(
             {
@@ -2625,6 +2871,11 @@ class NavigationFeature private constructor(context: Context) {
                             !NavigationFeature.isYandexSource(state.source)
                     )
                         return@postDelayed
+                    if (ynkStopped()) {
+                        AppLog.navigation(app, "YNK: нет событий больше ${YANDEX_WATCHDOG_STALE_MS / 1000} с, навигация убрана с приборки")
+                        forceInactive("yandex_watchdog_stale")
+                        return@postDelayed
+                    }
                     val now: Long = System.currentTimeMillis()
                     val staleFor: Long =
                         if (lastYandexNavigationPacketAt <= 0L) Long.MAX_VALUE
@@ -6787,6 +7038,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun maybeResolveFinishStreetFromPoint(source: String?) {
+        if (source == MVITE_SOURCE) return // адрес присылает сам YNK
         if (!state.active || state.finishReached || !finishPointKnown()) return
         if (
             !NavigationFeature.validFinishStreet(state.finishStreet).isNullOrEmpty() &&
@@ -9040,11 +9292,23 @@ class NavigationFeature private constructor(context: Context) {
         sendConfiguredText()
     }
 
+    private var sourceIsYnk: Boolean = AppSettings.ynkProfile(app)
+
     @kotlin.jvm.Synchronized
     fun setSourceMode(mode: Int) {
-        val previous: Int = AppSettings.navSourceMode(app)
+        // mVite и YNK делят один режим: при смене профиля маршрут прежнего Навигатора надо сбросить так же.
+        val profileChanged = sourceIsYnk != AppSettings.ynkProfile(app)
+        val previous: Int = if (profileChanged) -1 else AppSettings.navSourceMode(app)
         AppSettings.setNavSourceMode(app, mode)
         val selected: Int = AppSettings.navSourceMode(app)
+        sourceIsYnk = AppSettings.ynkProfile(app)
+        if (profileChanged) {
+            handler.removeCallbacks(ynkRouteTimeout)
+            ynkRerouting = false
+            ynkRouteState = null
+            ynkFinishName = null
+            kia.app.navigation.capture.YnkHookState.clear()
+        }
         if (previous != selected && (previous == AppSettings.NAV_SOURCE_MVITE || selected == AppSettings.NAV_SOURCE_MVITE)) {
             NavBroadcastReceiver.resetMviteReception()
             AdapterGateway.get(app).resetMviteRouteSession()
@@ -9132,8 +9396,7 @@ class NavigationFeature private constructor(context: Context) {
             }
             return
         }
-        val text = textForMode(mode)
-        sendNavigationText(text)
+        sendNavigationText(ynkGuideText() ?: textForMode(mode))
     }
 
     private fun sendNavigationText(text: String?) {
@@ -9230,6 +9493,7 @@ class NavigationFeature private constructor(context: Context) {
             )
             return
         }
+        if (!resolvedMicro && interceptYnkLanes(cleanImageId, "", distance, km, progressBucket, force)) return
         if (
             interceptMainManeuverPreview(
                 cleanImageId,
@@ -9336,6 +9600,7 @@ class NavigationFeature private constructor(context: Context) {
             sendManeuverIfChanged(cleanImageId, distance, km, progressBucket, force, resolvedMicro)
             return
         }
+        if (!resolvedMicro && interceptYnkLanes(cleanImageId, cleanGrayRoad, distance, km, progressBucket, force)) return
         if (
             interceptMainManeuverPreview(
                 cleanImageId,
@@ -9431,7 +9696,7 @@ class NavigationFeature private constructor(context: Context) {
         resolvedMicro: Boolean,
     ): MainManeuverPreviewPolicy.Decision? {
         val enabled: Boolean =
-            AppSettings.navStraightUntilMain(app) && NavigationFeature.isYandexSource(state.source)
+            AppSettings.navStraightUntilMain(app) && mainPreviewSource()
         val normalMode: Boolean = NavigationModeSettings.isNormal(app)
         val usableMain: Boolean =
             NavigationFeature.isUsableManeuver(actualManeuver) &&
@@ -9586,6 +9851,23 @@ class NavigationFeature private constructor(context: Context) {
         if (key.equals(lastSentEtaTimeKey)) return
         rememberRouteWrite(confirmedMviteRoute(), { lastSentEtaTimeKey = key }) {
             sender.sendEtaTime(hourMinute.get(0), hourMinute.get(1))
+        }
+        handler.removeCallbacks(etaRepeat)
+        if (state.source == MVITE_SOURCE) handler.postDelayed(etaRepeat, ETA_FIRST_REPEAT_MS)
+    }
+
+    /**
+     * Время уходит вплотную за расстоянием и меняется раз в минуту. Если приборка пропустила кадр,
+     * она осталась бы без времени, поэтому повторяем его отдельно от остальных.
+     */
+    private val etaRepeat: Runnable = Runnable {
+        synchronized(this@NavigationFeature) {
+            if (!state.active || state.finishReached || state.source != MVITE_SOURCE)
+                return@synchronized
+            lastSentEtaTimeKey = ""
+            sendEtaTimeIfChanged()
+            handler.removeCallbacks(etaRepeat)
+            handler.postDelayed(etaRepeat, ETA_REPEAT_MS)
         }
     }
 
@@ -9789,6 +10071,7 @@ class NavigationFeature private constructor(context: Context) {
             AppLog.line(app, "Navigation loading visual suppressed by rerouting")
             return
         }
+        // Без стрелки: финиш ещё неизвестен, и приборка показала бы пустую стрелку вверх вместо текста.
         clusterTx.markCustomManeuverVisual("route_loading", "route_loading / text", true)
         sendNavigationText("Загрузка маршрута")
     }
@@ -9858,7 +10141,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun finishRouteReroutingIfReady(now: Long, source: String?): Boolean {
-        if (routeReroutingUntil <= 0L || now < routeReroutingMinUntil) return false
+        if (routeReroutingUntil <= 0L || now < routeReroutingMinUntil || ynkRerouting) return false
         if (!state.active || state.finishReached || state.loading() || !routeDataReady())
             return false
         routeReroutingGeneration++
@@ -9874,7 +10157,24 @@ class NavigationFeature private constructor(context: Context) {
         return true
     }
 
+    /**
+     * Картинка на время перестроения: стрелка к финишу с остатком пути. Прежний манёвр на приборке
+     * оставлять нельзя — он уже неверный. Если финиш неизвестен, стрелка была бы выдумкой.
+     */
+    private fun sendYnkRouteArrow() {
+        if (!AppSettings.ynkProfile(app) || state.source != MVITE_SOURCE || !finishPointKnown()) return
+        var step = NavigationFeature.normalizeCompassStep(0)
+        if (finishPointKnown() && gpsPointKnown()) {
+            val heading = finishReferenceHeading()
+            if (!heading.isNaN()) step = NavigationFeature.compassDirectionStep(bearingToFinish() - heading)
+        }
+        val km = NavigationFeature.isKm(state.routeDistance)
+        val distance = NavigationFeature.clusterDistanceValue(NavigationFeature.distanceValue(state.routeDistance), km)
+        sender.sendDirectionToFinish(step, distance, km)
+    }
+
     private fun sendRouteReroutingVisual() {
+        sendYnkRouteArrow()
         clusterTx.markCustomManeuverVisual(
             "route_rerouting",
             "route_loading / rerouting_text",
@@ -10106,7 +10406,16 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun finishDirectionAvailable(): Boolean =
-        state.source != MVITE_SOURCE && AppSettings.navFinishDirectionAvailable(app)
+        (state.source != MVITE_SOURCE || AppSettings.ynkProfile(app)) && AppSettings.navFinishDirectionAvailable(app)
+
+    private fun finishCompassMeters(): Float = AppSettings.navFinishCompassMeters(app).toFloat()
+
+    /** Без новых манёвров стрелка включается раньше, но не позже выбранного расстояния. */
+    private fun noMoreManeuverMeters(): Float =
+        // YNK шлёт остаток пути и манёвр отдельными событиями: остаток без манёвра не значит,
+        // что манёвров больше нет. Поэтому для него действует только выбранное расстояние.
+        if (AppSettings.ynkProfile(app)) finishCompassMeters()
+        else Math.max(NavigationFeature.NO_MORE_MANEUVER_FINISH_DIRECTION_METERS, finishCompassMeters())
 
     private fun finishDirectionShouldOverride(): Boolean {
         return finishDirectionAvailable() &&
@@ -10158,7 +10467,7 @@ class NavigationFeature private constructor(context: Context) {
                 state.routeDistance,
             )
         val routeMeters: Float = NavigationFeature.distanceMeters(routeText)
-        if (routeMeters > NavigationFeature.NO_MORE_MANEUVER_FINISH_DIRECTION_METERS) {
+        if (routeMeters > noMoreManeuverMeters()) {
             clearFinalSegmentFinishDirection(
                 "route beyond final segment " + NavigationFeature.clean(source)
             )
@@ -10189,7 +10498,7 @@ class NavigationFeature private constructor(context: Context) {
             !incomingManeuverUsable &&
                 NavigationFeature.nonZeroDistance(incomingDistance).isNullOrEmpty()
         if (finalSegmentFinishDirectionActive) {
-            if (routeMeters <= NavigationFeature.FINAL_SEGMENT_FINISH_DIRECTION_METERS) return true
+            if (routeMeters <= finishCompassMeters()) return true
             if (finalSegmentNewManeuverArrived(maneuver!!, decisionDistance, routeMeters)) {
                 clearFinalSegmentFinishDirection(
                     "new maneuver before finish " + NavigationFeature.clean(source)
@@ -10198,12 +10507,12 @@ class NavigationFeature private constructor(context: Context) {
             }
             return true
         }
-        if (routeMeters <= NavigationFeature.FINAL_SEGMENT_FINISH_DIRECTION_METERS) {
+        if (routeMeters <= finishCompassMeters()) {
             startFinalSegmentFinishDirection(
                 NavigationFeature.first(maneuver, "final_segment"),
                 routeText!!,
                 source,
-                "route_within_300m",
+                "route_within_finish_compass",
                 now,
             )
             return true
@@ -10218,7 +10527,7 @@ class NavigationFeature private constructor(context: Context) {
             previousManeuverUsable &&
                 noIncomingManeuver &&
                 NavigationFeature.distanceMeters(previousDistance) <=
-                    NavigationFeature.NO_MORE_MANEUVER_FINISH_DIRECTION_METERS
+                    noMoreManeuverMeters()
         ) {
             completionReason = "last_maneuver_no_more"
         }
@@ -10248,7 +10557,7 @@ class NavigationFeature private constructor(context: Context) {
             return "maneuver_zero"
         if (
             routeMeters > NavigationFeature.AUTO_FINISH_ROUTE_METERS &&
-                routeMeters <= NavigationFeature.NO_MORE_MANEUVER_FINISH_DIRECTION_METERS &&
+                routeMeters <= noMoreManeuverMeters() &&
                 NavigationFeature.maneuverBeyondRoute(maneuverMeters, routeMeters)
         ) {
             return "maneuver_beyond_route"
@@ -10264,7 +10573,7 @@ class NavigationFeature private constructor(context: Context) {
         if (!finalSegmentFinishDirectionActive) return false
         if (
             routeMeters > 0f &&
-                routeMeters <= NavigationFeature.FINAL_SEGMENT_FINISH_DIRECTION_METERS
+                routeMeters <= finishCompassMeters()
         )
             return false
         if (
@@ -10549,7 +10858,7 @@ class NavigationFeature private constructor(context: Context) {
                 if (
                     AppSettings.navStraightUntilMain(app) &&
                         NavigationModeSettings.isNormal(app) &&
-                        NavigationFeature.isYandexSource(state.source)
+                        mainPreviewSource()
                 ) {
                     sendManeuverWithFallbackGray(
                         lastMain.maneuver,
@@ -10777,7 +11086,15 @@ class NavigationFeature private constructor(context: Context) {
         val finishStreet = NavigationFeature.validFinishStreet(state.finishStreet)
         val routeText = routeMetricsText()
         if (state.active && !state.finishReached && state.source == MVITE_SOURCE) {
-            return mviteText.forMode(mode, speedLimitText(), routeText.orEmpty())
+            // Здесь строка идёт прямо из Навигатора, поэтому сокращаем её перед приборкой.
+            val common = NavigationFeature.normalizeStreetLabel(mviteText.forMode(mode, speedLimitText(), routeText.orEmpty()))
+            if (!AppSettings.ynkProfile(app)) return common
+            // YNK, в отличие от mVite, знает текущую улицу и адрес финиша.
+            return when (mode) {
+                0 -> NavigationFeature.first(NavigationFeature.normalizeStreetLabel(state.currentStreet), common)
+                2 -> NavigationFeature.first(finishStreet, common)
+                else -> common
+            }
         }
         when (mode) {
             1 ->
@@ -11245,6 +11562,15 @@ class NavigationFeature private constructor(context: Context) {
         private const val ROUTE_WAIT_MIN_MS: Long = 3000L
         private const val ROUTE_REROUTING_MIN_HOLD_MS: Long = 1000L
         private const val ROUTE_REROUTING_HOLD_MS: Long = 4000L
+        private const val YNK_REROUTING_MAX_MS: Long = 30000L
+        private const val ETA_FIRST_REPEAT_MS = 700L
+        private const val ETA_REPEAT_MS = 10_000L
+        private const val YNK_LOADING_HOLD_MS: Long = 60000L
+        private const val YNK_READY_HOLD_MS: Long = 180000L
+
+        internal fun ynkStatusRepeatDelay(repeat: Int): Long = when (repeat) { 0 -> 400L; 1 -> 1200L; else -> 5000L }
+        private const val YNK_HEADING_MIN_KMH: Int = 5
+        private const val YNK_TEXT_TICK_MS = 1_000L
         private const val ROUTE_STOP_CONFIRM_MS: Long = 12000L
         private const val FINISH_HOLD_MS: Long = 5000L
         private const val FINISH_STALE_AUTO_MS: Long = 12000L
@@ -12439,7 +12765,7 @@ class NavigationFeature private constructor(context: Context) {
             v =
                 v!!.replace(
                     Regex(
-                        ("(?iu)\\b(улица|ул|проспект|просп|пр|пр-т|пр-кт|бульвар|бул|б-р|переулок|пер|" +
+                        ("(?iu)\\b(улица|ул|проспект|просп|пр-т|пр-кт|пр-д|пр|тр-т|р-н|район|бульвар|бул|б-р|переулок|пер|" +
                             "площадь|пл|шоссе|ш|набережная|наб|проезд|пр-д|тупик|туп|аллея|ал|тракт|тр|" +
                             "микрорайон|мкр|квартал|кв-л|линия|лин|дорога|дор)\\b\\.?")
                     ),
@@ -12448,34 +12774,17 @@ class NavigationFeature private constructor(context: Context) {
             return v.replace(Regex("[^a-zа-яё0-9]"), "")
         }
 
+        /** Одна и та же улица приходит каждую секунду, а разбор — это десятки регулярных выражений. */
+        private val streetLabels = object : LinkedHashMap<String, String>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 32
+        }
+
         private fun normalizeStreetLabel(value: String?): String {
-            var text: String? = NavigationFeature.clean(value)
-            if (text.isNullOrEmpty()) return ""
-            text = text.replace(Regex("\\s*,\\s*"), ", ")
-            text = text.replace(Regex("(?iu)\\bулица\\b\\s*"), "ул. ")
-            text = text.replace(Regex("(?iu)\\bул\\.?\\s+"), "ул. ")
-            text = text.replace(Regex("(?iu)\\bпроспект\\b\\s*"), "пр-т ")
-            text = text.replace(Regex("(?iu)\\bпросп\\.?\\s*"), "пр-т ")
-            text = text.replace(Regex("(?iu)\\bпр-кт\\b\\s*"), "пр-т ")
-            text = text.replace(Regex("(?iu)\\bбульвар\\b\\s*"), "бул. ")
-            text = text.replace(Regex("(?iu)\\bбул\\.?\\s*"), "бул. ")
-            text = text.replace(Regex("(?iu)\\bпереулок\\b\\s*"), "пер. ")
-            text = text.replace(Regex("(?iu)\\bпер\\.?\\s*"), "пер. ")
-            text = text.replace(Regex("(?iu)\\bплощадь\\b\\s*"), "пл. ")
-            text = text.replace(Regex("(?iu)\\bпл\\.?\\s*"), "пл. ")
-            text = text.replace(Regex("(?iu)\\bшоссе\\b\\s*"), "ш. ")
-            text = text.replace(Regex("(?iu)\\bш\\.?\\s+"), "ш. ")
-            text = text.replace(Regex("(?iu)\\bнабережная\\b\\s*"), "наб. ")
-            text = text.replace(Regex("(?iu)\\bнаб\\.?\\s*"), "наб. ")
-            text = text.replace(Regex("(?iu)\\bпроезд\\b\\s*"), "пр-д ")
-            text = text.replace(Regex("(?iu)\\bтупик\\b\\s*"), "туп. ")
-            text = text.replace(Regex("(?iu)\\bаллея\\b\\s*"), "ал. ")
-            text = text.replace(Regex("(?iu)\\bтракт\\b\\s*"), "тр. ")
-            text = text.replace(Regex("(?iu)\\bмикрорайон\\b\\s*"), "мкр. ")
-            text = text.replace(Regex("(?iu)\\bквартал\\b\\s*"), "кв-л ")
-            text = text.replace(Regex("(?iu)\\bлиния\\b\\s*"), "лин. ")
-            text = text.replace(Regex("(?iu)\\bдорога\\b\\s*"), "дор. ")
-            return NavigationFeature.clean(text)
+            if (value.isNullOrEmpty()) return ""
+            synchronized(streetLabels) { streetLabels[value]?.let { return it } }
+            val label = StreetNames.shorten(NavigationFeature.clean(value))
+            synchronized(streetLabels) { streetLabels[value] = label }
+            return label
         }
 
         private fun normalizeFinishLabel(value: String?): String {
@@ -15758,7 +16067,20 @@ class NavigationFeature private constructor(context: Context) {
 
         private fun clean(value: String?): String {
             if (value == null) return ""
-            return value.replace('\n', ' ').replace('\r', ' ').trim { it <= ' ' }.replace(Regex("\\s+"), " ")
+            if (isClean(value)) return value
+            return value.replace('\n', ' ').replace('\r', ' ').trim { it <= ' ' }.replace(SPACES, " ")
+        }
+
+        private val SPACES = Regex("\\s+")
+
+        /** Почти все строки уже чистые, а вызовов сотни в секунду: такие возвращаем без регулярных выражений. */
+        internal fun isClean(value: String): Boolean {
+            var previous = ' '
+            for (c in value) {
+                if (c < ' ' || (c == ' ' && previous == ' ')) return false
+                previous = c
+            }
+            return value.isEmpty() || previous != ' '
         }
     }
 }

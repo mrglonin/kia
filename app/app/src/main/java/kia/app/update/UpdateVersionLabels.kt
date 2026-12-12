@@ -1,23 +1,25 @@
 package kia.app.update
 
 import android.content.Context
+import android.content.pm.PackageManager
 import kia.app.update.mvite.MviteNavigatorCatalog
+import kia.app.update.mvite.currentNavigatorSigner
 
 internal object UpdateVersionLabels {
-    private val shippedBridge = setOf(
-        "4933982fff578e64fe7b2d31a67dd0346afa167a27004fcc70e9c0f7646c72b8",
-        "f505da7018695e4c79f9c67b8701182636f1a6fa20654b52b039b461e7423e1e"
-    )
+    /** Подпись сборок YNK. Имя пакета у всех модов Навигатора общее, поэтому сборку узнаём по ней. */
+    const val YNK_SIGNER = "a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc"
+    private const val YNK_FIRST_VERSION_CODE = 800_010_000L
 
-    // The package is shared with other navigators, so match only known Kia Core Bridge builds.
-    fun readBridge(context: Context, bridgeRelease: String, remoteFingerprint: String): String {
-        val info = InstalledApkInfo.read(context, MviteNavigatorCatalog.NAV_PACKAGE)
-        val isBridge = info.sourceSha256 in shippedBridge ||
-            (info.sourceSha256.isNotEmpty() && remoteFingerprint.split(';').any { entry ->
-                val parts = entry.split(':')
-                parts.size == 3 && parts[0].endsWith(".apk", true) && parts[1].equals(info.sourceSha256, true)
-            })
-        val bridgeVersion = bridgeRelease.ifBlank { "7.10" }
-        return if (isBridge) "Установлен ${info.versionName}" else "Не установлен · выпуск $bridgeVersion"
+    fun isYnk(signer: String?, versionCode: Long): Boolean =
+        signer == YNK_SIGNER && versionCode >= YNK_FIRST_VERSION_CODE
+
+    @Suppress("DEPRECATION")
+    fun readYnk(context: Context, release: String): String {
+        val available = if (release.isBlank()) "" else " · выпуск $release"
+        val info = try {
+            context.packageManager.getPackageInfo(MviteNavigatorCatalog.NAV_PACKAGE, PackageManager.GET_SIGNING_CERTIFICATES)
+        } catch (_: PackageManager.NameNotFoundException) { return "Не установлен$available" }
+        return if (isYnk(currentNavigatorSigner(info), info.longVersionCode)) "Установлен ${info.versionName}$available"
+            else "Установлен другой Навигатор. Чтобы поставить YNK, сначала удалите его"
     }
 }

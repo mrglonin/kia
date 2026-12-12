@@ -7,6 +7,7 @@ import android.os.Looper
 import android.text.TextUtils
 import kia.app.core.settings.AppSettings
 import kia.app.media.domain.MediaFeature
+import kia.app.media.domain.RadioDirectory
 import kia.app.media.domain.RadioStationStore
 
 internal class UniversalMediaCapture(context: Context) {
@@ -37,6 +38,7 @@ internal class UniversalMediaCapture(context: Context) {
     fun start() {
         if (running) return
         running = true
+        RadioDirectory.refresh(app)
         radioMedia.start()
         handler.post(poll)
     }
@@ -56,6 +58,7 @@ internal class UniversalMediaCapture(context: Context) {
         val uartProfile = AppSettings.uartRealMediaProfile(app)
         val uartHasRealSource = uartProfile && mediaFeature.hasRealSource()
         if (uartHasRealSource && mediaFeature.hasRealRadioSource()) {
+            RadioDirectory.refresh(app)
             val radio = radioMedia.readSnapshot()
             if (
                 radio != null &&

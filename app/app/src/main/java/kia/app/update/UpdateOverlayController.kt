@@ -76,7 +76,7 @@ internal object UpdateOverlayController {
 
     private fun currentToken(app: Context): String? {
         val s = StateStore.updates()
-        val includeNav = AppSettings.navSourceMode(app) != AppSettings.NAV_SOURCE_MVITE
+        val includeNav = AppSettings.ynkProfile(app)
         if (s.appChecking || s.navigatorInstalling || s.appDownloading || s.navigatorDownloading ||
             (includeNav && s.navigatorChecking) || (!s.appAvailable && !(includeNav && s.navigatorAvailable))) return null
         return UpdateNotificationController.visibleToken(app, s).takeIf { it.isNotEmpty() }

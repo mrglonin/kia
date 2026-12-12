@@ -19,7 +19,7 @@ internal object MviteSetup {
     fun show(a: Activity, useSource: () -> Unit) {
         if (a.isDestroyed || a.isFinishing || windows[a]?.isShowing == true) return
         val dialog = KiaDialog(a, "Навигация mVite")
-        val selected = AppSettings.navSourceMode(a) == AppSettings.NAV_SOURCE_MVITE
+        val selected = AppSettings.mviteProfile(a)
         dialog.card("Источник в Kia").text =
             if (selected) "mVite выбран" else "Сейчас выбран ${AppSettings.navSourceLabel(a)}"
         if (!selected) {

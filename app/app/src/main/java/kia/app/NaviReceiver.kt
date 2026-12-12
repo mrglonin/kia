@@ -12,6 +12,7 @@ class NaviReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != MviteNavigationMessage.ACTION ||
             (intent.component != ComponentName(context, javaClass) && intent.`package` != context.packageName)) return
+        if (kia.app.core.settings.AppSettings.ynkProfile(context)) return
         DirectMviteIngress.accept(context) { intent.getStringExtra("payload") }
     }
 }

@@ -41,6 +41,27 @@ public final class AppSettingsNavigationValuesTest {
     }
 
     @Test
+    public void retiredYandexSourceBecomesYnkAndFinishArrowKeepsItsDistance() {
+        Context context = new AppSettingsMediaSessionPreferencesTest.TestContext();
+        assertTrue("новая установка", AppSettings.ynkProfile(context));
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_YANDEX);
+        assertEquals(AppSettings.NAV_SOURCE_MVITE, AppSettings.navSourceMode(context));
+        assertTrue(AppSettings.ynkProfile(context));
+        assertFalse(AppSettings.mviteProfile(context));
+        assertEquals("YNK", AppSettings.navSourceLabel(context));
+
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_MVITE);
+        assertTrue(AppSettings.mviteProfile(context));
+        AppSettings.setNavSourceMode(context, AppSettings.NAV_SOURCE_2GIS);
+        assertFalse(AppSettings.ynkProfile(context));
+
+        assertEquals(300, AppSettings.navFinishCompassMeters(context));
+        AppSettings.setNavFinishCompassMeters(context, 2000);
+        AppSettings.setNavFinishCompassMeters(context, 777);
+        assertEquals(2000, AppSettings.navFinishCompassMeters(context));
+    }
+
+    @Test
     public void importingMviteWithSavedFinishModesKeepsTheirPreferenceButDisablesTheirEffect() {
         Context context = new AppSettingsMediaSessionPreferencesTest.TestContext();
         Map<String, ?> saved = Map.of(

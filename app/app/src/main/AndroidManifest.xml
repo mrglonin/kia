@@ -53,6 +53,7 @@
     </queries>
 
     <application
+        android:name=".KiaApplication"
         android:allowBackup="false"
         android:directBootAware="true"
         android:icon="@drawable/ic_launcher"
@@ -136,6 +137,17 @@
             android:permission="com.yandex.permission.READ_CREDENTIALS_STR">
             <intent-filter>
                 <action android:name="kia.yandex.v2.NAV_SNAPSHOT" />
+            </intent-filter>
+        </receiver>
+
+        <!-- События YNK (Yandex Navigator Kia): kia.ynk.NAVI_HOOK, JSON в extra "payload" -->
+        <receiver
+            android:name=".navigation.capture.YnkHookReceiver"
+            android:directBootAware="true"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="kia.ynk.NAVI_HOOK" />
             </intent-filter>
         </receiver>
 

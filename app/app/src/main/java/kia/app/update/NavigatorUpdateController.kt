@@ -40,11 +40,11 @@ class NavigatorUpdateController(context: Context) {
         this.app = context.applicationContext ?: context
     }
 
-    private fun mviteSelected() = AppSettings.navSourceMode(app) == AppSettings.NAV_SOURCE_MVITE
+    private fun ynkSelected() = AppSettings.ynkProfile(app)
 
     @kotlin.jvm.JvmOverloads
     fun checkAsync(activity: Activity? = null) {
-        if (activity == null && mviteSelected()) return
+        if (activity == null && !ynkSelected()) return
         if (busy || !NavigatorUpdateController.CHECK_BUSY.compareAndSet(false, true)) {
             if (activity != null)
                 Toast.makeText(activity, "Проверка Navigator уже идёт", Toast.LENGTH_SHORT).show()
@@ -70,13 +70,15 @@ class NavigatorUpdateController(context: Context) {
                 NavigatorUpdateController.latest = info
                 val installed = installedNavigator(info.packageName)
                 val manifestReady: Boolean = info.installable()
-                val otherNavigator = installed.installed && hasMviteSigner()
+                val abiFits = info.abi.isNullOrEmpty() || Build.SUPPORTED_ABIS.contains(info.abi)
+                val otherNavigator = installed.installed && !hasYnkSigner()
                 val canInstall: Boolean =
-                    manifestReady && !otherNavigator && NavigatorUpdateController.shouldInstall(info, installed)
+                    manifestReady && abiFits && !otherNavigator && NavigatorUpdateController.shouldInstall(info, installed)
                 val downloaded: Boolean = canInstall && allDownloaded(info)
                 val status: String?
                 if (!manifestReady) status = "Navigator update: APK не найден"
-                else if (otherNavigator) status = "Navigator update: установлен mVite с другой подписью. Замена недоступна"
+                else if (!abiFits) status = "Navigator update: YNK не подходит для процессора этого устройства"
+                else if (otherNavigator) status = "Navigator update: установлен другой Навигатор. Чтобы поставить YNK, сначала удалите его"
                 else if (!installed.installed)
                     status = "Navigator update: можно установить " + info.version
                 else if (NavigatorUpdateController.sameVersionDifferentArchive(info, installed)) {
@@ -164,7 +166,7 @@ class NavigatorUpdateController(context: Context) {
             checkAsync(activity)
             Toast.makeText(
                     activity,
-                    "Проверяю Yandex Navigator и начну установку",
+                    "Проверяю YNK и начну установку",
                     Toast.LENGTH_SHORT,
                 )
                 .show()
@@ -241,7 +243,7 @@ class NavigatorUpdateController(context: Context) {
                 false,
                 false,
             )
-            Toast.makeText(activity, "Yandex Navigator уже актуален", Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, "YNK уже актуален", Toast.LENGTH_SHORT).show()
             return
         }
         if (!NavigatorUpdateController.canInstallPackages(activity)) {
@@ -259,6 +261,16 @@ class NavigatorUpdateController(context: Context) {
                 false,
             )
             NavigatorUpdateController.openInstallPermission(activity)
+            return
+        }
+        if (foreignNavigator()) {
+            // Говорим до загрузки: поверх чужой подписи Android всё равно не поставит.
+            setNavigator(
+                "Navigator update: $FOREIGN_NAVIGATOR",
+                source.version, source.packageName, source.displayAsset(), 0, source.totalSize(),
+                true, false, false, false, false,
+            )
+            Toast.makeText(activity, FOREIGN_NAVIGATOR, Toast.LENGTH_LONG).show()
             return
         }
         if (downloaded) {
@@ -300,7 +312,7 @@ class NavigatorUpdateController(context: Context) {
                         for (part: NavPart? in file.parts) {
                             val partFile: File = File(partsDir, part!!.name)
                             if (!NavigatorUpdateController.verifySha(partFile, (part.sha256)!!)) {
-                                downloadOne(part.url, partFile, (part.sha256)!!)
+                                downloadOne(part.url, partFile, (part.sha256)!!, part.size, reporter(source, done))
                             }
                             done += Math.max(0, partFile.length())
                             setNavigator(
@@ -323,7 +335,7 @@ class NavigatorUpdateController(context: Context) {
                         }
                     } else {
                         if (!NavigatorUpdateController.verifySha(out, (file.sha256)!!)) {
-                            downloadOne(file.url, out, (file.sha256)!!)
+                            downloadOne(file.url, out, (file.sha256)!!, file.size, reporter(source, done))
                         }
                         done += Math.max(0, out.length())
                         setNavigator(
@@ -361,7 +373,8 @@ class NavigatorUpdateController(context: Context) {
                 install(source)
             } catch (e: Exception) {
                 setNavigator(
-                    "Navigator update: ошибка загрузки " + e.javaClass.getSimpleName(),
+                    if (e is java.io.IOException) "Navigator update: загрузка прервана. Нажмите ещё раз, она продолжится"
+                    else "Navigator update: ошибка загрузки " + e.javaClass.getSimpleName(),
                     source.version,
                     source.packageName,
                     source.displayAsset(),
@@ -388,7 +401,7 @@ class NavigatorUpdateController(context: Context) {
         NavigatorUpdateController.EXEC!!.execute({
             try {
                 val root = navigatorDir()
-                if (hasMviteSigner()) throw IllegalStateException("Установлен mVite с другой подписью. Замена недоступна")
+                check(!foreignNavigator()) { FOREIGN_NAVIGATOR }
                 require(source.packageName == DEFAULT_PACKAGE && allDownloaded(source)) { "Сборка не прошла проверку" }
                 verifyNavigatorIdentity(source, root!!)
                 val installer = app.getPackageManager().getPackageInstaller()
@@ -468,12 +481,13 @@ class NavigatorUpdateController(context: Context) {
 
     @Throws(Exception::class)
     private fun loadManifestNavigator(): NavigatorInfo {
-        val navJson = GithubUpdateManifest.component("navigator")
+        val navJson = GithubUpdateManifest.component("ynk", PrivateUpdates.key(AppSettings.lastAdapterUid(app)))
         val info: NavigatorInfo = NavigatorInfo()
-        info.name = navJson.optString("name", "Yandex Navigator Kia hook")
+        info.name = navJson.optString("name", "YNK Навигатор")
         info.version = navJson.optString("version", "")
         info.versionCode = navJson.optInt("version_code", 0)
         info.packageName = navJson.optString("package", NavigatorUpdateController.DEFAULT_PACKAGE)
+        info.abi = navJson.optString("abi", "")
         info.apkDir = navJson.optString("apk_dir", "")
         val files = navJson.optJSONArray("files")
         if (files == null) return info
@@ -519,9 +533,11 @@ class NavigatorUpdateController(context: Context) {
         return info
     }
 
-    private fun hasMviteSigner(): Boolean = try {
+    private fun foreignNavigator(): Boolean = installedNavigator(DEFAULT_PACKAGE).installed && !hasYnkSigner()
+
+    private fun hasYnkSigner(): Boolean = try {
         app.packageManager.hasSigningCertificate(DEFAULT_PACKAGE,
-            kia.app.update.mvite.MviteNavigatorCatalog.TRUSTED_SIGNER.chunked(2).map { it.toInt(16).toByte() }.toByteArray(),
+            UpdateVersionLabels.YNK_SIGNER.chunked(2).map { it.toInt(16).toByte() }.toByteArray(),
             android.content.pm.PackageManager.CERT_INPUT_SHA256)
     } catch (_: RuntimeException) { false }
 
@@ -552,28 +568,38 @@ class NavigatorUpdateController(context: Context) {
         return true
     }
 
+    /** Обновляет экран не чаще двух раз в секунду. Второй аргумент — связь пропала, ждём. */
+    private fun reporter(source: NavigatorInfo, before: Long): (Long, Boolean) -> Unit {
+        var last = 0L
+        return report@{ bytes, waiting ->
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (!waiting && now - last < 500L) return@report
+            last = now
+            val done = before + bytes
+            val total = source.totalSize()
+            setNavigator(
+                "Navigator update: " + (if (waiting) "нет связи, жду интернет · " else "загрузка ") +
+                    percent(done, total) + " · " + done / 1_000_000 + " из " + total / 1_000_000 + " МБ",
+                source.version, source.packageName, source.displayAsset(), done, total,
+                true, false, true, false, false,
+            )
+        }
+    }
+
     @Throws(Exception::class)
-    private fun downloadOne(url: String?, out: File, sha256: String) {
+    private fun downloadOne(url: String?, out: File, sha256: String, size: Long, report: (Long, Boolean) -> Unit) {
         check(!TextUtils.isEmpty(url)) { "empty url" }
-        if (out.getParentFile() != null && !out.getParentFile().exists())
-            out.getParentFile().mkdirs()
-        val tmp: File = File(out.getParentFile(), out.getName() + ".part")
-        val connection = URL(url).openConnection() as HttpURLConnection?
-        connection!!.setConnectTimeout(12000)
-        connection.setReadTimeout(60000)
-        connection.setRequestProperty("User-Agent", "KiaUpdater")
-        BufferedInputStream(connection.getInputStream()).use { `in` ->
-            FileOutputStream(tmp).use { file ->
-                val buffer: ByteArray = ByteArray(65536)
-                var read: Int
-                while ((`in`.read(buffer).also { read = it }) != -1) file.write(buffer, 0, read)
-            }
+        out.parentFile?.mkdirs()
+        // Имя связано с содержимым: недокачанный файл другой сборки продолжать нельзя.
+        val tmp = File(out.parentFile, out.name + "." + sha256.take(8) + ".part")
+        out.parentFile?.listFiles { file -> file.name.endsWith(".part") && file.isFile && file != tmp }?.forEach { it.delete() }
+        ResumableDownload().fetch(url!!, tmp, size, { report(it, false) }, { report(it, true) })
+        if (!verifySha(tmp, sha256)) {
+            tmp.delete()
+            throw IllegalStateException("sha256 mismatch " + out.name)
         }
-        check(NavigatorUpdateController.verifySha(tmp, sha256)) {
-            "sha256 mismatch " + out.getName()
-        }
-        check(!(out.exists() && !out.delete())) { "delete failed " + out.getName() }
-        check(tmp.renameTo(out)) { "rename failed " + out.getName() }
+        check(!(out.exists() && !out.delete())) { "delete failed " + out.name }
+        check(tmp.renameTo(out)) { "rename failed " + out.name }
     }
 
     @Throws(Exception::class)
@@ -649,11 +675,12 @@ class NavigatorUpdateController(context: Context) {
     }
 
     internal class NavigatorInfo {
-        @JvmField var name: String? = "Yandex Navigator Kia hook"
+        @JvmField var name: String? = "YNK Навигатор"
         @JvmField var version: String? = ""
         @JvmField var versionCode: Int = 0
         @JvmField var packageName: String? = NavigatorUpdateController.DEFAULT_PACKAGE
         @JvmField var apkDir: String? = ""
+        @JvmField var abi: String? = ""
         @JvmField var filesMetadataValid: Boolean = true
         @JvmField val files: MutableList<NavFile?> = ArrayList()
 
@@ -750,6 +777,8 @@ class NavigatorUpdateController(context: Context) {
         private val EXEC: ExecutorService? = Executors.newSingleThreadExecutor()
         private val CHECK_BUSY: AtomicBoolean = AtomicBoolean()
         private const val INSTALL_REQUEST: Int = 29032
+        private const val FOREIGN_NAVIGATOR =
+            "Установлен другой Навигатор. Чтобы поставить YNK, сначала удалите его"
 
         @kotlin.concurrent.Volatile private var latest: NavigatorInfo = NavigatorInfo()
         @kotlin.concurrent.Volatile

@@ -258,7 +258,10 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
         sensorAccuracy =
             CompassLocationPolicy.effectiveSensorAccuracy(sensorAccuracy, event.accuracy)
         val blendWeight: Float =
-            if (sensorAccuracy == SensorManager.SENSOR_STATUS_UNRELIABLE) 0.18f else 0.32f
+            CompassLocationPolicy.blendWeight(
+                if (sensorAccuracy == SensorManager.SENSOR_STATUS_UNRELIABLE) 0.18f else 0.32f,
+                now - lastSensorHeadingAt,
+            )
         smoothedSensorHeading =
             if (java.lang.Float.isNaN(smoothedSensorHeading)) heading
             else blendDegrees(smoothedSensorHeading, heading, blendWeight)
@@ -424,7 +427,7 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
                 sensorManager!!.registerListener(
                     this,
                     headingSensor,
-                    SensorManager.SENSOR_DELAY_GAME,
+                    SensorManager.SENSOR_DELAY_UI,
                     handler,
                 )
             if (sensorRegistered) {

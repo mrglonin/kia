@@ -32,4 +32,9 @@ class GithubUpdateManifestTest {
         assertThrows(IOException::class.java) { GithubUpdateManifest.component("app") { "{}" } }
         assertThrows(IOException::class.java) { GithubUpdateManifest.component("app") { throw IOException("offline") } }
     }
+    @Test fun ynkHasItsOwnComponentAndNeverFallsBackToTheOldNavigator() {
+        val withYnk = """{"navigator":{"version_code":71011062},"ynk":{"version_code":800010300}}"""
+        assertEquals(800010300, GithubUpdateManifest.component("ynk") { withYnk }.getInt("version_code"))
+        assertThrows(IOException::class.java) { GithubUpdateManifest.component("ynk") { manifest } }
+    }
 }

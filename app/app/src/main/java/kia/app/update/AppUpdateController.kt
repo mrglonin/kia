@@ -360,7 +360,7 @@ class AppUpdateController(context: Context) {
 
     @Throws(Exception::class)
     private fun loadManifestRelease(): kia.app.update.AppUpdateController.ReleaseInfo {
-        val appJson = GithubUpdateManifest.component("app")
+        val appJson = GithubUpdateManifest.component("app", PrivateUpdates.key(AppSettings.lastAdapterUid(app)))
         val info: kia.app.update.AppUpdateController.ReleaseInfo =
             kia.app.update.AppUpdateController.ReleaseInfo()
         info.notes = UpdateOffers.shortNotes(appJson.opt("release_notes") as? String)

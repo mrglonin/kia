@@ -137,4 +137,16 @@ internal object CompassLocationPolicy {
         if (lastGpsBearingElapsedMs > nowElapsedMs) return true
         return nowElapsedMs - lastGpsBearingElapsedMs > gpsBearingPriorityMs
     }
+
+    /**
+     * [weight] подобран для показаний раз в 20 мс. Датчик опрашивается реже, и чтобы стрелка
+     * поворачивалась с той же скоростью, доля нового показания растёт вместе с паузой.
+     */
+    @JvmStatic
+    fun blendWeight(weight: Float, elapsedMs: Long): Float {
+        val steps = elapsedMs.coerceIn(BLEND_STEP_MS, 1_000L) / BLEND_STEP_MS.toDouble()
+        return (1.0 - Math.pow(1.0 - weight.coerceIn(0f, 1f), steps)).toFloat()
+    }
+
+    private const val BLEND_STEP_MS = 20L
 }

@@ -36,6 +36,9 @@ internal object MediaSupportTrace {
         observe("sessions", "media sessions ${state.name}$extra")
     }
 
+    fun titles(pkg: String?, metadata: Boolean, queueItem: String, queue: String, notification: String) =
+        observe("titles", "media titles pick=${player(pkg)} metadata=$metadata queue_item=$queueItem queue=$queue notification=$notification")
+
     fun widget(status: WidgetRead, yandex: Boolean = false, hasTitle: Boolean = false) {
         val extra = if (status == WidgetRead.ROW) " yandex=$yandex title=$hasTitle" else ""
         observe("widget", "media widget ${status.name}$extra")

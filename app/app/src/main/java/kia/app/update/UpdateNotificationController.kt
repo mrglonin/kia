@@ -28,7 +28,7 @@ object UpdateNotificationController {
             val manager = app.getSystemService(NotificationManager::class.java) ?: return
             if (manager.getNotificationChannel(CHANNEL) == null) {
                 val channel = NotificationChannel(CHANNEL, "Обновления Kia", NotificationManager.IMPORTANCE_DEFAULT)
-                channel.description = "Новые версии Kia CANBUS и Яндекс Core Bridge"
+                channel.description = "Новые версии Kia CANBUS и YNK Навигатор"
                 manager.createNotificationChannel(channel)
             }
         } catch (error: RuntimeException) { AppLog.line(app, "Update channel failed: " + error.javaClass.simpleName) }
@@ -46,7 +46,7 @@ object UpdateNotificationController {
     }
 
     private fun offers(app: Context, state: UpdateState): NotificationOffers {
-        val allowNav = AppSettings.navSourceMode(app) != AppSettings.NAV_SOURCE_MVITE
+        val allowNav = AppSettings.ynkProfile(app)
         fun key(active: Boolean, isKia: Boolean) = if (active && !UpdateOffers.isDismissed(app, state, isKia))
             UpdateOffers.versionKey(state, isKia).takeIf { it.isNotBlank() } else null
         return NotificationOffers(key(state.appAvailable, true), key(allowNav && state.navigatorAvailable, false))
@@ -58,7 +58,7 @@ object UpdateNotificationController {
         val app = context?.applicationContext ?: return
         val state = StateStore.updates()
         val available = offers(app, state)
-        val checking = state.appChecking || (AppSettings.navSourceMode(app) != AppSettings.NAV_SOURCE_MVITE && state.navigatorChecking)
+        val checking = state.appChecking || (AppSettings.ynkProfile(app) && state.navigatorChecking)
         val previous = UpdateRuntimeStore.lastNotifiedToken(app).orEmpty()
         val manager = app.getSystemService(NotificationManager::class.java) ?: return
         val kiaFresh = available.kia != null && !UpdateOffers.wasAnnounced(app, state, true)
@@ -84,13 +84,13 @@ object UpdateNotificationController {
             val appName = if (available.kia != null) AppUpdateController.releaseNameFor(state).trim().take(64) else ""
             val navName = if (available.core != null) state.navigatorVersion.trim().take(64) else ""
             val title = when {
-                available.kia != null && available.core != null -> "Обновления Kia CANBUS и Яндекс Core Bridge"
+                available.kia != null && available.core != null -> "Обновления Kia CANBUS и YNK Навигатор"
                 available.kia != null -> "Обновление Kia CANBUS"
-                else -> "Обновление Яндекс Core Bridge"
+                else -> "Обновление YNK Навигатор"
             }
             val versions = listOfNotNull(
                 if (available.kia != null) listOf("Kia CANBUS", appName).filter(String::isNotBlank).joinToString(" ") else null,
-                if (available.core != null) listOf("Яндекс Core Bridge", navName).filter(String::isNotBlank).joinToString(" ") else null,
+                if (available.core != null) listOf("YNK Навигатор", navName).filter(String::isNotBlank).joinToString(" ") else null,
             ).joinToString(" · ")
             val notes = if (available.kia != null) AppUpdateController.releaseNotesFor(state).trim().take(240) else ""
             val body = listOf(versions, notes, "Откройте Kia, чтобы посмотреть обновление.").filter(String::isNotBlank).joinToString("\n")

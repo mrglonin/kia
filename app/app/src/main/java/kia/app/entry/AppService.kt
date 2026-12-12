@@ -26,6 +26,7 @@ import kia.app.adas.AdasController
 import kia.app.core.AppLog
 import kia.app.core.StateStore
 import kia.app.core.settings.AppSettings
+import kia.app.diagnostics.CrashReports
 import kia.app.diagnostics.HealthMonitor
 import kia.app.media.capture.BluetoothCallReceiver
 import kia.app.media.capture.MediaCaptureManager
@@ -115,36 +116,8 @@ class AppService : Service() {
         }
         registerLocationProviderReceiver()
         acquireServiceWakeLock()
-        gateway = AdapterGateway.get(this)
-        TeyesTpmsWidgetForwarder.get(this).start()
-        gateway!!.start()
-        TpmsController.get(this).startPolling()
-
-        mediaCapture = MediaCaptureManager(this)
-        syncMediaCapture()
-
-        healthMonitor = HealthMonitor(this)
-        healthMonitor!!.start()
-
-        compassMonitor = CompassMonitor(this)
-        if (AppSettings.compassEnabled(this)) {
-            compassMonitor!!.start()
-        }
-        registerNavReceiver()
-        syncBluetoothCallReceiver()
-        dgisDashboard = DgisDashboardClient(this)
-        yandexCoreBridge = YandexCoreBridgeClient(this)
-        syncNavigationCapture()
-        navigationOverlay = NavigationOverlayController.get(this)
-        navigationOverlay!!.start()
-        mediaOverlay = MediaOverlayController.get(this)
-        mediaOverlay!!.start()
-        rctaOverlay = RctaOverlayController.get(this)
-        rctaOverlay!!.start()
-        sunroofOverlay = SunroofOverlayController.get(this)
-        sunroofOverlay!!.start()
+        startParts()
         AppService.serviceRunning = true
-        AdasController.get(this).applySettings()
         updateCheckHandler.postDelayed(backgroundUpdateCheck, 10000L)
     }
 
@@ -159,35 +132,69 @@ class AppService : Service() {
             return AppService.foregroundStartMode(false)
         }
         acquireServiceWakeLock()
-        if (gateway == null) gateway = AdapterGateway.get(this)
-        TeyesTpmsWidgetForwarder.get(this).start()
-        gateway!!.start()
-        TpmsController.get(this).startPolling()
-        if (healthMonitor == null) healthMonitor = HealthMonitor(this)
-        healthMonitor!!.start()
-        if (mediaCapture == null) mediaCapture = MediaCaptureManager(this)
-        syncMediaCapture()
-        if (compassMonitor == null) compassMonitor = CompassMonitor(this)
-        if (AppSettings.compassEnabled(this)) {
-            compassMonitor!!.start()
-        } else {
-            compassMonitor!!.stop()
-        }
-        registerNavReceiver()
-        syncBluetoothCallReceiver()
-        if (dgisDashboard == null) dgisDashboard = DgisDashboardClient(this)
-        if (yandexCoreBridge == null) yandexCoreBridge = YandexCoreBridgeClient(this)
-        syncNavigationCapture()
-        if (navigationOverlay == null) navigationOverlay = NavigationOverlayController.get(this)
-        navigationOverlay!!.start()
-        if (mediaOverlay == null) mediaOverlay = MediaOverlayController.get(this)
-        mediaOverlay!!.start()
-        if (rctaOverlay == null) rctaOverlay = RctaOverlayController.get(this)
-        rctaOverlay!!.start()
-        if (sunroofOverlay == null) sunroofOverlay = SunroofOverlayController.get(this)
-        sunroofOverlay!!.start()
-        AdasController.get(this).applySettings()
+        startParts()
         return AppService.foregroundStartMode(true)
+    }
+
+    /**
+     * Все части можно запускать повторно. Каждая запускается отдельно: на незнакомой прошивке
+     * сбой одной не должен закрывать всё приложение. О сбое уходит отчёт.
+     */
+    private fun startParts() {
+        part("gateway") {
+            if (gateway == null) gateway = AdapterGateway.get(this)
+            TeyesTpmsWidgetForwarder.get(this).start()
+            gateway!!.start()
+        }
+        part("tpms") { TpmsController.get(this).startPolling() }
+        part("media") {
+            if (mediaCapture == null) mediaCapture = MediaCaptureManager(this)
+            syncMediaCapture()
+        }
+        part("health") {
+            if (healthMonitor == null) healthMonitor = HealthMonitor(this)
+            healthMonitor!!.start()
+        }
+        part("compass") {
+            if (compassMonitor == null) compassMonitor = CompassMonitor(this)
+            if (AppSettings.compassEnabled(this)) compassMonitor!!.start() else compassMonitor!!.stop()
+        }
+        part("receivers") {
+            registerNavReceiver()
+            syncBluetoothCallReceiver()
+        }
+        part("navigation") {
+            if (dgisDashboard == null) dgisDashboard = DgisDashboardClient(this)
+            if (yandexCoreBridge == null) yandexCoreBridge = YandexCoreBridgeClient(this)
+            syncNavigationCapture()
+        }
+        part("navigation_overlay") {
+            if (navigationOverlay == null) navigationOverlay = NavigationOverlayController.get(this)
+            navigationOverlay!!.start()
+        }
+        part("media_overlay") {
+            if (mediaOverlay == null) mediaOverlay = MediaOverlayController.get(this)
+            mediaOverlay!!.start()
+        }
+        part("rcta_overlay") {
+            if (rctaOverlay == null) rctaOverlay = RctaOverlayController.get(this)
+            rctaOverlay!!.start()
+        }
+        part("sunroof_overlay") {
+            if (sunroofOverlay == null) sunroofOverlay = SunroofOverlayController.get(this)
+            sunroofOverlay!!.start()
+        }
+        part("adas") { AdasController.get(this).applySettings() }
+    }
+
+    private inline fun part(name: String, start: () -> Unit) {
+        try {
+            start()
+        } catch (e: Exception) {
+            CrashReports.handled(name, e)
+        } catch (e: LinkageError) {
+            CrashReports.handled(name, e)
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
