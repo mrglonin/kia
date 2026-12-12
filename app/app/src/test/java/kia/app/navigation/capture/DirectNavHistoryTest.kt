@@ -6,10 +6,10 @@ import org.junit.Test
 class DirectNavHistoryTest {
     @Test fun validationPreservesUnknownEventsTemporarilyButLimitsInput() {
         val src = "  {\"event\":\"Future.Synthetic\",\"unknown\":[{\"a\":\"\\\"}\"}]}  "
-        assertEquals(src,DirectNavHistory.event(src)?.raw)
+        assertEquals(src,DirectNavPacket.parse(src)?.raw)
         listOf("[]","{}","{\"event\":4}","{\"event\":\"x\"} []",
             "{\"event\":\"x\",\"unknown\":"+"[".repeat(33)+"0"+"]".repeat(33)+"}",
-            "{\"event\":\"x\",\"unknown\":\""+"a".repeat(65536)+"\"}").forEach { assertNull(DirectNavHistory.event(it)) }
+            "{\"event\":\"x\",\"unknown\":\""+"a".repeat(65536)+"\"}").forEach { assertNull(DirectNavPacket.parse(it)) }
     }
     @Test fun diagnosticsOnlyRetainNormalizedValuesForOneLiveSession() {
         val h=DirectNavHistory<Any>()

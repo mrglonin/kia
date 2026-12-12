@@ -1,11 +1,8 @@
 package kia.app.navigation.capture
 
 import java.math.BigDecimal
-import java.util.Locale
 import java.util.regex.Pattern
-import org.json.JSONException
 import org.json.JSONObject
-import org.json.JSONTokener
 
 /** События прямой навигации с одинаковыми полями у разных поставщиков. */
 @kotlin.jvm.JvmRecord
@@ -40,47 +37,33 @@ data class DirectNavigationMessage(
             Pattern.compile("([0-9]{1,7}(?:[.,][0-9]{1,4})?)[ \\p{Zs}]*(km|км|m|м)")
 
         @JvmStatic
-        fun parse(payload: String?): DirectNavigationMessage? {
-            if (
-                payload == null ||
-                    payload.length > DirectNavigationMessage.MAX_PAYLOAD_CHARS ||
-                    payload.indexOf('\u0000') >= 0
-            )
-                return null
-            val input = payload.trim()
-            if (
-                !input.startsWith("{") ||
-                    !input.endsWith("}") ||
-                    !DirectNavigationMessage.hasBoundedNesting(input)
-            )
-                return null
+        fun parse(payload: String?): DirectNavigationMessage? =
+            DirectNavPacket.parse(payload, MAX_PAYLOAD_CHARS, MAX_JSON_DEPTH)?.let(::fromPacket)
 
-            try {
-                val tokens: JSONTokener = JSONTokener(input)
-                val event = tokens.nextValue() as? JSONObject ?: return null
-                if (tokens.nextClean() != '\u0000') {
-                    return null
-                }
-                val name = event.opt("event") as? String ?: return null
+        internal fun supports(packet: DirectNavPacket): Boolean {
+            if (packet.raw.length > MAX_PAYLOAD_CHARS || packet.depth > MAX_JSON_DEPTH) return false
+            val input = packet.raw.trim()
+            return input.startsWith("{") && input.endsWith("}")
+        }
 
-                return when (name) {
-                    "RouteActive" -> DirectNavigationMessage.booleanEvent(Kind.ROUTE_ACTIVE, event)
-                    "Maneuver" -> DirectNavigationMessage.maneuverEvent(event)
-                    "Maneuver.ExitNumber" ->
-                        DirectNavigationMessage.integerEvent(Kind.EXIT_NUMBER, event, -1, 99)
-                    "Eta.DistanceLeft" -> DirectNavigationMessage.routeDistance(event)
-                    "Eta.TimeLeft" ->
-                        DirectNavigationMessage.timeEvent(Kind.REMAINING_TIME, event, 999)
-                    "Eta.ArrivalTime" ->
-                        DirectNavigationMessage.timeEvent(Kind.ARRIVAL_TIME, event, 23)
-                    "SpeedLimit" ->
-                        DirectNavigationMessage.integerEvent(Kind.SPEED_LIMIT, event, 0, 255)
-                    "SpeedLimit.Alarm" -> DirectNavigationMessage.booleanEvent(Kind.OVERSPEED, event)
-                    "Camera" -> DirectNavigationMessage.cameraEvent(event)
-                    else -> null
-                }
-            } catch (ignored: JSONException) {
-                return null
+        internal fun fromPacket(packet: DirectNavPacket): DirectNavigationMessage? {
+            if (!supports(packet)) return null
+            val event = packet.json
+            return when (packet.name) {
+                "RouteActive" -> booleanEvent(Kind.ROUTE_ACTIVE, event)
+                "Maneuver" -> maneuverEvent(event)
+                "Maneuver.ExitNumber" ->
+                    integerEvent(Kind.EXIT_NUMBER, event, -1, 99)
+                "Eta.DistanceLeft" -> routeDistance(event)
+                "Eta.TimeLeft" ->
+                    timeEvent(Kind.REMAINING_TIME, event, 999)
+                "Eta.ArrivalTime" ->
+                    timeEvent(Kind.ARRIVAL_TIME, event, 23)
+                "SpeedLimit" ->
+                    integerEvent(Kind.SPEED_LIMIT, event, 0, 255)
+                "SpeedLimit.Alarm" -> booleanEvent(Kind.OVERSPEED, event)
+                "Camera" -> cameraEvent(event)
+                else -> null
             }
         }
 
@@ -167,8 +150,12 @@ data class DirectNavigationMessage(
             val hour: Int? = DirectNavigationMessage.integerInRange(event.opt("hour"), 0, maxHour)
             val minute: Int? = DirectNavigationMessage.integerInRange(event.opt("minute"), 0, 59)
             if (hour == null || minute == null) return null
-            val time = String.format(Locale.ROOT, "%02d:%02d", hour, minute)
-            return DirectNavigationMessage(kind, "", 0.0, time, hour * 60 + minute, false)
+            return timeMessage(kind, hour * 60 + minute)
+        }
+
+        internal fun timeMessage(kind: Kind?, minutes: Int): DirectNavigationMessage {
+            val time = (minutes / 60).toString().padStart(2, '0') + ":" + (minutes % 60).toString().padStart(2, '0')
+            return DirectNavigationMessage(kind, "", 0.0, time, minutes, false)
         }
 
         private fun cameraEvent(event: JSONObject): DirectNavigationMessage? {
@@ -201,7 +188,8 @@ data class DirectNavigationMessage(
             else -> null
         }
 
-        private fun integerInRange(raw: Any?, min: Int, max: Int): Int? {
+        internal fun integerInRange(raw: Any?, min: Int, max: Int): Int? {
+            if (raw is Int) return raw.takeIf { it in min..max }
             val decimal = decimalValue(raw) ?: return null
             val value = try {
                 decimal.intValueExact()
@@ -216,6 +204,10 @@ data class DirectNavigationMessage(
                 "m", "м" -> 1
                 "km", "км" -> 1000
                 else -> return Double.NaN
+            }
+            if (raw is Int) {
+                val meters = raw.toLong() * metersPerUnit
+                return if (meters in 0L..MAX_DISTANCE_METERS) meters.toDouble() else Double.NaN
             }
             val distance = decimalValue(raw) ?: return Double.NaN
             val limit = BigDecimal.valueOf(MAX_DISTANCE_METERS / metersPerUnit)
@@ -238,27 +230,6 @@ data class DirectNavigationMessage(
                     cleaned.offsetByCodePoints(0, DirectNavigationMessage.MAX_ROAD_CODE_POINTS),
                 )
                 .trim()
-        }
-
-        // Bound recursion in the platform JSON parser before it processes unknown fields.
-        private fun hasBoundedNesting(input: String): Boolean {
-            var depth: Int = 0
-            var inString: Boolean = false
-            var i: Int = 0
-            while (i < input.length) {
-                val character: Char = input.get(i)
-                if (inString && character == '\\') {
-                    i++
-                } else if (character == '"') {
-                    inString = !inString
-                } else if (!inString && (character == '[' || character == '{')) {
-                    if (++depth > DirectNavigationMessage.MAX_JSON_DEPTH) return false
-                } else if (!inString && (character == ']' || character == '}')) {
-                    if (--depth < 0) return false
-                }
-                i++
-            }
-            return !inString && depth == 0
         }
     }
 }

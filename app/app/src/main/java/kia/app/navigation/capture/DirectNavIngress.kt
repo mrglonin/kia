@@ -14,8 +14,6 @@ import kia.app.navigation.domain.NavigationFeature
 import kia.app.protocol.adapter.AdapterGateway
 import kia.app.protocol.adapter.DirectReconnectStatus
 import kia.app.protocol.adapter.DirectRouteSession
-import org.json.JSONObject
-import org.json.JSONTokener
 
 /** Retains only normalized display strings for the current session. Wire data stays inside one call. */
 internal class DirectNavHistory<G : Any> {
@@ -40,32 +38,7 @@ internal class DirectNavHistory<G : Any> {
         return "Принято: $total · последнее ${age(lastAt, now)}\n" + fields.entries.toList().asReversed().joinToString("\n") { (k,v) -> "$k — $v" }
     }
     companion object {
-        const val LIMIT = 65_536
         internal fun age(at: Long, now: Long): String = "${((now - at).coerceAtLeast(0L)) / 1000L} с назад"
-        fun event(raw: String?): Event? {
-            if (raw.isNullOrEmpty() || raw.length > LIMIT || raw.indexOf('\u0000') >= 0) return null
-            var depth = 0
-            var quoted = false
-            var escaped = false
-            for (c in raw) {
-                if (quoted) {
-                    if (escaped) escaped = false else if (c == '\\') escaped = true else if (c == '"') quoted = false
-                } else when (c) {
-                    '"' -> quoted = true
-                    '{', '[' -> if (++depth > 32) return null
-                    '}', ']' -> if (--depth < 0) return null
-                }
-            }
-            if (depth != 0 || quoted) return null
-            return try {
-                val t = JSONTokener(raw)
-                val obj = t.nextValue() as? JSONObject ?: return null
-                if (t.nextClean() != '\u0000') return null
-                val name = obj.opt("event") as? String ?: return null
-                if (!name.matches(Regex("[A-Za-z][A-Za-z0-9_.-]{0,95}"))) return null
-                Event(name, raw)
-            } catch (_: org.json.JSONException) { null }
-        }
     }
 }
 
@@ -109,14 +82,20 @@ internal object DirectNavIngress {
         return "$source · $state\n${history.text(session, now)}"
     }
 
+    fun accept(ctx: Context, profile: DirectNavProfile, raw: () -> Any?): Boolean =
+        acceptPacket(ctx, profile) { DirectNavPacket.parse(raw() as? String) }
+
+    fun acceptYnk(ctx: Context, packet: DirectNavPacket): Boolean =
+        acceptPacket(ctx, DirectNavProfile.YNK) { packet }
+
     /** Проверяем вход до чтения payload и повторно в очереди после возможной смены профиля. */
-    fun accept(ctx: Context, profile: DirectNavProfile, raw: () -> Any?): Boolean {
+    private fun acceptPacket(ctx: Context, profile: DirectNavProfile, packet: () -> DirectNavPacket?): Boolean {
         if (!selected(ctx, profile)) return false
         val gateway = AdapterGateway.get(ctx)
         val stamp = SystemClock.elapsedRealtime()
         val session = gateway.directRouteSession()?.takeIf(profile::owns) ?: return false
         val order = queueOrder.admit()
-        val event = try { DirectNavHistory.event(raw() as? String) }
+        val event = try { packet() }
             catch (_: BadParcelableException) { null } catch (_: ClassCastException) { null } ?: return false
         val activeRoute = if (event.name == "RouteActive") StateStore.navigation().takeIf {
             it.active && it.source == NavigationState.DIRECT_SOURCE
@@ -127,7 +106,7 @@ internal object DirectNavIngress {
                 if (!selected(ctx, profile) || SystemClock.elapsedRealtime() - stamp > 2500L) return@Runnable
                 val current = gateway.directRouteSession()?.takeIf(profile::owns) ?: return@Runnable
                 if (current !== session && activeRoute == null) return@Runnable
-                val update = profile.decoder.read(event.raw)
+                val update = profile.decoder.read(event)
                 val routeEnded = update?.base?.let { it.kind == DirectNavigationMessage.Kind.ROUTE_ACTIVE && !it.active } == true
                 if (current !== session) {
                     // Only the explicit stop of the unchanged route may survive this race.

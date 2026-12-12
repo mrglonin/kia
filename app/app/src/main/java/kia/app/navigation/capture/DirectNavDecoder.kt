@@ -25,13 +25,21 @@ internal interface NavigationEventDecoder {
     fun read(payload: String): DirectNavigationUpdate?
 }
 
+/** Внутренний путь для разобранных сообщений. Внешний декодер сохраняет строковый API. */
+internal interface DirectPacketDecoder : NavigationEventDecoder {
+    fun read(packet: DirectNavPacket): DirectNavigationUpdate?
+}
+
 /** Общие сообщения о манёврах, времени, расстоянии и скорости. */
-internal object DirectNavDecoder : NavigationEventDecoder {
+internal object DirectNavDecoder : DirectPacketDecoder {
     override fun read(payload: String): DirectNavigationUpdate? =
         DirectNavigationMessage.parse(payload)?.let(::describe)
 
+    override fun read(packet: DirectNavPacket): DirectNavigationUpdate? =
+        DirectNavigationMessage.fromPacket(packet)?.let(::describe)
+
     /** Подписи для отладки к уже разобранному событию. */
-    private fun describe(base: DirectNavigationMessage): DirectNavigationUpdate? {
+    internal fun describe(base: DirectNavigationMessage): DirectNavigationUpdate? {
         val label = when(base.kind) {
             DirectNavigationMessage.Kind.ROUTE_ACTIVE -> "Маршрут"
             DirectNavigationMessage.Kind.MANEUVER -> "Манёвр"

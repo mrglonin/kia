@@ -1,7 +1,7 @@
 package kia.app.navigation.capture
 
 /** Только mVite. Расширенные события декодирует подключаемый модуль издателя. */
-internal object MviteDecoder : NavigationEventDecoder {
+internal object MviteDecoder : DirectPacketDecoder {
     const val ACTION = "ssa.labs.monjaro.YN_HOOK"
 
     private val installed: NavigationEventDecoder? by lazy {
@@ -15,6 +15,9 @@ internal object MviteDecoder : NavigationEventDecoder {
         installed?.read(payload)?.let { return it }
         return DirectNavDecoder.read(payload)
     }
+
+    override fun read(packet: DirectNavPacket): DirectNavigationUpdate? =
+        installed?.read(packet.raw) ?: DirectNavDecoder.read(packet)
 }
 
 /**

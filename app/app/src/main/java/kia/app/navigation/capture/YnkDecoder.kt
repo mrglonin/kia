@@ -1,13 +1,16 @@
 package kia.app.navigation.capture
 
 import org.json.JSONArray
-import org.json.JSONException
 import org.json.JSONObject
 
 /** Состояние маршрута YNK. Формат — событие RouteState в INTEGRATION.md проекта YNK. */
 internal enum class YnkRouteState { OFF, LOADING, READY, ACTIVE, REROUTING, FINISHED, ERROR;
     companion object {
         fun of(value: String?): YnkRouteState? = entries.firstOrNull { it.name.equals(value, ignoreCase = true) }
+
+        /** YNK повторяет состояние каждые 15 с. Неизвестный статус не должен блокировать RouteActive. */
+        fun takesPriority(value: String?, receivedAt: Long, now: Long): Boolean =
+            receivedAt >= 0L && now - receivedAt in 0L..45_000L && of(value) != null
     }
 }
 
@@ -52,7 +55,9 @@ internal data class YnkUpdate(
 }
 
 /** Декодирует расширенные события YNK, базовые обрабатывает [DirectNavDecoder]. */
-internal object YnkDecoder : NavigationEventDecoder {
+internal object YnkDecoder : DirectPacketDecoder {
+    /** Несколько знаков полос подряд не помещаются в 4 КБ. */
+    private const val MAX_PAYLOAD = 32_768
     /** Знак полос относится к манёвру, если стоит не дальше этого расстояния до него. */
     private const val LANE_TO_MANEUVER_METERS = 200
     private val LEFT = setOf("left", "left_sharp", "left_slight")
@@ -64,8 +69,6 @@ internal object YnkDecoder : NavigationEventDecoder {
         "left_sharp" to "context_ra_hard_turn_left", "right_sharp" to "context_ra_hard_turn_right",
         "uturn_left" to "context_ra_turn_back_left", "uturn_right" to "context_ra_turn_back_right",
     )
-    private val OWN = setOf("RouteState", "Lanes", "Destination", "Position", "RoadName",
-        "TrafficLights", "Alert", "TrafficLevel")
     private val COLORS = mapOf("RED" to "красный", "RED_AND_YELLOW" to "жёлтый", "YELLOW" to "жёлтый", "GREEN" to "зелёный")
     /** Порядок важен: у камер среди меток есть и POLICE. Чаты и прочее на приборку не выводим. */
     private val EVENT_LABELS = listOf(
@@ -77,11 +80,22 @@ internal object YnkDecoder : NavigationEventDecoder {
         "CROSS_ROAD_DANGER" to "Опасный перекрёсток", "DANGER" to "Опасно", "TRAFFIC_ALERT" to "Внимание",
     )
 
-    override fun read(payload: String): DirectNavigationUpdate? {
-        val json = try { JSONObject(payload) } catch (_: JSONException) { return null }
-        val event = json.optString("event")
-        if (event !in OWN) return DirectNavDecoder.read(payload)
-        return when (event) {
+    fun packet(payload: String?): DirectNavPacket? = DirectNavPacket.parse(payload, MAX_PAYLOAD)
+
+    override fun read(payload: String): DirectNavigationUpdate? = packet(payload)?.let(::read)
+
+    override fun read(packet: DirectNavPacket): DirectNavigationUpdate? {
+        if (packet.raw.length > MAX_PAYLOAD) return null
+        val json = packet.json
+        return when (packet.name) {
+            "Eta.TimeLeft" -> if (DirectNavigationMessage.supports(packet)) remainingTime(json) else null
+            "Maneuver.ExitNumber" -> {
+                // ModHook присылает явное null при выходе с кольца или завершении маршрута.
+                if (json.has("value") && json.isNull("value") && DirectNavigationMessage.supports(packet)) {
+                    DirectNavDecoder.describe(DirectNavigationMessage(
+                        DirectNavigationMessage.Kind.EXIT_NUMBER, "", 0.0, "", 0, false))
+                } else DirectNavDecoder.read(packet)
+            }
             "RouteState" -> {
                 val state = YnkRouteState.of(json.optString("value")) ?: return null
                 DirectNavigationUpdate("Состояние маршрута", json.optString("text").ifBlank { state.name },
@@ -118,11 +132,26 @@ internal object YnkDecoder : NavigationEventDecoder {
                     lat = lat, lon = lon, speedKmh = speed,
                     heading = json.optDouble("heading").toFloat(), accuracy = json.optDouble("accuracy").toFloat()))
             }
-            else -> {
+            "RoadName" -> {
                 val road = text(json, "value").orEmpty()
                 DirectNavigationUpdate("Улица", road.ifEmpty { "нет" }, ynk = YnkUpdate(road = road))
             }
+            else -> DirectNavDecoder.read(packet)
         }
+    }
+
+    /** ModHook.emitEta заменяет нулевые компоненты на null. В 1.2.14 округление могло дать 60 минут. */
+    private fun remainingTime(json: JSONObject): DirectNavigationUpdate? {
+        if (json.isNull("day") && json.isNull("hour") && json.isNull("minute")) return null
+        fun part(key: String, max: Int): Int? = if (json.isNull(key)) 0
+            else DirectNavigationMessage.integerInRange(json.opt(key), 0, max)
+        val days = part("day", 41) ?: return null
+        val hours = part("hour", if (days == 0) 999 else 23) ?: return null
+        val minutes = part("minute", 60) ?: return null
+        val total = (days * 24 + hours) * 60 + minutes
+        if (total >= 1000 * 60) return null
+        return DirectNavDecoder.describe(DirectNavigationMessage.timeMessage(
+            DirectNavigationMessage.Kind.REMAINING_TIME, total))
     }
 
     private fun text(json: JSONObject, key: String): String? =

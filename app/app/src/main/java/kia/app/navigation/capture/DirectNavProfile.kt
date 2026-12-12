@@ -3,7 +3,7 @@ package kia.app.navigation.capture
 import kia.app.protocol.adapter.DirectRouteSession
 
 /** У каждого входа свой декодер. Общий код режима 3 сохраняется для прежних настроек. */
-internal enum class DirectNavProfile(val decoder: NavigationEventDecoder) {
+internal enum class DirectNavProfile(val decoder: DirectPacketDecoder) {
     YNK(YnkDecoder),
     MVITE(MviteDecoder);
 
