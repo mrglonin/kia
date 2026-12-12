@@ -30,6 +30,29 @@
 
 Для открытой сборки переменная `KIA_MVITE_PRIVATE_SRC` должна отсутствовать. Партнёрская сборка подключает отдельные `main/` и `test/` из указанной директории. Декодер YNK полностью находится на стороне открытой Kia. [Подпись релиза](../signing/README.md) выполняется отдельно. Официальное обновление нельзя заменить неподписанной локальной сборкой.
 
+## Проверка навигации на эмуляторе
+
+[NavigationInstrumentation](app/src/androidTest/java/kia/app/navigation/NavigationInstrumentation.kt) работает с отладочной Kia на одноразовом Android-эмуляторе. Тест меняет настройки этого экземпляра и подменяет `UsbSerialPort`. На физическом устройстве он завершится до изменения настроек. Выберите свой серийный номер эмулятора, особенно если по USB подключён планшет.
+
+```sh
+serial=emulator-5582
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+adb -s "$serial" install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s "$serial" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s "$serial" shell am instrument -w -r kia.app.test/kia.app.navigation.NavigationInstrumentation
+```
+
+**Воспроизводимый сценарий.** Остановите YNK перед запуском. Сценарий вызывает настоящий `YnkHookReceiver` с тестовыми данными, проверяет поля и порядок кадров, контрольные суммы, подсказку по полосам, TBT, стрелку к финишу, отмену и повторный маршрут. При записи поворота порт один раз выдаёт `IOException`, затем открывается новое подключение. Признаки успеха — `errors=none` и `INSTRUMENTATION_CODE: -1`.
+
+**Проверка с запущенным YNK.** В этом режиме события поступают через Android Broadcast от Навигатора. Начните имитацию поездки и во время проверки завершите один маршрут и начните другой. Флаг `-e arrival true` выбирает время прибытия. Без него проверяется оставшееся время. Длительность задаётся от 1 до 180 с.
+
+```sh
+adb -s "$serial" shell am instrument -w -r -e liveSeconds 115 -e arrival true \
+  kia.app.test/kia.app.navigation.NavigationInstrumentation
+```
+
+Поле `received` показывает входящие события, `frames` — число записей по кодам команд в шестнадцатеричной системе, `time` — разные пары часов и минут. Для двух маршрутов, разделённых выключением навигации, проверьте `routesWithTurnDistanceTime=2`. Это число участков с манёвром, расстоянием и временем между командами выключения. Отдельную проверку в машине проводите с настоящим адаптером.
+
 ## Карта кода
 
 Основные пакеты находятся в [app/src/main/java/kia/app](app/src/main/java/kia/app/). Тесты повторяют структуру в [app/src/test/java/kia/app](app/src/test/java/kia/app/). Ищите по именам методов, поскольку номера строк меняются между выпусками.

@@ -3,9 +3,9 @@ plugins {
     id "org.jetbrains.kotlin.android"
 }
 
-def kiaVersionCode = 411
-def kiaVersionName = "23.57-sunroof"
-def kiaReleaseApk = "kia_411_sunroof-unsigned.apk"
+def kiaVersionCode = 412
+def kiaVersionName = "23.58-sunroof"
+def kiaReleaseApk = "kia_412_sunroof-unsigned.apk"
 
 android {
     namespace "kia.app"
@@ -14,6 +14,7 @@ android {
 
     defaultConfig {
         applicationId "kia.app"
+        testInstrumentationRunner "kia.app.navigation.NavigationInstrumentation"
         minSdk 29
         targetSdk 36
         versionCode kiaVersionCode
