@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.48-sunroof",
-    "version_code": 402,
-    "asset_name": "Kia_CANBUS_402.apk",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.48-402/Kia_CANBUS_402.apk",
-    "sha256": "1a7424939328bbac135a4ca560a08603f32337f34f41493ad08d9b270f733329",
-    "size": 8944748,
-    "release_notes": "Убрано повторное уведомление о том же треке, которое появлялось, когда Kia переоткрывала USB-сессию после паузы в данных от работающего адаптера. Улучшено восстановление активного маршрута mVite: Kia сохраняет следующую улицу и время прибытия при кратком сбое связи. На главном экране подтверждённый знак ограничения скорости дольше остаётся видимым на том же участке."
+    "version_name": "23.52-sunroof",
+    "version_code": 406,
+    "asset_name": "Kia_CANBUS_406.apk",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/kia-test-406/Kia_CANBUS_406.apk",
+    "sha256": "d9da8c647ea83ab8a8aef721e5704f0f259783b3f12b567f15a0d2ed046581ff",
+    "size": 9026668,
+    "release_notes": "Стабильнее знак ограничения скорости и меньше нагрузка на магнитолу. Добавлена поддержка навигатора YNK."
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
