@@ -1,29 +1,37 @@
-# Official Kia APK signing
+# Подпись официального APK Kia
 
-Starting with 23.40 (394), official `kia.app` releases use a private RSA 4096 key. The same signed APK is distributed to users and integration partners. Only the public certificate and proof of rotation are in this checkout.
+[Сборка](../app/README.md) · [Установка](../README.md) · [Канал обновлений](../updates/latest.json)
 
-| Item | Value |
+С Kia 23.40 (394) пользователи и партнёры получают единый релизный APK `kia.app`. Для совместимости с установками до 393 включительно применяется история смены подписи. YNK выпускается отдельно и имеет собственную подпись.
+
+| Параметр | Значение |
 | --- | --- |
-| Android package | `kia.app` |
-| Current certificate SHA-256 | `6742cd754c4a79b18fd59678d6aa0940aef7f7fdab1655a83bcc835b94fc3df1` |
-| Public certificate | [kia-release-cert.pem](kia-release-cert.pem) |
-| Public proof of rotation | [kia-release.lineage](kia-release.lineage) |
-| Legacy certificate through 393 | `72631978082200032bd33700f86195786e63a5ddb43166d186baa934c0942ca7` |
+| Текущий сертификат Kia, SHA-256 | `6742cd754c4a79b18fd59678d6aa0940aef7f7fdab1655a83bcc835b94fc3df1` |
+| Открытые материалы | [Сертификат](kia-release-cert.pem) · [История ротации](kia-release.lineage) |
+| Прежний сертификат до 393, SHA-256 | `72631978082200032bd33700f86195786e63a5ddb43166d186baa934c0942ca7` |
+| Системные требования | Android 10+, APK Signature Scheme v3 |
 
-## Verifying the app
+## Сверка готового файла
 
-Use Android Build Tools 37 to inspect a downloaded APK. Use the **current signer** shown by this command for a recipient allowlist.
+Для примера взят общий выпуск 411. Выполните команды в каталоге с загруженным APK с Android Build Tools 37 в `PATH`.
 
 ```sh
-apksigner verify --verbose --print-certs Kia_CANBUS_394.apk
+apksigner verify --verbose --print-certs Kia_CANBUS_411.apk
+aapt dump badging Kia_CANBUS_411.apk | head -n 1
+zipalign -c -P 16 4 Kia_CANBUS_411.apk
+shasum -a 256 Kia_CANBUS_411.apk
 ```
 
-On Android 10 and later request `GET_SIGNING_CERTIFICATES` and compare the SHA-256 of the single `signingInfo.apkContentsSigners` certificate. The deprecated `GET_SIGNATURES` may return the legacy certificate for compatibility. Do not authorize a recipient using the signing history, the old public certificate or the SHA-256 of the APK file. The file hash changes with each release.
+Убедитесь, что пакет называется `kia.app`, код версии соответствует манифесту, а текущий сертификат совпадает с указанным выше. SHA-256 **самого файла** сверяется с полем `app.sha256` для выбранного выпуска. При каждой новой сборке контрольная сумма файла может измениться.
 
-Kia supports Android 10 and later. Official APKs use APK Signature Scheme v3 on all supported devices. The proof of rotation permits the new signer to inherit the installed application’s data. The previous signer has only the installed-data capability in this lineage. Its shared UID, signature permission, rollback and authenticator capabilities are disabled.
+В интеграциях используйте `GET_SIGNING_CERTIFICATES` и текущий сертификат `signingInfo.apkContentsSigners`. Старый интерфейс `GET_SIGNATURES` может вернуть прежнюю подпись для совместимости. История служит для сохранения данных при переходе со старых установок. Прежнему сертификату оставлено только право наследования установленных данных.
 
-## Building
+## Подготовка релиза
 
-Public Gradle builds produce an unsigned release APK without the optional publisher-authorized decoder. Keep private integration sources and release key material outside this repo. Before an official build the release maintainer sets `KIA_MVITE_PRIVATE_SRC` to the directory containing the approved `main/` and `test/` sources. Run the release tests and lint, build the unsigned APK, then use `tools/sign-kia-release.py UNSIGNED_APK OUTPUT_APK`. This command requires the private keystore and verifies the current signer and APK alignment. CI needs no release credentials.
+Публичный Gradle-проект собирает неподписанный файл. Для официального выпуска сопровождающий подключает утверждённый партнёрский модуль через `KIA_MVITE_PRIVATE_SRC` с подкаталогами `main/` и `test/`. Перед подписанием выполняются тесты, Android Lint и сборка. Затем из корня открытой части Kia вызывается [скрипт подписи](../tools/sign-kia-release.py).
 
-Keep an encrypted backup of the keystore and a separately recoverable password. For future Play distribution, review [Play App Signing](https://developer.android.com/studio/publish/app-signing) and supply the same app signing key during first enrollment if the GitHub and Play installs must share a certificate. A Play upload key has a separate purpose.
+```sh
+python3 tools/sign-kia-release.py "$UNSIGNED_APK" "$OUTPUT_APK"
+```
+
+Путь назначения должен быть новым. Скрипт проверяет входной APK, наличие релизного декодера, подпись и выравнивание. Закрытые материалы подписи, резервная копия хранилища и пароль хранятся отдельно от репозитория. Публичной CI-сборке они не нужны.

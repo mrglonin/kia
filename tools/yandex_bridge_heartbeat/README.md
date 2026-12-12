@@ -1,5 +1,7 @@
 # Yandex Core Bridge heartbeat
 
+> **Архив Yandex Core Bridge 7.10, Kia 362.** Секундный опрос ниже относится к прежнему мосту. Для [YNK](../../YNK_HOOK.md) действует другой протокол с событием `Heartbeat` примерно раз в 5 секунд.
+
 The public Yandex Navigator Kia mod is event-driven. When Yandex pauses guidance callbacks in the
 background, KIA cannot learn a changed current speed or road speed limit. Release `v23.08-362`
 adds a one-second main-thread heartbeat to the already injected `com.kia.yandex.v2` bridge.

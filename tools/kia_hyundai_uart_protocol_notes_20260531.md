@@ -1,7 +1,9 @@
 # Kia/Hyundai UART protocol notes, 2026-05-31
 
+> **Архив наблюдений от 31 мая 2026 года.** Профиль и значения в примерах относятся к тому сеансу на CC4 Pro. Текущие настройки подключения приведены в [руководстве Kia](../docs/guide.md).
+
 Live head unit:
-- ADB: `192.168.114.122:7575`
+- ADB host — адрес тестовой магнитолы в локальной сети
 - Model: `CC4PRO`
 - Active profile: `SETTING_FACTORY_CAR=17367078` = `0x1090026`
 - Active CarModel: `CAR_MODEL_RAISE_HYUNDAI_19_MISTRA`

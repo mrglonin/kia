@@ -1,5 +1,7 @@
 # Yandex background location provider and TEYES compatibility fix
 
+> **Архив Yandex Core Bridge 7.10.** Ниже описан патч фонового позиционирования для старой базы из выпуска 363. Начиная с Kia 403 используется [YNK](../../YNK_HOOK.md). К нему этот патч не применяется.
+
 This patch targets the published `7.10-kia.20260723` freshness APK from KIA
 release `v23.09-363`. It fixes the observed background transition on Android
 devices without a framework `gps` provider:

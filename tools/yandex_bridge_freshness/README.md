@@ -1,5 +1,7 @@
 # Yandex Core Bridge source freshness
 
+> **Архив Yandex Core Bridge 7.10.** Проверка свежести координат относится к старой базе из выпуска 362. В Kia с версии 403 приём событий и контроль их актуальности описаны в [руководстве YNK](../../YNK_HOOK.md).
+
 This patch targets the public universal `7.10-kia.20260723-heartbeat` APK from
 release `v23.08-362`. It fixes three failure modes without changing the package,
 version code or signing certificate:

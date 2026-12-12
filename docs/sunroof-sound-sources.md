@@ -1,5 +1,7 @@
 # Sunroof sound sources
 
+> **Архив звуковых материалов 374–375.** Длительность и хеши относятся к файлам тех выпусков. В [378](sunroof-voice-overlay-378.md) перед голосом добавили тишину. [Актуальное руководство](guide.md).
+
 Build 375 uses generated Russian speech for roof transitions and one combined
 parking-warning cue: the selected **TEYES ADAS rear signal**, a 140 ms pause,
 then **“Внимание, люк открыт.”**, routed identically to both speakers.

@@ -1,58 +1,77 @@
-# KIA Android app
+# Разработка Kia CANBUS
 
-Android application for TEYES head units, package `kia.app`. The release version, minimum Android version and output filename are defined in the [app module](app/build.gradle). The [installation guide](../README.md) covers supported hardware and in-app updates.
+Приложение `kia.app` рассчитано на Android 10 и новее. В открытом репозитории эта папка называется `app/`, в объединённом рабочем проекте — `apk/app/`. Все команды ниже выполняются в каталоге с `gradlew`.
 
-## Runtime flow
+[Руководство](../docs/guide.md) · [YNK](../YNK_HOOK.md) · [mVite](../docs/mvite-direct.md) · [Отчёты](../docs/crash-reports.md) · [Выпуски](../CHANGELOG.md)
 
-```text
-capture source -> domain state -> cluster sender -> AdapterGateway -> UsbTransport
-```
+## Сборка и проверка
 
-Main packages:
-
-- `kia.app.core`: state models, settings, logging.
-- `kia.app.transport.usb`: USB serial connection, permissions, frame reader.
-- `kia.app.protocol.adapter`: adapter packets, checksums, incoming frame routing.
-- `kia.app.media`: media/call capture and cluster output.
-- `kia.app.navigation` receives Yandex, MVite and 2GIS events and updates the overlay and cluster.
-- `kia.app.adas` connects to TEYES ADAS when enabled in expert settings. Expert mode also allows a 10-second diagnostic without enabling the background connection.
-- `kia.app.sunroof` handles the sunroof overlay and audio.
-- `kia.app.tpms`: TPMS polling, dashboard, alert logic.
-- `kia.app.rcta`: RCTA protocol state, overlay, preview, sound.
-- `kia.app.update`: KIA APK and Yandex mod update checks.
-- `kia.app.diagnostics`: adapter health polling.
-- `kia.app.entry`: Activity, foreground service, boot and USB receivers.
-
-## Adapter
-
-The public setup is for a USB CAN adapter modified and flashed by the Drive2 author:
-
-- Author profile: <https://www.drive2.ru/users/76508/>
-- Adapter modification notes: <https://www.drive2.ru/l/717368666034802531/>
-
-## Build
-
-Use JDK 17 and an Android SDK with Platform 36 and Build Tools 37.0.0. Set `ANDROID_HOME` or configure `sdk.dir` in `local.properties`. Run the Gradle wrapper from this directory.
+Нужны JDK 17, Android SDK Platform 36 и Build Tools 37.0.0. Задайте `ANDROID_HOME` либо `sdk.dir` в локальном `local.properties`. Зависимости описаны в [модуле приложения](app/build.gradle). Для повторной проверки с заполненным кэшем подходит флаг `--offline`.
 
 ```sh
 ./gradlew :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
 ```
 
-The APK is written to `app/build/outputs/apk/release/`.
+Проверка конкретного участка, например выбора профиля и повторного подключения, занимает меньше времени.
 
-Public builds produce an unsigned APK. See the [release signing guide](../signing/README.md).
+```sh
+./gradlew :app:testReleaseUnitTest \
+  --tests 'kia.app.core.settings.AppSettingsNavigationValuesTest' \
+  --tests 'kia.app.navigation.capture.DirectNavProfileTest' \
+  --tests 'kia.app.navigation.domain.DirectReconnectRouteTest' \
+  --tests 'kia.app.navigation.domain.DirectSupportTraceTest'
+```
 
-Navigation decisions and adapter TX outcomes are written to the bounded rotating log at
-`/sdcard/Android/data/kia.app/files/navigation-logs/navigation.log`.
+| Результат | Расположение |
+| --- | --- |
+| Отчёт тестов | `app/build/reports/tests/testReleaseUnitTest/index.html` |
+| Отчёт Android Lint | `app/build/reports/lint-results-release.html` |
+| Неподписанный APK и метаданные | `app/build/outputs/apk/release/` |
 
-## Direct mVite integration
+Для открытой сборки переменная `KIA_MVITE_PRIVATE_SRC` должна отсутствовать. Партнёрская сборка подключает отдельные `main/` и `test/` из указанной директории. Декодер YNK полностью находится на стороне открытой Kia. [Подпись релиза](../signing/README.md) выполняется отдельно. Официальное обновление нельзя заменить неподписанной локальной сборкой.
 
-Kia manages the navigator in the navigation settings. The publisher service is no longer required. Navigation inputs from mVite are accepted whenever mVite is selected, with or without an adapter. See the [integration guide](../docs/mvite-direct.md).
+## Карта кода
 
-## Quick QA broadcast
+Основные пакеты находятся в [app/src/main/java/kia/app](app/src/main/java/kia/app/). Тесты повторяют структуру в [app/src/test/java/kia/app](app/src/test/java/kia/app/). Ищите по именам методов, поскольку номера строк меняются между выпусками.
 
-On an emulator, display sample tyre pressures with the following command.
+| Задача | Точка входа и дальнейший путь |
+| --- | --- |
+| Запуск, перезапуск и фон | [KiaApplication](app/src/main/java/kia/app/KiaApplication.kt) устанавливает обработчик сбоев. `BootReceiver`, `UsbAttachActivity` и `MainActivity` запускают [AppService](app/src/main/java/kia/app/entry/AppService.kt). Метод `startParts` поднимает модули по отдельности |
+| Настройки, выбранный профиль, импорт | [MainActivity](app/src/main/java/kia/app/entry/MainActivity.kt) → [AppSettings](app/src/main/java/kia/app/core/settings/AppSettings.kt) → [SettingsTransfer](app/src/main/java/kia/app/diagnostics/SettingsTransfer.kt). Ключи сохранённых значений совместимы с предыдущими выпусками |
+| USB и состояние автомобиля | `transport/usb` → [AdapterGateway](app/src/main/java/kia/app/protocol/adapter/AdapterGateway.kt) → [FrameRouter](app/src/main/java/kia/app/protocol/adapter/FrameRouter.kt) → контроллеры и [StateStore](app/src/main/java/kia/app/core/StateStore.kt). Состояние связи отслеживает `diagnostics/HealthMonitor` |
+| Пропадает маршрут или знак скорости | Приёмник и декодер выбранного профиля → [DirectNavIngress](app/src/main/java/kia/app/navigation/capture/DirectNavIngress.kt) → `NavBroadcastReceiver.receiveDirect` → [NavigationFeature](app/src/main/java/kia/app/navigation/domain/NavigationFeature.kt) → [NavigationClusterSender](app/src/main/java/kia/app/navigation/cluster/NavigationClusterSender.kt) → USB |
+| Полосы, дорожные события и текст | `YnkDecoder`, `YnkLaneGuide`, `YnkTextGuide`, `StreetNames` и `NavigationFeature.handleYnk`. См. [сроки и приоритеты](../YNK_HOOK.md) |
+| Пропадает трек, звонок или станция | `media/capture` → `MediaFeature` → `MediaClusterSender`. Частоты и названия проверяйте в [RadioStationStore](app/src/main/java/kia/app/media/domain/RadioStationStore.kt), [RadioDirectory](app/src/main/java/kia/app/media/domain/RadioDirectory.kt) и `RadioDirectoryParser` |
+| Показания и предупреждения | `tpms/TpmsController`, `sunroof/SunroofOverlayController`, `rcta/RctaController`, `adas/AdasController`. Экран шин Kia не зависит от экспериментального виджета |
+| Установка и обновления | `GithubUpdateManifest` и `PrivateUpdates` выбирают компонент. `AppUpdateController` обслуживает Kia, `NavigatorUpdateController` — YNK, каталог mVite находится в `update/mvite`. При работе `FirmwareUpdateController` адаптер может быть занят |
+| Ошибка или обращение | [CrashReports](app/src/main/java/kia/app/diagnostics/CrashReports.kt) либо `SupportReport` → [SupportReportClient](app/src/main/java/kia/app/diagnostics/SupportReportClient.kt). Проверьте тему, версию и номер обращения |
 
-```bash
+## Как различаются источники
+
+| Выбор в интерфейсе | Вход | Обработка |
+| --- | --- | --- |
+| YNK | `YnkHookReceiver`, действие `kia.ynk.NAVI_HOOK` | `DirectNavProfile.YNK` → `YnkDecoder` для дополнительных событий и `DirectNavDecoder` для общих |
+| mVite | `NaviReceiver` или `DirectMviteProvider` | `DirectNavProfile.MVITE` → `MviteDecoder`, при наличии подключается партнёрский декодер |
+| 2ГИС | `DgisDashboardClient` и обработчики 2ГИС | Отдельная ветка 2ГИС, режим 2 |
+
+**Для отладки версий до и после 411.** В выпущенном 411 общие функции прямой навигации имели исторические имена mVite. В текущих исходниках `DirectNavIngress` принимает события, `DirectNavigationMessage` описывает общие поля, `DirectRouteSession` связывает профиль с текущим USB-подключением, `DirectSupportTrace` формирует диагностические строки. Код со словом `Mvite` сохранён для самого источника, его внешнего API, совместимости декодера и старых данных.
+
+- Значение `nav_source_mode=3` обозначает общую обработку. Внутри неё `nav_ynk_profile=true` выбирает YNK. Старое значение 3 без этого флага в резервной копии означает mVite. Прежние Auto и Yandex читаются как YNK.
+- Меняйте режим и флаг вместе через `NavigationFeature.setSourceMode`. После импорта `AppService` сверяет выбор через `syncSourceSelection`. Повторный старт с тем же источником сохраняет сеанс. При смене профиля сбрасываются ожидающие подсказки и контекст маршрута.
+- Ключ состояния `yandex_direct` относится к общей ветке. Старый `yandex_mvite` учитывается при очистке состояния предыдущих выпусков. Маршрут прямой навигации не восстанавливается из постоянного хранилища без своего сеанса.
+- В [DirectNavProfile](app/src/main/java/kia/app/navigation/capture/DirectNavProfile.kt) проверяются выбранный источник и владелец сеанса. Приём возможен без USB. Отправка на приборку требует действующего подключения. Факт записи команды в USB ещё не подтверждает изображение на панели.
+
+## Перед передачей исправления
+
+1. Воспроизведите симптом на известной версии. Запишите источник, режим вывода и наличие адаптера. Смотрите первый неверный этап по пути из таблицы.
+2. Добавьте регрессионный тест и выполните нужные тесты, полную проверку и сборку. Для изменений прямой навигации проверьте доступные конфигурации с модулем и без него.
+3. Для профилей проверьте YNK → mVite → YNK, переход через 2ГИС, восстановление старой копии и повторный старт службы. Для YNK отдельно проверьте второй маршрут, потерю событий и восстановление USB.
+4. В результатах разделяйте модульный тест, эмулятор, магнитолу и физическую приборку. Не прикладывайте к публичным сообщениям журналы маршрутов, архивы, координаты или ID адаптера.
+
+Для проверки интерфейса TPMS на выбранном эмуляторе предусмотрен демонстрационный сценарий.
+
+```sh
 adb -e shell am broadcast -n kia.app/.qa.QaReceiver -a kia.app.QA_SCENARIO --es scenario tpms_sample
 ```
+
+Показания в этом сценарии искусственные. Для проверки настоящего обмена требуются автомобиль и адаптер.

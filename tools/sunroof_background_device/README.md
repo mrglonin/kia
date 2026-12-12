@@ -1,5 +1,7 @@
 # Real Android background regression
 
+> **Архив испытаний люка на эмуляторе.** Пример с APK 376 и контрольной сборкой 375 относится к тем версиям. Пути в командах отсчитываются от каталога с [инструкцией Kia](../../README.md). Сведения об изменении звука в [378](../../docs/sunroof-voice-overlay-378.md) и [текущей сборке](../../app/README.md) приведены отдельно.
+
 This standalone instrumentation APK targets the signed release `kia.app`. It runs
 the actual `AppService`, `MainActivity`, `FrameRouter`, `StateStore`, roof policy,
 TPMS controller and Android `WindowManager`. It never calls `runQaScenario`, the
