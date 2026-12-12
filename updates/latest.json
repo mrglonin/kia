@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.57-sunroof",
-    "version_code": 411,
-    "asset_name": "Kia_CANBUS_411.apk",
-    "release_notes": "Важно: Яндекс 7.10 больше не поддерживается, его заменяет YNK. Если у вас 7.10, после обновления удалите его и установите YNK в «Общее → Обновления приложений». Новое: источник YNK, названия FM-станций по городу, «Загрузка маршрута», короткие названия улиц, станции радио из плееров, меньше нагрузка на магнитолу.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.57-411/Kia_CANBUS_411.apk",
-    "sha256": "b4071f76579ca08538260731527573facf35958bd829097b2f63c66c4ec989ff",
-    "size": 9067697
+    "version_name": "23.58-sunroof",
+    "version_code": 412,
+    "asset_name": "Kia_CANBUS_412.apk",
+    "release_notes": "Исправили время в пути, повторный маршрут и отправку стрелок после сбоя USB. Если используете YNK, обновите его до 1.2.15 в разделе «Общее → Обновления приложений». При переходе с Яндекс Навигатора 7.10 сохраните нужные данные перед его заменой на YNK. Для 2ГИС и mVite менять источник не требуется.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.58-412/Kia_CANBUS_412.apk",
+    "sha256": "ec6db63f7708cb5098ba979e0354738bf5b8d465e5fcc8e4c5aa626b1e7e16ee",
+    "size": 9084081
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
@@ -25,16 +25,16 @@
   },
   "ynk": {
     "name": "YNK Навигатор",
-    "version": "1.2.14",
-    "version_code": 800010214,
+    "version": "1.2.15",
+    "version_code": 800010215,
     "package": "ru.yandex.yandexnavi",
     "abi": "arm64-v8a",
     "apk_dir": "updates/yandex",
     "files": [
       {
-        "name": "YNK_v1.2.14.apk",
-        "download_url": "https://github.com/mrglonin/kia/releases/download/v23.57-411/YNK_v1.2.14.apk",
-        "sha256": "48085ebe211cd993eddc2001eb801d9f00f91bb714b2199f8c674e2e56fb4ac1",
+        "name": "YNK_v1.2.15.apk",
+        "download_url": "https://github.com/mrglonin/kia/releases/download/v23.58-412/YNK_v1.2.15.apk",
+        "sha256": "8fc13c632f8a648d1b9da90dca0e7326a6e9b40afcde0325cf42e3c31c9603f6",
         "size": 166235079
       }
     ]
