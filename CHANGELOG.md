@@ -2,6 +2,12 @@
 
 [Крупное обновление 402 → 411](docs/release-411.md) · [Ответы на вопросы](docs/release-411.md#ответы-на-вопросы) · [Скачать приложения](README.md) · [Диагностика](docs/crash-reports.md)
 
+## Kia CANBUS 23.59 (413)
+
+[Выпуск от 13 декабря 2026 года](https://github.com/mrglonin/kia/releases/tag/v23.59-413)
+
+Исправления ошибок и улучшения вывода mVite на приборку. Ставится поверх 412, YNK обновлять не нужно.
+
 ## Kia CANBUS 23.58 (412) и YNK 1.2.15
 
 [Выпуск от 12 декабря 2026 года](https://github.com/mrglonin/kia/releases/tag/v23.58-412) · [Установка](README.md) · [Настройка и проверка YNK](YNK_HOOK.md)

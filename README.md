@@ -2,7 +2,7 @@
 
 Kia связывает Android-магнитолу **TEYES CC4 / CC4 Pro** с автомобилем через совместимый USB CAN-адаптер. На экране Kia видны шины и люк. На поддерживаемую штатную приборку приложение передаёт навигацию, сведения о музыке и звонках.
 
-**[Выпуск 23.58 (412)](https://github.com/mrglonin/kia/releases/tag/v23.58-412)** · [Скачать Kia для Android 10+](https://github.com/mrglonin/kia/releases/download/v23.58-412/Kia_CANBUS_412.apk) · [Скачать YNK 1.2.15 для ARM64](https://github.com/mrglonin/kia/releases/download/v23.58-412/YNK_v1.2.15.apk) · [Все выпуски](https://github.com/mrglonin/kia/releases)
+**[Выпуск 23.58 (412)](https://github.com/mrglonin/kia/releases/tag/v23.58-412)** · [Скачать Kia для Android 10+](https://github.com/mrglonin/kia/releases/download/v23.59-413/Kia_CANBUS_413.apk) · [Скачать YNK 1.2.15 для ARM64](https://github.com/mrglonin/kia/releases/download/v23.58-412/YNK_v1.2.15.apk) · [Все выпуски](https://github.com/mrglonin/kia/releases)
 
 [Обновление с 402](docs/release-411.md) · [Ответы на вопросы](docs/release-411.md#ответы-на-вопросы) · [Руководство](docs/guide.md) · [Навигация YNK](YNK_HOOK.md) · [Подключение mVite](docs/mvite-direct.md) · [Отчёты и диагностика](docs/crash-reports.md)
 

@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.58-sunroof",
-    "version_code": 412,
-    "asset_name": "Kia_CANBUS_412.apk",
-    "release_notes": "Исправили время в пути, повторный маршрут и отправку стрелок после сбоя USB. Если используете YNK, обновите его до 1.2.15 в разделе «Общее → Обновления приложений». При переходе с Яндекс Навигатора 7.10 сохраните нужные данные перед его заменой на YNK. Для 2ГИС и mVite менять источник не требуется.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.58-412/Kia_CANBUS_412.apk",
-    "sha256": "ec6db63f7708cb5098ba979e0354738bf5b8d465e5fcc8e4c5aa626b1e7e16ee",
-    "size": 9084081
+    "version_name": "23.59-sunroof",
+    "version_code": 413,
+    "asset_name": "Kia_CANBUS_413.apk",
+    "release_notes": "Исправления ошибок и улучшения вывода mVite на приборку. YNK обновлять не нужно.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.59-413/Kia_CANBUS_413.apk",
+    "sha256": "e744f9647910896d0f0b9fb5a840241862553c82f23d064aaadf67fc789663a8",
+    "size": 9092273
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
