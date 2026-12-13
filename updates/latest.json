@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.63-sunroof",
-    "version_code": 417,
-    "asset_name": "Kia_CANBUS_417.apk",
-    "release_notes": "Атырау — серые схемы 4 659 перекрёстков без подсказок по полосам. В обычном режиме ассистент показывает проезд прямо и метры до ближайшего пересечения. Сначала подключите Kia, затем постройте маршрут. Обновите только Kia, YNK 1.2.15 остаётся прежним.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.63-417/Kia_CANBUS_417.apk",
-    "sha256": "0e0b9c6efc31ca596ca7a569ae75e7a1992b365b7d431ad4e2cbaf994d3b57b2",
-    "size": 9198842
+    "version_name": "23.64-sunroof",
+    "version_code": 418,
+    "asset_name": "Kia_CANBUS_418.apk",
+    "release_notes": "Установите Kia 418 и YNK 1.2.16. В «YNK настройки → Офлайн-карты перекрёстков» выберите Казахстан или округа России. Скачивание по желанию, Атырау уже в Kia. Подробный участок дороги теперь обновляется в пути, в том числе после позднего подключения Kia.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.64-418/Kia_CANBUS_418.apk",
+    "sha256": "b30f9a4187c92abe94362d37e542dbb836440919e0ce3f2959d8d4b51f991341",
+    "size": 9256186
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
@@ -25,16 +25,16 @@
   },
   "ynk": {
     "name": "YNK Навигатор",
-    "version": "1.2.15",
-    "version_code": 800010215,
+    "version": "1.2.16",
+    "version_code": 800010216,
     "package": "ru.yandex.yandexnavi",
     "abi": "arm64-v8a",
     "apk_dir": "updates/yandex",
     "files": [
       {
-        "name": "YNK_v1.2.15.apk",
-        "download_url": "https://github.com/mrglonin/kia/releases/download/v23.58-412/YNK_v1.2.15.apk",
-        "sha256": "8fc13c632f8a648d1b9da90dca0e7326a6e9b40afcde0325cf42e3c31c9603f6",
+        "name": "YNK_v1.2.16.apk",
+        "download_url": "https://github.com/mrglonin/kia/releases/download/v23.64-418/YNK_v1.2.16.apk",
+        "sha256": "52aa2fa83d307bcc3fc01f360ab33f8462fd36150a72e8fd17083756a9985823",
         "size": 166235079
       }
     ]
