@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.67-sunroof",
-    "version_code": 421,
-    "asset_name": "Kia_CANBUS_421.apk",
-    "release_notes": "Kia 421 и YNK 1.2.17. Карты перекрёстков в боковой панели с поиском, размерами, прогрессом и удалением. На стоянке Навигатор предложит подходящий пакет при наличии покрытия. Обновите оба приложения. Установленные карты сохранятся.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.67-421/Kia_CANBUS_421.apk",
-    "sha256": "ddadd252ed61f1c685f89bbde0f424897a38b1941f657503eba3e895e82b758e",
-    "size": 9522574
+    "version_name": "23.68-sunroof",
+    "version_code": 422,
+    "asset_name": "Kia_CANBUS_422.apk",
+    "release_notes": "Kia 422 и YNK 1.2.18. В разделе Навигация появился мастер быстрой настройки с примерами и проверкой перед сохранением. В YNK убраны рекламные блоки с карты, из поиска и при выборе маршрута, сокращены повторные обращения к карте. Обновите Kia, затем YNK. Скачанные карты сохранятся.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.68-422/Kia_CANBUS_422.apk",
+    "sha256": "ecfdb67a44d206a50513a7366b7b521e1de800e245963836e80035440db503a4",
+    "size": 9567630
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
@@ -25,17 +25,17 @@
   },
   "ynk": {
     "name": "YNK Навигатор",
-    "version": "1.2.17",
-    "version_code": 800010217,
+    "version": "1.2.18",
+    "version_code": 800010218,
     "package": "ru.yandex.yandexnavi",
     "abi": "arm64-v8a",
     "apk_dir": "updates/yandex",
     "files": [
       {
-        "name": "YNK_v1.2.17.apk",
-        "download_url": "https://github.com/mrglonin/kia/releases/download/v23.67-421/YNK_v1.2.17.apk",
-        "sha256": "e5db426e039df9521c865129c5d60b4af02c546fd5f358f0fc72d7487589c854",
-        "size": 166243271
+        "name": "YNK_v1.2.18.apk",
+        "download_url": "https://github.com/mrglonin/kia/releases/download/v23.68-422/YNK_v1.2.18.apk",
+        "sha256": "2ae6370b81bf820094749538859e8b6b692b35cd79535ade9b505559923caab2",
+        "size": 166239175
       }
     ]
   },
