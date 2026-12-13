@@ -1,11 +1,11 @@
 {
   "app": {
-    "version_name": "23.65-sunroof",
-    "version_code": 419,
-    "asset_name": "Kia_CANBUS_419.apk",
-    "release_notes": "Kia 419 с YNK 1.2.16. Подсказка прямо сохраняется до связанного светофора, даже если знак полос исчез раньше. Под стрелкой поворота добавлена серая линия. Остальные ветки показываются по данным полос и карты. Установленные карты сохраняются.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.65-419/Kia_CANBUS_419.apk",
-    "sha256": "d0c8d7274fc3675f72bb3f9583a45ed4ec4791d672adc9be9ea248d1ed3270d2",
+    "version_name": "23.66-sunroof",
+    "version_code": 420,
+    "asset_name": "Kia_CANBUS_420.apk",
+    "release_notes": "Kia 420 с YNK 1.2.16. Ассистент показывает проезд прямо до светофора даже без знака полос и карты, если поворот дальше. Отдельный повтор текста «Перестроение маршрута». Метры для камер, светофоров и дорожных событий округляются с шагом 10 м. Карты сохраняются.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.66-420/Kia_CANBUS_420.apk",
+    "sha256": "404b98dfff01f07a7689780bfa8df0a3e7878cd2cf48a0274d353380f96bba54",
     "size": 9264378
   },
   "navigator": {
