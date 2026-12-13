@@ -19,6 +19,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kia.app.core.NavigationLog as AppLog
 import kia.app.core.StateStore
+import kia.app.maps.JunctionDownloads
 import kia.app.core.model.NavigationState
 import kia.app.core.settings.AppSettings
 import kia.app.navigation.capture.NavBroadcastReceiver
@@ -48,6 +49,8 @@ class NavigationFeature private constructor(context: Context) {
     private val offline = YnkOfflineGuide()
     private var offlineSession: DirectRouteSession? = null
     private var offlineGeneration = 0L
+    private var offlineWindow = 0L
+    private var offlinePoints: List<OfflinePoint> = emptyList()
     private val offlineExpiry = Runnable { synchronized(this@NavigationFeature) { refreshOffline() } }
     private val offlineMove = Runnable { synchronized(this@NavigationFeature) { refreshOffline() } }
     private val offlineWait = Runnable { synchronized(this@NavigationFeature) { refreshOffline() } }
@@ -885,6 +888,8 @@ class NavigationFeature private constructor(context: Context) {
     private fun clearOffline(keepPosition: Boolean = false) {
         offlineGeneration++
         offlineSession = null
+        offlineWindow = 0L
+        offlinePoints = emptyList()
         offline.clear(keepPosition)
         handler.removeCallbacks(offlineExpiry)
         handler.removeCallbacks(offlineMove)
@@ -910,27 +915,49 @@ class NavigationFeature private constructor(context: Context) {
         if (left > 0) handler.postDelayed(offlineExpiry, left)
     }
 
-    private fun matchOffline(points: List<OfflinePoint>, session: DirectRouteSession) {
+    @Synchronized
+    internal fun junctionMapsChanged() {
+        val session = offlineSession ?: return
+        if (session === AdapterGateway.get(app).directRouteSession() && offlinePoints.isNotEmpty())
+            matchOffline(offlinePoints, session, offlineWindow, reload = true)
+    }
+
+    private fun matchOffline(points: List<OfflinePoint>, session: DirectRouteSession, window: Long, reload: Boolean = false) {
         if (sender.directSession !== session || !confirmedDirectRoute() ||
             (ynkRouteState != YnkRouteState.ACTIVE && ynkRouteState != YnkRouteState.REROUTING)) return
-        val restore = offline.matched
-        clearOffline(keepPosition = true)
-        if (restore) refreshYnkLanes(offlineRefresh = true)
+        // Window refreshes keep the position, maneuver and lane priority for this same route.
+        // A full Route.Points still marks a route change, even on ACTIVE -> ACTIVE.
+        val sameSession = session === offlineSession
+        if (!reload && sameSession && window > 0L && window == offlineWindow && points == offlinePoints) return
+        val continuing = sameSession && (reload || (window > 0 && (offlineWindow == 0L || offlineWindow == window)))
+        if (continuing) {
+            offlineGeneration++
+        } else {
+            val restore = offline.matched
+            clearOffline(keepPosition = true)
+            if (restore) refreshYnkLanes(offlineRefresh = true)
+        }
         if (points.isEmpty()) return
         offlineSession = session
+        offlineWindow = window
+        offlinePoints = points
         val generation = offlineGeneration
         offlineWorker.execute {
-            val route = try { junctions.match(points) } catch (e: Exception) {
+            val route = try {
+                JunctionPackages.match(JunctionDownloads.store(app).installed(), points) { junctions }
+            } catch (e: Exception) {
                 AppLog.navigation(app, "YNK offline: " + e.javaClass.simpleName)
-                return@execute
+                null
             }
             handler.post {
                 synchronized(this@NavigationFeature) {
                     if (generation != offlineGeneration || session !== sender.directSession ||
                         session !== AdapterGateway.get(app).directRouteSession() || !confirmedDirectRoute()) return@post
+                    val restore = offline.matched
                     offline.install(route)
-                    AppLog.navigation(app, "YNK offline: узлов на маршруте " + route.crossings.size)
-                    refreshOffline()
+                    AppLog.navigation(app, "YNK offline: узлов на маршруте " + (route?.crossings?.size ?: 0))
+                    if (offline.matched) refreshOffline()
+                    else if (restore && offlineCurrent()) refreshYnkLanes(offlineRefresh = true)
                 }
             }
         }
@@ -978,7 +1005,7 @@ class NavigationFeature private constructor(context: Context) {
         if (!AppSettings.ynkProfile(app) || session !== AdapterGateway.get(app).directRouteSession()) return
         update.routeState?.let { applyYnkRouteState(it, session) }
         val now = System.currentTimeMillis()
-        update.routePoints?.let { matchOffline(it, session) }
+        update.routePoints?.let { matchOffline(it, session, update.geometryGeneration) }
         if (update.replaceLaneSign) {
             offline.lanes(update.hasLaneItems)
             handler.removeCallbacks(offlineWait)

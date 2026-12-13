@@ -52,6 +52,8 @@ internal data class YnkUpdate(
     val jam: Int? = null,
     /** null — другое событие. Пустой список сбрасывает прежнюю геометрию целиком. */
     val routePoints: List<OfflinePoint>? = null,
+    /** Positive for a detailed moving window from YNK 1.2.16, zero for a full Route.Points. */
+    val geometryGeneration: Long = 0,
     /** Только явный пустой массив Lanes.items подтверждает отсутствие знаков. */
     val hasLaneItems: Boolean = false,
 ) {
@@ -105,6 +107,16 @@ internal object YnkDecoder : DirectPacketDecoder {
                 val state = YnkRouteState.of(json.optString("value")) ?: return null
                 DirectNavigationUpdate("Состояние маршрута", json.optString("text").ifBlank { state.name },
                     ynk = YnkUpdate(routeState = state))
+            }
+            "Route.GeometryAhead" -> {
+                val generation = (json.opt("generation") as? Number)?.toLong() ?: return null
+                val from = json.optLong("from", -1)
+                val to = json.optLong("to", -1)
+                if (generation <= 0 || from < 0 || to <= from) return null
+                val points = routePoints(json)
+                if (points.isEmpty()) return null
+                DirectNavigationUpdate("Ближайший участок", "точек ${points.size}",
+                    ynk = YnkUpdate(routePoints = points, geometryGeneration = generation))
             }
             "Route.Points" -> {
                 val points = routePoints(json)

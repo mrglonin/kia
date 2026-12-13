@@ -73,7 +73,7 @@ class NavigationInstrumentation : Instrumentation() {
                 // No injected events in this mode. Only Android broadcasts from the running Navigator.
                 val names = listOf("Heartbeat", "RouteState", "Maneuver", "Eta.DistanceLeft", "Eta.TimeLeft", "Eta.ArrivalTime")
                 SystemClock.sleep(liveSeconds * 1000L)
-                result.putString("geometry", listOf("Route.Points", "Position", "Lanes").associateWith { YnkHookState.count(it) }.toString())
+                result.putString("geometry", listOf("Route.Points", "Route.GeometryAhead", "Position", "Lanes").associateWith { YnkHookState.count(it) }.toString())
                 result.putString("turnDistances", packetsForReport())
                 result.putString("received", names.associateWith { YnkHookState.count(it) }.toString())
                 for (name in names) expect(name, YnkHookState.count(name) > 0)
@@ -158,6 +158,8 @@ class NavigationInstrumentation : Instrumentation() {
             {"lat":47.1065199,"lon":51.8941507},
             {"lat":47.1062379,"lon":51.8942097},
             {"lat":47.1063488,"lon":51.8955116}]"""
+        fun ahead(generation: Int, data: String = points) = event("Route.GeometryAhead",
+            """"generation":$generation,"from":0,"to":736,"count":9,"points":$data""")
         fun geometry() = event("Route.Points", """"count":9,"points":$points""")
         fun position(lat: Double = 47.11191, lon: Double = 51.893046, accuracy: Int = 4) =
             event("Position", """"lat":$lat,"lon":$lon,"accuracy":$accuracy,"speed":0""")
@@ -233,6 +235,38 @@ class NavigationInstrumentation : Instrumentation() {
         SystemClock.sleep(1600)
         onMain {
             checkIcon("no Lanes event", all, 640)
+            route("off")
+            // Late start: YNK still sends a detailed window after the full route event has gone.
+            route("active")
+            position()
+            ahead(200)
+            left(637)
+            noLanes()
+        }
+        SystemClock.sleep(1500)
+        onMain {
+            checkIcon("late start only detailed window", all, 640)
+            val before = frames.size
+            ahead(200)
+            expect("repeated window does not flash", frames.drop(before).none { isTurn(it) })
+            ahead(200, points.replace("47.1", "48.1"))
+        }
+        SystemClock.sleep(350)
+        onMain {
+            checkIcon("moved window removes old geometry", basic, 640)
+            ahead(200)
+        }
+        SystemClock.sleep(350)
+        onMain {
+            checkIcon("same route preserves turn", all, 640)
+            ahead(201)
+        }
+        SystemClock.sleep(350)
+        onMain {
+            checkIcon("new generation needs a new turn", basic, 640)
+            left(637)
+            noLanes()
+            checkIcon("new turn confirms the window", all, 640)
             route("off")
         }
     }

@@ -5161,7 +5161,13 @@ class MainActivity : Activity() {
         }
         addActionGridColumns(panel, routeModes.size, *routeModes.toTypedArray())
         if (AppSettings.ynkProfile(this)) {
-            panel.addView(roleText("Схемы Атырау · © OpenStreetMap contributors · ODbL", KiaTextRole.CAPTION,
+            panel.addView(roleText("Офлайн-карты перекрёстков  ›", KiaTextRole.SUBSECTION,
+                MainActivity.COLOR_ACCENT_BLUE).apply {
+                minHeight = dp(48)
+                gravity = Gravity.CENTER_VERTICAL
+                setOnClickListener { startActivity(Intent(this@MainActivity, JunctionMapsActivity::class.java)) }
+            })
+            panel.addView(roleText("Данные дорог · © OpenStreetMap contributors · ODbL", KiaTextRole.CAPTION,
                 MainActivity.COLOR_ACCENT_BLUE).apply {
                 minHeight = dp(48)
                 gravity = Gravity.CENTER_VERTICAL

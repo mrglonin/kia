@@ -31,8 +31,9 @@ internal class YnkOfflineGuide {
         }
     }
 
-    fun install(matchedRoute: OfflineRoute) {
-        route = matchedRoute.takeIf { it.crossings.isNotEmpty() }
+    fun install(matchedRoute: OfflineRoute?) {
+        route = matchedRoute?.takeIf { it.crossings.isNotEmpty() }
+        shown = null
         project()
     }
 

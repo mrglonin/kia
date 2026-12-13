@@ -10,7 +10,7 @@ internal object YnkDiagnostics {
         "RouteState", "RouteActive", "RouteStatus", "RoadName", "Maneuver", "Maneuver.ExitNumber", "Lanes", "DirectionSigns", "Ahead",
         "Eta.DistanceLeft", "Eta.TimeLeft", "Eta.ArrivalTime", "RouteProgress",
         "SpeedLimit", "SpeedLimit.Alarm", "Speed", "Camera", "TrafficLights", "Alert",
-        "Destination", "Position", "Route.Points", "TrafficLevel", "Heartbeat",
+        "Destination", "Position", "Route.Points", "Route.GeometryAhead", "TrafficLevel", "Heartbeat",
     )
 
     fun text(context: Context): String {
@@ -35,7 +35,7 @@ internal object YnkDiagnostics {
     }
 
     internal fun brief(json: JSONObject): String {
-        if (json.optString("event") == "Route.Points") return "точек ${json.optJSONArray("points")?.length() ?: 0}"
+        if (json.optString("event") == "Route.Points" || json.optString("event") == "Route.GeometryAhead") return "точек ${json.optJSONArray("points")?.length() ?: 0}"
         val parts = ArrayList<String>()
         val it = json.keys()
         while (it.hasNext()) {

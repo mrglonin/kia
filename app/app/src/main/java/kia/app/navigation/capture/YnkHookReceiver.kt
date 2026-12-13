@@ -49,22 +49,23 @@ class YnkHookReceiver : BroadcastReceiver() {
         internal val FORWARD = setOf(
             "RouteActive", "Maneuver", "Maneuver.ExitNumber", "Eta.DistanceLeft", "Eta.TimeLeft",
             "Eta.ArrivalTime", "SpeedLimit", "SpeedLimit.Alarm", "Camera",
-            "RouteState", "Route.Points", "Lanes", "Destination", "Position", "RoadName",
+            "RouteState", "Route.Points", "Route.GeometryAhead", "Lanes", "Destination", "Position", "RoadName",
             "TrafficLights", "Alert", "TrafficLevel",
         )
 
         private val ROUTE_DATA = setOf(
             "Maneuver", "Maneuver.ExitNumber", "Eta.DistanceLeft", "Eta.TimeLeft", "Eta.ArrivalTime",
-            "RouteActive", "Route.Points", "Lanes", "Destination",
+            "RouteActive", "Route.Points", "Route.GeometryAhead", "Lanes", "Destination",
         )
 
         internal fun acceptsRouteData(event: String, state: String?, receivedAt: Long, now: Long): Boolean {
-            if (!YnkRouteState.takesPriority(state, receivedAt, now)) return event != "Route.Points"
+            val geometry = event == "Route.Points" || event == "Route.GeometryAhead"
+            if (!YnkRouteState.takesPriority(state, receivedAt, now)) return !geometry
             // При перестроении манёвр и ETA ещё могут быть старыми. YNK повторит их на ACTIVE,
             // а геометрию нового маршрута может передать единственный раз во время REROUTING.
             return when (YnkRouteState.of(state)) {
                 YnkRouteState.ACTIVE -> event != "RouteActive"
-                YnkRouteState.REROUTING -> event == "Route.Points"
+                YnkRouteState.REROUTING -> geometry
                 else -> false
             }
         }

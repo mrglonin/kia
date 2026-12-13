@@ -13,7 +13,13 @@ private const val MAX_STEP = 200.0 // На длинной хорде проре�
 private const val NORTH = 111_180.0
 private fun east(lat: Double) = 111_320.0 * cos(Math.toRadians(lat))
 private fun OfflinePoint.valid() = lat in -85.0..85.0 && lon in -180.0..180.0
-private fun OfflinePoint.dx(b: OfflinePoint) = (b.lon - lon) * east((lat + b.lat) / 2)
+// На Чукотке соседние точки могут иметь долготы +179.999° и −179.999°.
+private fun wrap(lon: Double): Double = when {
+    lon >= 180.0 -> lon - 360.0
+    lon < -180.0 -> lon + 360.0
+    else -> lon
+}
+private fun OfflinePoint.dx(b: OfflinePoint) = wrap(b.lon - lon) * east((lat + b.lat) / 2)
 private fun OfflinePoint.dy(b: OfflinePoint) = (b.lat - lat) * NORTH
 private fun angle(x: Double, y: Double) = Math.toDegrees(atan2(x, y))
 private fun delta(a: Double, b: Double) = Math.IEEEremainder(a - b, 360.0)
@@ -23,7 +29,7 @@ private data class Hit(val along: Double, val offset: Double, val heading: Doubl
 private fun project(p: OfflinePoint, a: OfflinePoint, b: OfflinePoint, start: Double): Hit? {
     val x = a.dx(b)
     val y = a.dy(b)
-    val px = (p.lon - a.lon) * east((a.lat + b.lat) / 2)
+    val px = wrap(p.lon - a.lon) * east((a.lat + b.lat) / 2)
     val py = a.dy(p)
     val t = ((x * px + y * py) / (x * x + y * y)).coerceIn(0.0, 1.0)
     val offset = hypot(px - t * x, py - t * y)
@@ -63,7 +69,36 @@ internal class OfflineJunctions private constructor(private val cells: Map<Long,
 
     companion object {
         private fun cell(degrees: Double) = floor(degrees * 1000).toInt()
-        private fun key(y: Int, x: Int) = y * 1_000_000L + x
+        internal fun key(y: Int, x: Int) = y * 1_000_000L + x
+        internal fun key(point: OfflinePoint) = key(cell(point.lat), cell(wrap(point.lon)))
+
+        private inline fun segmentCells(a: OfflinePoint, b: OfflinePoint, visit: (Int, Int) -> Unit) {
+            val h = RADIUS / NORTH
+            val w = RADIUS / east((a.lat + b.lat) / 2)
+            val end = a.lon + wrap(b.lon - a.lon)
+            val cols = cell(min(a.lon, end) - w)..cell(max(a.lon, end) + w)
+            for (y in cell(min(a.lat, b.lat) - h)..cell(max(a.lat, b.lat) + h)) {
+                for (x in cols) visit(y, Math.floorMod(x + 180_000, 360_000) - 180_000)
+            }
+        }
+
+        /** Один коридор для поиска на диске и проверки узлов в памяти. */
+        internal fun routeCells(points: List<OfflinePoint>, visit: (Int, Int) -> Unit) {
+            if (points.any { !it.valid() }) return
+            for (i in 1 until points.size) {
+                val a = points[i - 1]
+                val b = points[i]
+                if (hypot(a.dx(b), a.dy(b)) <= MAX_STEP) segmentCells(a, b, visit)
+            }
+        }
+
+        internal fun fromNodes(nodes: Map<OfflinePoint, List<Double>>): OfflineJunctions {
+            val cells = HashMap<Long, MutableList<Node>>()
+            for ((point, arms) in nodes) {
+                if (arms.isNotEmpty()) cells.getOrPut(key(point)) { ArrayList() }.add(Node(point, arms))
+            }
+            return OfflineJunctions(cells)
+        }
 
         fun read(reader: Reader): OfflineJunctions {
             val cells = HashMap<Long, MutableList<Node>>()
@@ -75,17 +110,21 @@ internal class OfflineJunctions private constructor(private val cells: Map<Long,
                 val p = OfflinePoint(values[0], values[1])
                 val arms = values.drop(2)
                 if (!p.valid() || arms.any { it !in 0.0..<360.0 }) return@forEach
-                cells.getOrPut(key(cell(p.lat), cell(p.lon))) { ArrayList() }.add(Node(p, arms))
+                cells.getOrPut(key(p)) { ArrayList() }.add(Node(p, arms))
             }
             return OfflineJunctions(cells)
         }
+    }
+
+    internal fun forCells(keys: Set<Long>, visit: (OfflinePoint, List<Double>) -> Unit) {
+        for (key in keys) for (node in cells[key] ?: continue) visit(node.point, node.arms)
     }
 
     fun match(points: List<OfflinePoint>): OfflineRoute {
         val path = ArrayList<OfflinePoint>(points.size)
         for (p in points) {
             val prev = path.lastOrNull()
-            if (!p.valid() || (prev != null && abs(p.lon - prev.lon) > 180)) {
+            if (!p.valid()) {
                 return OfflineRoute(emptyList(), doubleArrayOf(), emptyList())
             }
             if (prev == null || hypot(prev.dx(p), prev.dy(p)) > 0.01) path.add(p)
@@ -98,11 +137,8 @@ internal class OfflineJunctions private constructor(private val cells: Map<Long,
             val step = hypot(a.dx(b), a.dy(b))
             at[i] = at[i - 1] + step
             if (step > MAX_STEP) continue
-            val h = RADIUS / NORTH
-            val w = RADIUS / east((a.lat + b.lat) / 2)
-            val cols = cell(min(a.lon, b.lon) - w)..cell(max(a.lon, b.lon) + w)
-            for (y in cell(min(a.lat, b.lat) - h)..cell(max(a.lat, b.lat) + h)) {
-                for (x in cols) for (node in cells[key(y, x)] ?: continue) {
+            segmentCells(a, b) { y, x ->
+                for (node in cells[key(y, x)] ?: return@segmentCells) {
                     val hit = project(node.point, a, b, at[i - 1]) ?: continue
                     hits.getOrPut(node) { ArrayList() }.add(hit)
                 }
@@ -139,7 +175,7 @@ internal class OfflineJunctions private constructor(private val cells: Map<Long,
             val t = (d - at[i - 1]) / (at[i] - at[i - 1])
             val a = path[i - 1]
             val b = path[i]
-            return OfflinePoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
+            return OfflinePoint(a.lat + t * (b.lat - a.lat), wrap(a.lon + t * wrap(b.lon - a.lon)))
         }
         fun bearing(start: Double, end: Double): Double? {
             val a = sample(s + start) ?: return null

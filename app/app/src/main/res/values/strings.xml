@@ -2,4 +2,6 @@
 <resources>
     <string name="app_name">Kia</string>
     <string name="mvite_navigator_installed">1. Навигатор MVite 1.4-i уже установлен. В нём включите «Зафиксировать подсказки в углу».</string>
+    <string name="maps_wifi_updates">Автообновление установленных карт по Wi-Fi</string>
+    <string name="maps_usage">Установлено %1$d из %2$d · %3$s</string>
 </resources>

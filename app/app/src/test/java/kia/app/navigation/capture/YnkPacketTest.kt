@@ -91,6 +91,24 @@ class YnkPacketTest {
         assertTrue(accepts(null, "Maneuver"))
     }
 
+    @Test fun movingGeometryNeedsAFreshRouteAndDoesNotLeakCoordinatesToDiagnostics() {
+        val name = "Route.GeometryAhead"
+        assertTrue(name in YnkHookReceiver.FORWARD)
+        for (state in listOf("active", "rerouting")) {
+            assertTrue(YnkHookReceiver.acceptsRouteData(name, state, 1000, 1001))
+            assertFalse(YnkHookReceiver.acceptsRouteData(name, state, 1000, 50000))
+        }
+        for (state in listOf("finished", "off", "ready", "loading", null))
+            assertFalse(YnkHookReceiver.acceptsRouteData(name, state, 1000, 1001))
+        val json = """{"event":"$name","generation":999,"from":5,"to":120,"count":2,"points":[{"lat":51,"lon":71},{"lat":51.001,"lon":71}]}"""
+        val update = requireNotNull(YnkDecoder.read(json)?.ynk)
+        assertEquals(999L, update.geometryGeneration)
+        assertEquals(2, update.routePoints?.size)
+        assertEquals("точек 2", YnkDiagnostics.brief(org.json.JSONObject(json)))
+        for (broken in listOf(json.replace("999", "0"), json.replace("120", "3"), json.replace("51.001", "105")))
+            assertNull(YnkDecoder.read(broken))
+    }
+
     @Test fun routePointsUseTheExtendedPacketLimitAndRejectOversizedLists() {
         fun geometry(size: Int): Int {
             val points = (1..size).joinToString(",") { """{"lat":51.123456,"lon":71.$it}""" }
