@@ -730,7 +730,11 @@ object AppSettings {
     }
 
     @JvmStatic
-    fun navOutputMode(context: Context): Int {
+    fun navOutputMode(context: Context): Int =
+        navOutputModeFor(context, !navFinishDirectionAvailable(context))
+
+    /** Read the selected profile in the setup preview without changing live routing. */
+    internal fun navOutputModeFor(context: Context, mvite: Boolean): Int {
         val p = AppSettings.prefs(context)
         val storedMode = if (p.contains(AppSettings.KEY_NAV_OUTPUT_MODE)) {
             NavigationOutputMode.normalize(
@@ -739,7 +743,7 @@ object AppSettings {
         } else {
             AppSettings.legacyNavOutputMode(p)
         }
-        if (AppSettings.navFinishDirectionAvailable(context)) return storedMode
+        if (!mvite) return storedMode
         return if (NavigationOutputMode.isTbt(p.getInt(KEY_NAV_MVITE_OUTPUT_MODE, storedMode))) {
             NavigationOutputMode.TBT
         } else {
@@ -785,10 +789,11 @@ object AppSettings {
     }
 
     @JvmStatic
-    fun navFinishCompassAuto(context: Context): Boolean {
-        return AppSettings.navFinishDirectionAvailable(context) &&
-            AppSettings.prefs(context).getBoolean(AppSettings.KEY_NAV_FINISH_COMPASS_AUTO, true)
-    }
+    fun navFinishCompassAuto(context: Context): Boolean =
+        navFinishDirectionAvailable(context) && navFinishCompassAutoStored(context)
+
+    internal fun navFinishCompassAutoStored(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_NAV_FINISH_COMPASS_AUTO, true)
 
     @JvmStatic
     fun setNavFinishCompassAuto(context: Context, value: Boolean) {

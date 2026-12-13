@@ -4933,7 +4933,10 @@ class MainActivity : Activity() {
 
     private fun navigationOutputHero(routeMode: Int): View {
         val card: LinearLayout = LinearLayout(this)
-        card.setOrientation(LinearLayout.VERTICAL)
+        val narrow = screenWidthDp() < 610
+        card.orientation = if (narrow) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        card.gravity = Gravity.CENTER_VERTICAL
+        val summary = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         card.setPadding(dp(16), dp(14), dp(16), dp(14))
         card.setMinimumHeight(navigationOutputHeroHeight())
         card.setBackground(
@@ -4956,7 +4959,7 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
-        card.addView(value, valueLp)
+        summary.addView(value, valueLp)
 
         val hint: TextView =
             text(
@@ -4972,7 +4975,24 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
         hintLp.setMargins(0, dp(3), 0, 0)
-        card.addView(hint, hintLp)
+        summary.addView(hint, hintLp)
+        card.addView(summary, if (narrow) LinearLayout.LayoutParams(-1, -2)
+            else LinearLayout.LayoutParams(0, -2, 1f))
+        val start = wizardActionButton("Быстрая настройка  ›", true).apply {
+            minHeight = dp(52)
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+            contentDescription = "Быстрая настройка навигации по шагам"
+            setOnClickListener {
+                NavigationQuickSetup.show(this@MainActivity) {
+                    renderTab()
+                    refresh()
+                    UpdateNotificationController.refresh(this@MainActivity)
+                }
+            }
+        }
+        card.addView(start, LinearLayout.LayoutParams(if (narrow) -1 else -2, -2).apply {
+            if (narrow) topMargin = dp(12) else marginStart = dp(16)
+        })
         return card
     }
 
@@ -5020,15 +5040,15 @@ class MainActivity : Activity() {
     }
 
     private fun navigationOutputMainValue(mode: Int): String {
-        if (mode == NavigationOutputMode.TBT) return "TBT-иконки поворотов"
+        if (mode == NavigationOutputMode.TBT) return "Отдельные значки поворотов"
         if (mode == NavigationOutputMode.FINISH_DIRECTION) return "стрелка к точке финиша"
-        return "манёвр, lane и серая дорога"
+        return "Манёвры и схема перекрёстка"
     }
 
     private fun navigationOutputMainHint(mode: Int): String {
         val source: String = AppSettings.navSourceLabel(this)
         val time = AppSettings.navEtaTimeModeLabel(this).lowercase(Locale.ROOT)
-        if (mode == NavigationOutputMode.TBT) return source + " · дорогу не трогать · " + time
+        if (mode == NavigationOutputMode.TBT) return source + " · отдельные значки · " + time
         if (mode == NavigationOutputMode.FINISH_DIRECTION) {
             return (source +
                 " · старт " +
@@ -5056,7 +5076,7 @@ class MainActivity : Activity() {
     }
 
     private fun navigationTextTileValue(mode: Int): String {
-        if (mode == NavigationOutputMode.TBT) return "не трогать"
+        if (mode == NavigationOutputMode.TBT) return "без изменений"
         if (mode == NavigationOutputMode.FINISH_DIRECTION) {
             return navFinishLeadText(AppSettings.navFinishDirectionLeadMeters(this))
         }
@@ -5092,8 +5112,8 @@ class MainActivity : Activity() {
             else "основной сразу"
         val micro: String =
             if (AppSettings.ynkProfile(this) && AppSettings.navMicroManeuvers(this))
-                "полосы за " + AppSettings.navMicroMaxDistanceMeters(this) + " м"
-            else "полосы выкл"
+                "подсказки за " + AppSettings.navMicroMaxDistanceMeters(this) + " м"
+            else "ассистент выключен"
         return main + " · " + micro
     }
 
@@ -5110,7 +5130,7 @@ class MainActivity : Activity() {
 
     private fun navigationNormalExtraText(): String {
         var speed: String =
-            if (AppSettings.navOverspeedTextEnabled(this)) "warning" else "знак скорости"
+            if (AppSettings.navOverspeedTextEnabled(this)) "превышение" else "знак скорости"
         if (AppSettings.ynkProfile(this) && AppSettings.navStraightUntilMain(this)) speed += " + прямо"
         if (AppSettings.ynkProfile(this) && AppSettings.navMicroManeuvers(this)) speed += " + ассистент"
         return speed
