@@ -44,6 +44,17 @@ class YnkLaneGuideTest {
         assertNull(guide.hint(700f, 100, 50_000))
     }
 
+    @Test fun aConflictingSignAtTheSignalBlocksStraightEvenWithoutAnIntermediateArrow() {
+        val guide = guide(sign(85, atManeuver = true, maneuver = "context_ra_turn_left"))
+        assertNull(guide.hint(145f, 150, 1000))
+        assertTrue(guide.blocksStraightAt(85, 1000))
+        assertFalse(guide.blocksStraightAt(140, 1000))
+        guide.update(null, 1001, hasItems = true)
+        assertTrue(guide.blocksStraightAt(85, 1001))
+        guide.update(null, 1002)
+        assertFalse(guide.blocksStraightAt(85, 1002))
+    }
+
     @Test fun progressShrinksTowardsTheJunction() {
         val values = listOf(100, 60, 30, 10).map { guide(sign(it)).hint(700f, 100, 1_000)!!.progress }
         assertEquals(values.sortedDescending(), values)

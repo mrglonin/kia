@@ -339,14 +339,60 @@ class NavigationInstrumentation : Instrumentation() {
         }
         route("off")
 
-        // The sign stands 25 m before the light. Losing it must not flash the distant left turn.
-        route("active")
-        checkVisual("a light alone cannot create a straight instruction", leftOnly, 640) {
-            leftTurn()
-            light(75)
-        }
         val signedStraight = listOf(0x0d, 8, 1, 0)
         val straightOnly = listOf(0x0d, 0, 1, 0)
+        // The configured limit applies before USB rounding. 151 and 150 both encode as 150.
+        val limit = AppSettings.navMicroMaxDistanceMeters(targetContext)
+        expect("assistant limit is 150 m", limit == 150)
+        route("active")
+        checkVisual("zero cannot start an approach", rightOnly, 640) {
+            turn(640)
+            light(0)
+        }
+        val far = frames.size
+        light(420)
+        light(limit + 1)
+        expect("far light and just outside the limit keep the turn", frames.drop(far).none { isVisual(it) })
+        checkVisual("light exactly at assistant limit", straightOnly, limit) { light(limit) }
+        checkVisual("light alone counts down inside the limit", straightOnly, 120) { light(120) }
+        checkVisual("zero holds a previously shown light without lanes", straightOnly, 10) { light(0) }
+        expect("no bar at the light without lanes", frames.lastOrNull { isVisual(it) }?.get(12) == 0)
+        checkVisual("next distant light restores main turn", rightOnly, 640) { light(420) }
+        light(null)
+        checkVisual("turn 39 m beyond the light stays primary", leftOnly, 110) {
+            leftTurn(114)
+            light(75)
+        }
+        checkVisual("turn at the light stays primary", leftOnly, 80) {
+            leftTurn(75)
+            light(75)
+        }
+        route("off")
+
+        AppSettings.setNavMicroMaxDistanceMeters(targetContext, 100)
+        route("active")
+        checkVisual("shorter limit excludes a light at 101 m", rightOnly, 640) {
+            turn(640)
+            light(101)
+        }
+        checkVisual("shorter limit includes a light at 100 m", straightOnly, 100) { light(100) }
+        checkVisual("empty lights restore the turn without a lane sign", rightOnly, 640) { light(null) }
+        route("off")
+        AppSettings.setNavMicroMaxDistanceMeters(targetContext, limit)
+        AppSettings.setNavMicroManeuvers(targetContext, false)
+        route("active")
+        checkVisual("assistant off ignores a nearby light", leftOnly, 640) {
+            leftTurn()
+            light(75)
+            light(30)
+        }
+        route("off")
+        AppSettings.setNavMicroManeuvers(targetContext, true)
+
+        // The sign stands 25 m before the light. Losing it must not flash the distant left turn.
+        route("active")
+        checkVisual("distant left before any light", leftOnly, 640) { leftTurn() }
+        checkVisual("light alone at 75 m shows only straight", straightOnly, 80) { light(75) }
         fun approach(meters: Int) =
             """{"dist":$meters,"distToManeuver":590,"forManeuver":"turn_left","recommended":["straight"],"allowed":["straight","left"]}"""
         // YNK emits Maneuver, Lanes and TrafficLights in that order. Until TrafficLights
@@ -468,6 +514,12 @@ class NavigationInstrumentation : Instrumentation() {
                 on.cmd == 0x48 && on.bytes[5] == 1 && isCalculation(calc.bytes) && status.bytes == text
             }.map { it.last().ms }
             val first = triples.firstOrNull() ?: 0L
+            val isolated = packets.filter { it.bytes == text && it.ms !in triples }
+            val delay = isolated.firstOrNull()?.ms?.minus(first)
+            result.putString("rerouteTextOnlyMs", delay.toString())
+            expect("repeat text after screen settles without another calculation", delay != null &&
+                delay in 120L..350L && isolated.first().bytes.drop(6).dropLast(1).map { it.toByte() }
+                    .toByteArray().toString(Charsets.UTF_16LE) == "Перестроение маршрута")
             val repeat = triples.getOrNull(1)?.minus(first)
             result.putString("rerouteRepeatMs", repeat.toString())
             expect("reroute ON + calculation + text repeats at 400 ms", repeat != null && repeat in 300L..800L)
@@ -501,6 +553,7 @@ class NavigationInstrumentation : Instrumentation() {
     }
 
     private fun scriptedSlowReroute() {
+        val text = requireNotNull(AdapterProtocol.navText("Перестроение маршрута")).map { it.toInt() and 255 }
         var start = 0
         onMain {
             route("active")
@@ -553,7 +606,7 @@ class NavigationInstrumentation : Instrumentation() {
         SystemClock.sleep(1400)
         onMain {
             expect("no stale calculation, turn or ETA on replacement USB", writes.drop(start).none {
-                isVisual(it.bytes) || it.cmd == 0x47 || it.cmd == 0x49
+                isVisual(it.bytes) || it.cmd == 0x47 || it.cmd == 0x49 || it.bytes == text
             })
             route("active")
             leftTurn()

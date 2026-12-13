@@ -52,6 +52,11 @@ internal open class DirectStartupTrace(private val now: () -> Long, private val 
         mark("rerouting calculation=" + if (written) "written" else "blocked")
     }
 
+    @Synchronized fun rerouteText(session: DirectRouteSession, written: Boolean) {
+        if (!session.ynkProfile || session !== owner || ended) return
+        mark("rerouting text_repeat=" + if (written) "written" else "blocked")
+    }
+
     @Synchronized fun eta(session: DirectRouteSession, remaining: Boolean, written: Boolean) {
         if (!session.ynkProfile) return
         beginCycle(session)

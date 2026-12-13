@@ -10,17 +10,26 @@ internal data class YnkLaneHint(val maneuver: String, val grayRoad: String, val 
  * Хранит последний ближайший знак от YNK; сам манёвр и его расстояние не меняет.
  */
 internal class YnkLaneGuide {
+    private var unknownSign = false
     private var sign: YnkLaneSign? = null
     private var at = 0L
     private var shownKey = ""
 
-    fun update(next: YnkLaneSign?, now: Long) {
+    fun update(next: YnkLaneSign?, now: Long, hasItems: Boolean = next != null) {
+        unknownSign = next == null && hasItems
         sign = next
         at = now
         if (next == null) shownKey = ""
     }
 
     fun clear() = update(null, 0L)
+
+    /** A sign at the main maneuver may not be eligible as an intermediate hint. Keep its priority. */
+    fun blocksStraightAt(light: Int?, now: Long): Boolean {
+        if (light == null || now - at !in 0L..FRESH_MS) return false
+        val lane = sign ?: return unknownSign
+        return lane.maneuver != "context_ra_forward" && kotlin.math.abs(lane.meters - light) <= 40
+    }
 
     /** [mainMeters] ≤ 0 — расстояние до манёвра неизвестно: тогда главным остаётся он. */
     fun hint(mainMeters: Float, maxMeters: Int, now: Long): YnkLaneHint? {

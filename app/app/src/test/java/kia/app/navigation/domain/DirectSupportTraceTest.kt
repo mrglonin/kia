@@ -64,13 +64,16 @@ class DirectSupportTraceTest {
         val other = DirectRouteSession(2, ynkProfile = false)
         repeat(100) {
             trace.rerouting(ynk, written = true)
+            trace.rerouteText(ynk, written = true)
+            trace.rerouteText(other, written = false)
             trace.eta(ynk, remaining = false, written = false)
             trace.eta(ynk, remaining = false, written = true)
             trace.eta(ynk, remaining = true, written = true)
             trace.rerouting(other, written = false)
             trace.eta(other, remaining = true, written = false)
         }
-        assertEquals(listOf("nav ynk rerouting calculation=written", "nav ynk eta=arrival24 tx=blocked",
+        assertEquals(listOf("nav ynk rerouting calculation=written", "nav ynk rerouting text_repeat=written",
+            "nav ynk eta=arrival24 tx=blocked",
             "nav ynk eta=arrival24 tx=written", "nav ynk eta=remaining tx=written"), emitted)
         trace.received(other, Kind.ROUTE_ACTIVE, true, false)
         assertFalse(trace.snapshot().any { "eta=" in it || "rerouting" in it })

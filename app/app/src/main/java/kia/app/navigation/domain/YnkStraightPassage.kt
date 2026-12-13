@@ -8,13 +8,15 @@ internal fun ynkTurnBackground(maneuver: String): String? = when (maneuver) {
 }
 
 /**
- * A lane sign can be several car lengths before its traffic light. The light may extend an
- * already confirmed straight approach, but cannot start one or supply any lateral branches.
+ * A route light before a distant maneuver can anchor an intermediate straight arrow.
+ * Only signs or a matching road layout can supply additional branches.
  */
 internal class YnkStraightPassage {
     private var light: Int? = null
     private var received = 0L
-    private var holding = false
+    var holding = false
+        private set
+    val lightMeters get() = light
     private var main: String? = null
     private var nearest = Int.MAX_VALUE
     private var confirmedRoad: String? = null
@@ -43,7 +45,7 @@ internal class YnkStraightPassage {
     }
 
     fun select(
-        candidate: YnkLaneHint?, maneuver: String, mainMeters: Float, limit: Int, now: Long,
+        candidate: YnkLaneHint?, maneuver: String, mainMeters: Float, limit: Int, now: Long, blocked: Boolean = false,
     ): YnkLaneHint? {
         val ahead = light
         if (limit <= 0 || ahead == null || now - received !in 0L until FRESH_MS ||
@@ -52,9 +54,19 @@ internal class YnkStraightPassage {
             release()
             return candidate
         }
-        if (holding && main != maneuver) release()
+        if (holding && main != maneuver) {
+            clear()
+            return candidate
+        }
+        if (candidate == null && (blocked || maneuver != FORWARD && ynkTurnBackground(maneuver) == null)) {
+            release()
+            return null
+        }
         if (!holding) {
-            if (candidate == null || candidate.meters !in 1..limit + 20 ||
+            // A zero may mean a missing position in YNK. Only finish a known approach at zero.
+            if (candidate == null) {
+                if (ahead !in 1..limit) return null
+            } else if (candidate.meters !in 1..limit + 20 ||
                 ahead - candidate.meters !in -JITTER..MAX_OFFSET) return candidate
             holding = true
             nearest = ahead

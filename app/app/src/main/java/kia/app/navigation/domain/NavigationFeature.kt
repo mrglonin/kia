@@ -934,7 +934,7 @@ class NavigationFeature private constructor(context: Context) {
         if (continuing) {
             offlineGeneration++
         } else {
-            val restore = offline.matched
+            val restore = offline.matched || ynkPassage.holding
             clearOffline(keepPosition = true)
             if (restore) refreshYnkLanes(offlineRefresh = true)
         }
@@ -1022,9 +1022,9 @@ class NavigationFeature private constructor(context: Context) {
         if (update.replaceLaneSign) {
             offline.lanes(update.hasLaneItems, update.onlyEarlierLanes)
             handler.removeCallbacks(offlineWait)
-            ynkLanes.update(update.laneSign, SystemClock.elapsedRealtime())
+            ynkLanes.update(update.laneSign, SystemClock.elapsedRealtime(), update.hasLaneItems)
             handler.removeCallbacks(ynkLanesExpiry)
-            if (update.laneSign != null) handler.postDelayed(ynkLanesExpiry, YnkLaneGuide.FRESH_MS)
+            if (update.hasLaneItems) handler.postDelayed(ynkLanesExpiry, YnkLaneGuide.FRESH_MS)
             refreshYnkLanes(offlineRefresh = offline.matched)
         }
         val tick = SystemClock.elapsedRealtime()
@@ -1135,7 +1135,8 @@ class NavigationFeature private constructor(context: Context) {
         val intermediate = lanes ?: geometry?.straightMeters?.let { meters ->
             YnkLaneHint("context_ra_forward", grayRoadFromMask(geometry.mask), meters, YnkLaneGuide.progress(meters, limit))
         }
-        val hint = ynkPassage.select(intermediate, actualManeuver, main, limit, now)
+        val hint = ynkPassage.select(intermediate, actualManeuver, main, limit, now,
+            blocked = ynkLanes.blocksStraightAt(ynkPassage.lightMeters, now))
         if (hint == null) {
             if (!grayRoad.isNullOrEmpty()) return false
             // The fallback follows the confirmed turn alone. Never infer a continuation or a side street.
@@ -1304,6 +1305,18 @@ class NavigationFeature private constructor(context: Context) {
 
     // This hold belongs to one YNK route and one USB epoch. The shared reroute timer
     // can release on cached guidance, before the navigator has accepted the new route.
+    private val ynkRerouteTextRepeat = Runnable {
+        synchronized(this@NavigationFeature) {
+            val session = ynkRerouteSession ?: return@synchronized
+            if (session !== sender.directSession || session !== AdapterGateway.get(app).directRouteSession() ||
+                !confirmedDirectRoute() || !state.active || state.finishReached || !AppSettings.ynkProfile(app)) return@synchronized
+            // Repeat only 4A after the cluster has had time to enter 45/09. Do not restart the visual.
+            lastSentNavigationText = ""
+            sendNavigationText(YNK_REROUTE_TEXT)
+            DirectSupportTrace.rerouteText(session, lastSentNavigationText == YNK_REROUTE_TEXT)
+        }
+    }
+
     private fun sendYnkReroute(session: DirectRouteSession) {
         if (session !== sender.directSession || session !== AdapterGateway.get(app).directRouteSession()) return
         val written = sender.sendRouteCalculation(session) == AdapterTxOutcome.WRITTEN
@@ -1312,6 +1325,8 @@ class NavigationFeature private constructor(context: Context) {
         clusterTx.markCustomManeuverVisual("route_rerouting", "route_loading / rerouting_text", false)
         lastSentNavigationText = ""
         sendNavigationText(YNK_REROUTE_TEXT)
+        handler.removeCallbacks(ynkRerouteTextRepeat)
+        handler.postDelayed(ynkRerouteTextRepeat, 180L)
         if (ynkRerouteUntil == 0L) ynkRerouteUntil = SystemClock.elapsedRealtime() + ROUTE_REROUTING_MIN_HOLD_MS
     }
 
@@ -1323,6 +1338,7 @@ class NavigationFeature private constructor(context: Context) {
 
     private fun cancelYnkReroute() {
         if (ynkRerouteSession == null) return
+        handler.removeCallbacks(ynkRerouteTextRepeat)
         ynkRerouteSession = null
         ynkRerouteUntil = 0L
         handler.removeCallbacks(ynkRerouteRelease)

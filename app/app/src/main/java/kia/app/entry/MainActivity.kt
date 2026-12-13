@@ -5288,7 +5288,7 @@ class MainActivity : Activity() {
         addSettingsSubHeader(
             panel,
             "2. Ассистент манёвров",
-            if (normalMode) "куда ехать на перекрёстке раньше манёвра, по полосам YNK"
+            if (normalMode) "полосы, перекрёстки карты и светофоры до основного манёвра"
             else "доступно только в режиме маршрута Обычный",
         )
         microManeuverToggle =
@@ -5296,7 +5296,7 @@ class MainActivity : Activity() {
                 panel,
                 "Ассистент подсказок",
                 if (normalMode)
-                    "перед перекрёстком покажет стрелку по полосам и метры до него, потом вернёт манёвр"
+                    "покажет стрелку и метры до перекрёстка или светофора, затем вернёт основной манёвр"
                 else "сначала выберите режим маршрута Обычный",
                 AppSettings.navMicroManeuvers(this),
                 CompoundButton.OnCheckedChangeListener { button: CompoundButton?, enabled: Boolean

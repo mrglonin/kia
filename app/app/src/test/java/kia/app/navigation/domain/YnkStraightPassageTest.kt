@@ -20,13 +20,28 @@ class YnkStraightPassageTest {
             assertNull(ynkTurnBackground("context_ra_$name"))
     }
 
-    @Test fun noDirectionFromLightAloneAndNoLinkToDistantCrossing() {
+    @Test fun lightHasNoLateralBranchesAndCannotBorrowFromADistantCrossing() {
         guide.updateLight(85, 100)
-        assertNull(hint(101))
+        assertEquals(YnkLaneHint(forward, "context_ra_gray_straight", 85, 5), hint(101))
+        guide.clear()
+        guide.updateLight(85, 102)
         assertEquals(straight(25), hint(102, straight(25)))
-        assertNull(hint(103))
+        assertEquals(85, hint(103)!!.meters)
+        guide.clear()
+        guide.updateLight(85, 104)
         assertEquals(straight(125), hint(104, straight(125)))
-        assertNull(hint(105))
+        assertEquals(85, hint(105)!!.meters)
+    }
+
+    @Test fun zeroSpecialManeuversAndConflictingSignsDoNotStartAnArrow() {
+        guide.updateLight(0, 10)
+        assertNull(hint(11))
+        guide.updateLight(70, 20)
+        for (special in listOf("finish", "take_right", "turn_back_left", "exit_left"))
+            assertNull(guide.select(null, "context_ra_$special", 350f, 150, 21))
+        assertNull(guide.select(null, left, 350f, 150, 21, blocked = true))
+        assertEquals(70, hint(22)!!.meters)
+        assertNull(guide.select(null, left, 350f, 150, 23, blocked = true))
     }
 
     @Test fun followsDistanceToSignalEvenIfTheSignDisappears() {
@@ -53,7 +68,9 @@ class YnkStraightPassageTest {
         guide.updateLight(1, 121_000)
         assertNotNull(hint(121_001))
         guide.updateLight(105, 122_000)
-        assertNull(hint(122_001))
+        assertEquals(105, hint(122_001)!!.meters)
+        guide.updateLight(180, 122_300)
+        assertNull(hint(122_301))
     }
 
     @Test fun expireOnMissingStateResetRouteOrDisableAssistant() {
@@ -69,7 +86,7 @@ class YnkStraightPassageTest {
         assertNull(hint(111))
         attach()
         assertNull(hint(111, limit = 0))
-        assertNull(hint(112))
+        assertEquals(30, hint(112)!!.meters)
         attach()
         assertNull(guide.select(null, right, 640f, 150, 111))
     }
@@ -81,6 +98,6 @@ class YnkStraightPassageTest {
         assertNotNull(hint(103, straight(20)))
         val change = YnkLaneHint(right, "", 20, 0)
         assertEquals(change, hint(104, change))
-        assertNull(hint(105))
+        assertNull(guide.select(null, left, 640f, 150, 105, blocked = true))
     }
 }
