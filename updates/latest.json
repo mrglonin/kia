@@ -1,11 +1,11 @@
 {
   "app": {
-    "version_name": "23.59-sunroof",
-    "version_code": 413,
-    "asset_name": "Kia_CANBUS_413.apk",
-    "release_notes": "Исправления ошибок и улучшения вывода mVite на приборку. YNK обновлять не нужно.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.59-413/Kia_CANBUS_413.apk",
-    "sha256": "e744f9647910896d0f0b9fb5a840241862553c82f23d064aaadf67fc789663a8",
+    "version_name": "23.60-sunroof",
+    "version_code": 414,
+    "asset_name": "Kia_CANBUS_414.apk",
+    "release_notes": "YNK — исправлен показ «Загрузка маршрута» на приборке до нажатия «Поехали». Экран расчёта появляется и при подключении во время выбора. Исправления 413 сохранены. YNK 1.2.15 обновлять не нужно.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.60-414/Kia_CANBUS_414.apk",
+    "sha256": "010f46f5f51df8b036eedeae005903f736518cf19a2907fabb17f7d0ca91b058",
     "size": 9092273
   },
   "navigator": {
