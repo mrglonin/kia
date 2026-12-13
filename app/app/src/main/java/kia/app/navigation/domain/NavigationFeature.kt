@@ -995,7 +995,9 @@ class NavigationFeature private constructor(context: Context) {
         val hint = ynkLanes.hint(if (km) distance * 1000f else distance,
             AppSettings.navMicroMaxDistanceMeters(app), SystemClock.elapsedRealtime()) ?: return false
         clusterTx.rememberMainManeuver(actualManeuver, clean(grayRoad), distance, km, progressBucket)
-        if (hint.grayRoad.isEmpty() || grayRoadIncompatibleWithManeuver(hint.maneuver, hint.grayRoad))
+        // A composite icon replaces the glyph of a slight turn with a straight arrow.
+        if (hint.grayRoad.isEmpty() || !canMergeGrayRoad(hint.maneuver) ||
+            grayRoadIncompatibleWithManeuver(hint.maneuver, hint.grayRoad))
             clusterTx.sendManeuver(hint.maneuver, hint.meters.toFloat(), false, hint.progress, force, false)
         else clusterTx.sendManeuverWithGrayRoad(
             hint.maneuver, hint.grayRoad, hint.meters.toFloat(), false, hint.progress, force, false)
@@ -1238,11 +1240,11 @@ class NavigationFeature private constructor(context: Context) {
         }
         if (update.replaceRoad) {
             if ((update.road?.meters ?: 0) <= 0) showDirectRoad(null, now)
-            else applyPendingDirectRoad(session, now)
+            else applyPendingDirectRoad(session, now, newSign = true)
         }
     }
 
-    private fun applyPendingDirectRoad(session: DirectRouteSession, now: Long) {
+    private fun applyPendingDirectRoad(session: DirectRouteSession, now: Long, newSign: Boolean = false) {
         if (!state.active || state.finishReached || state.source != DIRECT_SOURCE ||
             sender.directSession !== session || directReconnect.holdsVisual(session) ||
             !canMergeGrayRoad(state.maneuver)) return
@@ -1252,7 +1254,12 @@ class NavigationFeature private constructor(context: Context) {
             val mask = maneuverRoadMask(state.maneuver)
             // A sign for a different turn may arrive before the maneuver update.
             gray.isEmpty() || mask == 0 || (grayRoadMask(gray) and mask) != 0
-        } ?: return
+        }
+        if (match == null) {
+            // Keep the pending sign for the next maneuver, but retire the previous YNK geometry.
+            if (newSign && session.ynkProfile && !activeGrayRoadId.isNullOrEmpty()) showDirectRoad(null, now)
+            return
+        }
         DirectSupportTrace.road(session, DirectStartupTrace.RoadUpdate.MATCHED)
         showDirectRoad(match, now)
     }
@@ -11116,11 +11123,7 @@ class NavigationFeature private constructor(context: Context) {
                 )
             publishNavigationState()
         }
-        val visual =
-            NavigationFeature.clean(
-                NavigationFeature.first(activeClusterVisual, state.clusterVisual)
-            )
-        if (visual.contains(fallback)) return
+        if (clusterTx.displaysGrayRoad(fallback)) return
         val distance = NavigationFeature.nonZeroDistance(state.maneuverDistance)
         if (!distance.isNullOrEmpty()) {
             sendManeuverWithGrayRoadIfChanged(

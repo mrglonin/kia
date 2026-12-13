@@ -157,17 +157,30 @@ internal object YnkDecoder : DirectPacketDecoder {
     private fun text(json: JSONObject, key: String): String? =
         DirectNavigationMessage.roadText(json.opt(key)).ifEmpty { null }
 
-    /**
-     * Серая дорога перекрёстка — все направления со знака полос, как в моде 7.10.
-     * Берём только знак ближайшего манёвра, иначе на приборке окажется чужой перекрёсток.
-     */
-    internal fun lanes(items: JSONArray?): DirectNavigationUpdate =
-        laneRoad(items).copy(ynk = YnkUpdate(replaceLaneSign = true, laneSign = laneSign(items)))
+    /** Для основной схемы важна близость к повороту, для промежуточной стрелки — к машине. */
+    internal fun lanes(items: JSONArray?): DirectNavigationUpdate {
+        var main: JSONObject? = null
+        var nearest: JSONObject? = null
+        for (i in 0 until (items?.length() ?: 0)) {
+            val item = items!!.optJSONObject(i) ?: continue
+            val meters = item.optInt("dist", -1)
+            if (meters < 0) continue
+            if (meters > 0 && (nearest == null || meters < nearest.getInt("dist"))) nearest = item
+            val gap = item.optInt("distToManeuver", -1)
+            if (gap in 0..LANE_TO_MANEUVER_METERS && (main == null || gap < main.getInt("distToManeuver"))) {
+                main = item
+            }
+        }
+        val sign = nearest?.let(::laneSign)
+        val road = main?.let(::laneRoad)
+        val description = if (road == null) "" else main.optString("text").ifBlank { "есть" }
+        return DirectNavigationUpdate("Полосы", description, road = road, replaceRoad = true,
+            diagnosticDescription = description.ifBlank { "нет" },
+            ynk = YnkUpdate(replaceLaneSign = true, laneSign = sign))
+    }
 
-    /** Ближайший впереди знак. Если на нём рекомендовано несколько направлений, выбирать за водителя нельзя. */
-    internal fun laneSign(items: JSONArray?): YnkLaneSign? {
-        val item = (0 until (items?.length() ?: 0)).mapNotNull { items!!.optJSONObject(it) }
-            .filter { it.optInt("dist", 0) > 0 }.minByOrNull { it.optInt("dist") } ?: return null
+    /** Если рекомендовано несколько направлений, выбирать за водителя нельзя. */
+    private fun laneSign(item: JSONObject): YnkLaneSign? {
         val maneuver = strings(item.optJSONArray("recommended")).singleOrNull()?.let { LANE_MANEUVERS[it] } ?: return null
         val allowed = strings(item.optJSONArray("allowed"))
         val toManeuver = if (item.isNull("distToManeuver")) -1 else item.optInt("distToManeuver", -1)
@@ -201,24 +214,27 @@ internal object YnkDecoder : DirectPacketDecoder {
         return if (parts.isEmpty()) "" else "context_ra_gray_$parts"
     }
 
-    private fun laneRoad(items: JSONArray?): DirectNavigationUpdate {
-        for (i in 0 until (items?.length() ?: 0)) {
-            val item = items!!.optJSONObject(i) ?: continue
-            if (item.isNull("distToManeuver")) continue
-            val toManeuver = item.optInt("distToManeuver", -1)
-            if (toManeuver !in 0..LANE_TO_MANEUVER_METERS) continue
-            val allowed = strings(item.optJSONArray("allowed"))
-            val road = DirectRoadHint(
-                straight = "straight" in allowed,
-                left = allowed.any { it in LEFT },
-                right = allowed.any { it in RIGHT },
-                // Расстояние до самого манёвра: по нему полосы сопоставляются с поворотом.
-                meters = (item.optInt("dist", 0) + toManeuver).coerceAtLeast(1),
-            )
-            if (!road.straight && !road.left && !road.right) continue
-            return DirectNavigationUpdate("Полосы", item.optString("text").ifBlank { "есть" }, road = road, replaceRoad = true)
+    private fun laneRoad(item: JSONObject): DirectRoadHint? {
+        // Одно и то же forManeuver приходит и для более ранних знаков. Если на таком
+        // знаке нужно ехать прямо, его боковые дороги не относятся к предстоящему повороту.
+        val gap = item.getInt("distToManeuver")
+        if (gap > 0) {
+            val recommended = strings(item.optJSONArray("recommended"))
+            if (recommended.isNotEmpty()) {
+                when (item.optString("forManeuver")) {
+                    "turn_left" -> if (recommended.none { it in LEFT }) return null
+                    "turn_right" -> if (recommended.none { it in RIGHT }) return null
+                    "forward" -> if ("straight" !in recommended) return null
+                }
+            }
         }
-        return DirectNavigationUpdate("Полосы", "", road = null, replaceRoad = true, diagnosticDescription = "нет")
+        val allowed = strings(item.optJSONArray("allowed"))
+        return DirectRoadHint(
+            straight = "straight" in allowed,
+            left = allowed.any { it in LEFT },
+            right = allowed.any { it in RIGHT },
+            meters = (item.getInt("dist") + gap).coerceAtLeast(1),
+        ).takeIf { it.straight || it.left || it.right }
     }
 
     private fun strings(array: JSONArray?): Set<String> =

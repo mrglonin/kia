@@ -29,6 +29,7 @@ class NavigationInstrumentation : Instrumentation() {
     private var liveSeconds = 0
     private var arrival = false
     private var fix415 = false
+    private var gray416 = false
     private data class Write(val ms: Long, val bytes: List<Int>) {
         val cmd get() = bytes[4]
     }
@@ -41,8 +42,9 @@ class NavigationInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         liveSeconds = arguments?.getString("liveSeconds")?.toIntOrNull()?.coerceIn(0, 180) ?: 0
-        fix415 = liveSeconds == 0 && arguments?.getString("fix415") == "true"
-        arrival = fix415 || liveSeconds > 0 && arguments?.getString("arrival") == "true"
+        gray416 = liveSeconds == 0 && arguments?.getString("gray416") == "true"
+        fix415 = liveSeconds == 0 && !gray416 && arguments?.getString("fix415") == "true"
+        arrival = gray416 || fix415 || liveSeconds > 0 && arguments?.getString("arrival") == "true"
         start()
     }
 
@@ -61,7 +63,7 @@ class NavigationInstrumentation : Instrumentation() {
                 AppSettings.setNavEtaTimeMode(app, if (arrival) AppSettings.NAV_ETA_TIME_ARRIVAL
                     else AppSettings.NAV_ETA_TIME_REMAINING)
                 AppSettings.setNavMicroManeuvers(app, !fix415)
-                if (fix415) AppSettings.setNavFinishCompassAuto(app, false)
+                if (fix415 || gray416) AppSettings.setNavFinishCompassAuto(app, false)
                 AppSettings.setNavMicroMaxDistanceMeters(app, 150)
                 attachPort(if (liveSeconds > 0) 91L else 90L)
             }
@@ -76,6 +78,9 @@ class NavigationInstrumentation : Instrumentation() {
                 }
                 val packets = frames.toList()
                 expect("USB 45 real maneuver", packets.any { isTurn(it) })
+                result.putString("turnIcons", packets.filter { isTurn(it) }.map { frame ->
+                    frame.subList(5, 9).joinToString(" ") { it.toString(16).padStart(2, '0') }
+                }.distinct().take(16).toString())
                 val beforeTurn = packets.takeWhile { !isTurn(it) }
                 var selecting = false
                 var interruptions = 0
@@ -97,6 +102,8 @@ class NavigationInstrumentation : Instrumentation() {
                 result.putString("routesWithTurnDistanceTime", segments.count {
                     it.containsAll(listOf(0x45, 0x47, 0x49))
                 }.toString())
+            } else if (gray416) {
+                scriptedGrayRoad()
             } else if (fix415) {
                 scriptedArrival(result)
                 scriptedRerouting(result)
@@ -128,6 +135,56 @@ class NavigationInstrumentation : Instrumentation() {
 
     private fun leftTurn() = event("Maneuver",
         """"sign":"turn_left","distance":640,"metric":"м","nextRoad":"Абая"""")
+
+    private fun scriptedGrayRoad() = onMain {
+        fun sign(meters: Int, recommended: String, vararg allowed: String): String {
+            val directions = allowed.joinToString { "\"$it\"" }
+            return """{"dist":$meters,"distToManeuver":${640 - meters},"recommended":["$recommended"],"allowed":[$directions]}"""
+        }
+        fun lanes(items: String) = event("Lanes", """"items":[$items]""")
+        fun checkSign(label: String, items: String, icon: List<Int>, meters: Int = 640, same: String = items) {
+            val before = frames.size
+            lanes(items)
+            val actual = frames.drop(before).filter { isVisual(it) }.map { it.subList(5, 12) }
+            val expected = icon + listOf(meters shr 8, meters and 255, 0)
+            expect("$label got $actual", actual == listOf(expected))
+            val repeat = frames.size
+            lanes(same)
+            expect("$label repeated visual", frames.drop(repeat).none { isVisual(it) })
+        }
+
+        route("off")
+        route("active")
+        leftTurn()
+        event("Eta.DistanceLeft", """"value":8.7,"metric":"км"""")
+        event("Eta.ArrivalTime", """"hour":18,"minute":35""")
+        val narrow = sign(640, "left", "left", "uturn_left", "straight")
+        val full = sign(640, "left", "left", "straight", "right")
+        val earlier = sign(501, "straight", "uturn_left", "left", "straight", "right")
+        val left = listOf(0x0d, 8, 1, 0x24)
+        val all = listOf(0x0d, 8, 0x11, 0x24)
+        checkSign("two signs 139 m apart at route start", "$earlier,$narrow", left)
+        lanes("")
+        checkSign("left + U-turn + straight", narrow, left)
+        checkSign("full crossing", full, all)
+        checkSign("remove right at same distance", narrow, left)
+        checkSign("restore right", full, all)
+        checkSign("closest to maneuver in either order", "$earlier,$narrow", left, same = "$narrow,$earlier")
+        val right = sign(640, "right", "straight", "right")
+        checkSign("incompatible sign removes stale gray", right, listOf(0x0d, 0, 0, 0x24))
+        lanes("")
+        turn(640)
+        checkSign("real right turn", right, listOf(0x0d, 0, 0x11, 0x0c))
+        lanes("")
+
+        // A slight turn needs its own glyph. A gray overlay would replace it with a straight arrow.
+        checkSign("slight right", sign(90, "right_slight", "straight", "right_slight"), listOf(0x13, 0, 0, 0), 90)
+        checkSign("slight left", sign(90, "left_slight", "straight", "left_slight"), listOf(0x14, 0, 0, 0), 90)
+        checkSign("straight", sign(90, "straight", "straight", "left"), listOf(0x0d, 8, 1, 0), 90)
+        checkSign("right", sign(90, "right", "straight", "right"), listOf(0x0d, 0, 0x11, 0x0c), 90)
+        checkSign("restore main turn", "", listOf(0x0d, 0, 0, 0x0c))
+        route("off")
+    }
 
     private fun switchEta(mode: Int, hour: Int, minute: Int) {
         val start = writes.size

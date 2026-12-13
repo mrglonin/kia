@@ -127,6 +127,9 @@ internal class NavigationClusterTxController(
             NavigationClusterTxController.updatedMainManeuverKey(lastMainManeuverKey, key, true)
     }
 
+    // The main turn may be cached behind an intermediate hint. Compare only the written visual.
+    fun displaysGrayRoad(id: String): Boolean = lastManeuverKey?.grayRoad == id
+
     fun lastMainManeuverKey(): NavigationTxKey? {
         return lastMainManeuverKey
     }

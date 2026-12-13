@@ -24,6 +24,30 @@ class YnkDecoderTest {
         assertEquals(DirectRoadHint(straight = true, left = false, right = true, meters = 150), road.road)
     }
 
+    @Test fun turnUsesItsOwnSignEvenWithAnotherCrossing139MetersEarlier() {
+        val earlier = """{"dist":502,"distToManeuver":139,"forManeuver":"turn_left",
+            "allowed":["uturn_left","left","straight","right"],"recommended":["straight"]}"""
+        val atTurn = """{"dist":641,"distToManeuver":0,"forManeuver":"turn_left",
+            "allowed":["uturn_left","left","straight"],"recommended":["left"]}"""
+        for (items in listOf("$earlier,$atTurn", "$atTurn,$earlier")) {
+            val update = YnkDecoder.read("""{"event":"Lanes","items":[$items]}""")!!
+            assertEquals(DirectRoadHint(true, true, false, 641), update.road)
+            assertEquals("context_ra_forward", update.ynk?.laneSign?.maneuver)
+            assertEquals(502, update.ynk?.laneSign?.meters)
+        }
+        assertNull(YnkDecoder.read("""{"event":"Lanes","items":[$earlier]}""")!!.road)
+    }
+
+    @Test fun closestSignWinsEvenWithAnOffsetAndNeverFallsBackToUnrelatedLanes() {
+        val earlier = """{"dist":370,"distToManeuver":130,"allowed":["left","straight","right"]}"""
+        val turn = """{"dist":475,"distToManeuver":25,"allowed":["straight","right"],
+            "forManeuver":"turn_right","recommended":["right"]}"""
+        fun decode(sign: String) = YnkDecoder.read("""{"event":"Lanes","items":[$earlier,$sign]}""")!!.road
+        assertEquals(DirectRoadHint(true, false, true, 500), decode(turn))
+        assertNull(decode(turn.replace("""["right"]""", """["straight"]""")))
+        assertNull(decode("""{"dist":500,"distToManeuver":0,"allowed":["uturn_left"]}"""))
+    }
+
     @Test fun lanesOfAnotherJunctionOrAnEmptyListClearTheRoad() {
         for (items in listOf("[]", """[{"dist":50,"distToManeuver":900,"allowed":["left"]}]""",
             """[{"dist":50,"distToManeuver":10,"allowed":["uturn_left"]}]""")) {
