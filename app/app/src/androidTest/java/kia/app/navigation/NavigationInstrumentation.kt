@@ -17,10 +17,13 @@ import kia.app.navigation.capture.YnkHookState
 import kia.app.navigation.domain.NavigationFeature
 import kia.app.navigation.domain.NavigationOutputMode
 import kia.app.protocol.adapter.AdapterGateway
+import kia.app.protocol.adapter.AdapterProtocol
 
 /** Disposable emulator only. Run the real receiver, navigation state, encoder and USB writer. */
 class NavigationInstrumentation : Instrumentation() {
     private val frames = CopyOnWriteArrayList<List<Int>>()
+    private val loadingFrame = requireNotNull(AdapterProtocol.navText("Загрузка маршрута")).map { it.toInt() and 255 }
+    private val loadingTimes = CopyOnWriteArrayList<Long>()
     private val errors = mutableListOf<String>()
     private var checks = 0
     private var liveSeconds = 0
@@ -53,7 +56,7 @@ class NavigationInstrumentation : Instrumentation() {
                     else AppSettings.NAV_ETA_TIME_REMAINING)
                 AppSettings.setNavMicroManeuvers(app, true)
                 AppSettings.setNavMicroMaxDistanceMeters(app, 150)
-                attachPort(91)
+                attachPort(if (liveSeconds > 0) 91L else 90L)
             }
             if (liveSeconds > 0) {
                 // No injected events in this mode. Only Android broadcasts from the running Navigator.
@@ -61,21 +64,34 @@ class NavigationInstrumentation : Instrumentation() {
                 SystemClock.sleep(liveSeconds * 1000L)
                 result.putString("received", names.associateWith { YnkHookState.count(it) }.toString())
                 for (name in names) expect(name, YnkHookState.count(name) > 0)
-                for (cmd in listOf(0x45, 0x47, 0x48, 0x49)) {
+                for (cmd in listOf(0x47, 0x48, 0x49)) {
                     expect("USB " + cmd.toString(16), frames.any { it[4] == cmd })
                 }
                 val packets = frames.toList()
+                expect("USB 45 real maneuver", packets.any { isTurn(it) })
+                val beforeTurn = packets.takeWhile { !isTurn(it) }
+                var selecting = false
+                var interruptions = 0
+                for (packet in beforeTurn) {
+                    if (isCalculation(packet)) selecting = true
+                    if (packet[4] == 0x48 && packet[5] == 0) selecting = false
+                    if (selecting && packet[4] == 0x45 && packet[5] == 8) interruptions++
+                }
+                result.putString("compassDuringPreview", interruptions.toString())
+                result.putString("calculationBeforeFirstTurn", beforeTurn.count { isCalculation(it) }.toString())
+                result.putString("loadingBeforeFirstTurn", beforeTurn.count { it == loadingFrame }.toString())
                 result.putString("time", packets.filter { it[4] == 0x49 }.map { it.subList(5, 7) }.distinct().toString())
                 result.putString("compass", packets.count { it[4] == 0x45 && it[5] == 8 }.toString())
                 val segments = mutableListOf<MutableSet<Int>>(mutableSetOf())
                 for (frame in packets) {
                     if (frame[4] == 0x48 && frame[5] == 0) segments.add(mutableSetOf())
-                    else if (frame[4] != 0x45 || frame[5] != 8) segments.last().add(frame[4])
+                    else if (frame[4] != 0x45 || isTurn(frame)) segments.last().add(frame[4])
                 }
                 result.putString("routesWithTurnDistanceTime", segments.count {
                     it.containsAll(listOf(0x45, 0x47, 0x49))
                 }.toString())
             } else {
+                scriptedSelection(result)
                 scriptedRoute()
             }
             verifyWire()
@@ -86,6 +102,97 @@ class NavigationInstrumentation : Instrumentation() {
         result.putString("frames", frames.groupingBy { it[4].toString(16) }.eachCount().toString())
         result.putString("errors", errors.joinToString(" | ").ifEmpty { "none" })
         finish(if (errors.isEmpty()) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
+    }
+
+    private fun scriptedSelection(result: Bundle) {
+        val first = frames.size
+        var repeatStart = 0
+        onMain {
+            route("ready")
+            expect("READY first sends ON, calculation and loading", showsLoading(first))
+            repeatStart = frames.size
+        }
+        // Leave the main looper free for the real 400 ms callback.
+        SystemClock.sleep(800)
+        var cancelled = 0
+        onMain {
+            expect("READY repeats ON, calculation and loading", showsLoading(repeatStart))
+            val repeatMs = loadingTimes.getOrNull(1)?.let { it - loadingTimes.first() }
+            result.putString("loadingRepeatMs", repeatMs.toString())
+            expect("first loading repeat around 400 ms", repeatMs != null && repeatMs in 300L..800L)
+            expect("no turn while selecting READY", frames.drop(first).filter { isVisual(it) }.all { isCalculation(it) })
+            val off = frames.size
+            route("off")
+            expect("cancel selection sends OFF", frames.drop(off).any { it[4] == 0x48 && it[5] == 0 })
+            cancelled = frames.size
+        }
+        SystemClock.sleep(1300)
+        var guidance = 0
+        onMain {
+            expect("cancel stops loading", frames.drop(cancelled).none {
+                it == loadingFrame || isVisual(it) || it[4] == 0x48 && it[5] == 1
+            })
+            route("loading")
+            val error = frames.size
+            route("error")
+            expect("request error ends calculation", frames.drop(error).any { it[4] == 0x48 && it[5] == 0 })
+            val loading = frames.size
+            route("loading")
+            expect("LOADING opens selection", showsLoading(loading))
+            val built = frames.size
+            route("ready")
+            expect("READY refreshes calculation", showsLoading(built))
+            val stale = frames.size
+            turn(310)
+            event("Eta.TimeLeft", """"minute":10""")
+            event("Eta.DistanceLeft", """"value":2100,"metric":"м"""")
+            route("ready")
+            expect("no stale guide or duplicate on READY", frames.drop(stale).none {
+                isVisual(it) || it[4] in setOf(0x47, 0x49) || it == loadingFrame
+            })
+            expect("READY keeps selection on", frames.drop(loading).lastOrNull { it[4] == 0x48 }?.get(5) == 1)
+            // Simulate a sleeping head unit resuming after the 180 s limit.
+            nav.javaClass.getDeclaredField("ynkPreviewUntil").apply { isAccessible = true }.setLong(nav, 0L)
+            val expired = frames.size
+            route("ready")
+            route("ready")
+            expect("expired READY closes once", frames.drop(expired).filter { it[4] == 0x48 }.map { it[5] } == listOf(0))
+            route("off")
+            route("loading")
+            route("ready")
+            val reconnect = frames.size
+            attachPort(91)
+            route("ready")
+            expect("same READY restores ON, calculation and loading on new USB", showsLoading(reconnect))
+            expect("no placeholder turn before ACTIVE", frames.drop(loading).filter { isVisual(it) }.all { isCalculation(it) })
+            route("active")
+            event("Eta.DistanceLeft", """"value":8.7,"metric":"км"""")
+            guidance = frames.size
+            // The adapter rounds meters to tens, independently of the progress nibble.
+            val progress = listOf(250 to 250, 200 to 200, 125 to 130, 50 to 50).map { (meters, displayed) ->
+                val start = frames.size
+                turn(meters)
+                val frame = frames.drop(start).lastOrNull { isTurn(it) }
+                expect("turn at $meters m", frame != null && frame[11] == 0 && turnMeters(frame) == displayed)
+                frame?.get(12)?.ushr(4)
+            }
+            result.putString("turnProgress", progress.toString())
+            expect("turn bar counts down independently of ETA", progress == listOf(9, 7, 5, 0))
+            expect("8.7 km to finish", frames.drop(reconnect).lastOrNull { it[4] == 0x47 }
+                ?.subList(6, 10) == listOf(0, 8, 7, 1))
+        }
+        SystemClock.sleep(1800)
+        onMain {
+            expect("loading stays off during guidance", frames.drop(guidance).none { it == loadingFrame || isCalculation(it) })
+            route("off")
+        }
+    }
+
+    private fun showsLoading(start: Int): Boolean {
+        val packets = frames.drop(start)
+        val text = packets.indexOf(loadingFrame)
+        return text >= 2 && packets[text - 2][4] == 0x48 && packets[text - 2][5] == 1 &&
+            isCalculation(packets[text - 1])
     }
 
     private fun scriptedRoute() {
@@ -143,7 +250,7 @@ class NavigationInstrumentation : Instrumentation() {
             turn()
             expect("old ETA discarded", frames.drop(stop).none { it[4] == 0x49 && it[5] == 19 && it[6] == 57 })
             event("Eta.ArrivalTime", """"hour":18,"minute":30""")
-            expect("second route", frames.drop(stop).any { it[4] == 0x45 })
+            expect("second route", frames.drop(stop).any { isTurn(it) })
             expect("second ETA", frames.drop(stop).any { it[4] == 0x49 && it[5] == 18 && it[6] == 30 })
             val lost = frames.size
             refuseTurn = true
@@ -154,7 +261,7 @@ class NavigationInstrumentation : Instrumentation() {
             attachPort(92)
             route("active")
             turn(240)
-            expect("fresh turn after USB reconnect", frames.drop(retry).any { it[4] == 0x45 } && lastTurnMeters() == 240)
+            expect("fresh turn after USB reconnect", frames.drop(retry).any { isTurn(it) } && lastTurnMeters() == 240)
             expect("no ETA from old port", frames.drop(retry).none { it[4] == 0x49 })
             route("error")
             val failed = frames.size
@@ -168,14 +275,19 @@ class NavigationInstrumentation : Instrumentation() {
         }
     }
 
-    private fun lastTurnMeters(): Int? =
-        frames.lastOrNull { it[4] == 0x45 }?.let { (it[9] shl 8) + it[10] }
+    // Compass (08) and finish direction (02) are not turn instructions.
+    private fun isVisual(frame: List<Int>) = frame[4] == 0x45 && frame[5] != 8
+    private fun isCalculation(frame: List<Int>) = frame.size == 14 && frame[4] == 0x45 &&
+        frame[5] == 9 && (6..12).all { frame[it] == 0 }
+    private fun isTurn(frame: List<Int>) = isVisual(frame) && frame[5] != 2 && !isCalculation(frame)
+    private fun turnMeters(frame: List<Int>) = (frame[9] shl 8) + frame[10]
+    private fun lastTurnMeters() = frames.lastOrNull { isTurn(it) }?.let { turnMeters(it) }
 
     private fun verifyWire() {
         // CompassMonitor sends 0x45/0x08 outside guidance. It is independent of navigation ON.
         val packets = frames.toList()
-        val turns = packets.indices.filter { packets[it][4] == 0x45 && packets[it][5] != 8 }
-        expect("ON precedes each turn", turns.isNotEmpty() && turns.all {
+        val visuals = packets.indices.filter { isVisual(packets[it]) }
+        expect("ON precedes each navigation visual", visuals.isNotEmpty() && visuals.all {
             it > 0 && packets[it - 1][4] == 0x48 && packets[it - 1][5] == 1
         })
         expect("headers, lengths and checksums", frames.isNotEmpty() && frames.all {
@@ -215,6 +327,7 @@ class NavigationInstrumentation : Instrumentation() {
                         refuseTurn = false
                         throw IOException("test USB disconnected")
                     }
+                    if (frame == loadingFrame) loadingTimes.add(SystemClock.uptimeMillis())
                     if (frame[4] in 0x44..0x4a) frames.add(frame)
                     null
                 }

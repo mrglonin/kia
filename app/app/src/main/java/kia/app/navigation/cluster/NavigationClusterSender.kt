@@ -166,6 +166,16 @@ class NavigationClusterSender(context: Context) {
         return outcome
     }
 
+    /** Use the same ON → visual ordering as turns, without caching a synthetic maneuver. */
+    internal fun sendRouteCalculation(session: DirectRouteSession): AdapterTxOutcome {
+        // A fresh preview can draw on a rebound port. Keep cached turns and arrows locked.
+        if (!session.ynkProfile || session !== directSession) return AdapterTxOutcome.BLOCKED
+        val frame = AdapterProtocol.routeCalculation()
+        val outcome = visuals.sendManeuver(AdapterCommand.loud("nav route calculation", frame))
+        recordTx("route calculation bytes=" + AdapterProtocol.hex(frame), outcome)
+        return outcome
+    }
+
     fun sendCompassStep(uiStep: Int): AdapterTxOutcome? {
         val frame = AdapterProtocol.compassStep(uiStep)
         val outcome: AdapterTxOutcome? =

@@ -37,6 +37,26 @@ class DirectSupportTraceTest {
         assertEquals(7, emitted.size)
     }
 
+    @Test fun previewKeepsFirstWriteAndRetryButNoOtherProfileOrPreviousRoute() {
+        var tick = 0L
+        val trace = DirectStartupTrace({ tick }, {})
+        val session = DirectRouteSession(7, ynkProfile = true)
+        trace.calculation(session, ready = false, written = false)
+        tick = 400L
+        trace.calculation(session, ready = false, written = true)
+        tick = 900L
+        repeat(20) { trace.calculation(session, ready = true, written = true) }
+        trace.calculation(DirectRouteSession(8, ynkProfile = false), ready = true, written = false)
+        assertEquals(listOf(
+            "nav ynk last_cycle=observed",
+            "nav ynk last_cycle preview=loading calculation=blocked age_ms=900",
+            "nav ynk last_cycle preview=loading calculation=written age_ms=500",
+            "nav ynk last_cycle preview=ready calculation=written age_ms=0",
+        ), trace.snapshot())
+        trace.calculation(DirectRouteSession(9, ynkProfile = true), ready = true, written = true)
+        assertFalse(trace.snapshot().any { "preview=loading" in it })
+    }
+
     @Test fun eachTraceLineKeepsTheProfileThatProducedItAfterASwitch() {
         val emitted = mutableListOf<String>()
         val trace = DirectStartupTrace({ 100L }, { emitted.add(it) })

@@ -470,6 +470,11 @@ object AdapterProtocol {
         return AdapterProtocol.checksum(frame)
     }
 
+    /** Расчёт маршрута на приборке. В отличие от компаса (08) и стрелки к финишу (02)
+     * у 09 нет направления, дистанции и шкалы. Одинаков в обычном режиме и TBT. */
+    @JvmStatic
+    fun routeCalculation(): ByteArray? = maneuverExact(0x09, 0, 0, 0, 0f, false, 0)
+
     @JvmStatic
     fun compassStep(uiStep: Int): ByteArray? {
         val sent = (48 - nearestDirectionStep(uiStep)) % 48

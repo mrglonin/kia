@@ -37,6 +37,15 @@ internal open class DirectStartupTrace(private val now: () -> Long, private val 
         if (token == "route_off" && !active) ended = true
     }
 
+    // Preserve the result even when later turns have displaced the first USB writes.
+    @Synchronized fun calculation(session: DirectRouteSession, ready: Boolean, written: Boolean) {
+        if (!session.ynkProfile) return
+        beginCycle(session, reopen = true)
+        val phase = if (ready) "ready" else "loading"
+        val result = if (written) "written" else "blocked"
+        mark("preview=$phase calculation=$result")
+    }
+
     enum class RoadUpdate { RECEIVED, CLEARED, MATCHED, WRITTEN }
     // Only stages are recorded, never the directions, street name or position.
     private var lastSpeedLimit: Mark? = null

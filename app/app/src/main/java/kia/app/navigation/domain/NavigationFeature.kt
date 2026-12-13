@@ -24,6 +24,7 @@ import kia.app.navigation.capture.NavigationSourceArbitrator
 import kia.app.navigation.capture.NavigationSourcePolicy
 import kia.app.navigation.capture.TeyesIngressPolicy
 import kia.app.navigation.capture.YandexCoreBridgeContract
+import kia.app.navigation.capture.YnkRouteState
 import kia.app.navigation.cluster.NavigationClusterSender
 import kia.app.protocol.adapter.AdapterGateway
 import kia.app.protocol.adapter.AdapterTxOutcome
@@ -872,16 +873,24 @@ class NavigationFeature private constructor(context: Context) {
     /** Приборка могла пропустить единственный кадр с текстом, поэтому статус маршрута повторяем. */
     private val ynkStatusRepeat = Runnable { synchronized(this@NavigationFeature) { repeatYnkStatus() } }
     private var ynkRerouting = false
-    private var ynkRouteState: kia.app.navigation.capture.YnkRouteState? = null
+    private var ynkRouteState: YnkRouteState? = null
+    private var ynkPreviewSession: DirectRouteSession? = null
+    private var ynkPreviewUntil = 0L
     private var ynkFinishName: String? = null
     private val ynkRouteTimeout = Runnable {
         synchronized(this@NavigationFeature) {
             when (ynkRouteState) {
                 // Маршрут построен, но ведение не начали: не держим «Загрузка маршрута» на приборке.
-                kia.app.navigation.capture.YnkRouteState.READY,
-                kia.app.navigation.capture.YnkRouteState.LOADING ->
-                    if (state.active && state.loading() && state.source == DIRECT_SOURCE) setActive(false, DIRECT_SOURCE)
-                kia.app.navigation.capture.YnkRouteState.REROUTING -> endYnkRerouting()
+                YnkRouteState.READY,
+                YnkRouteState.LOADING ->
+                    if (ynkPreviewActive()) {
+                        val session = AdapterGateway.get(app).directRouteSession()
+                        if (session?.ynkProfile == true) {
+                            handleDirect(DirectNavigationMessage(DirectNavigationMessage.Kind.ROUTE_ACTIVE,
+                                "", 0.0, "", 0, false), session)
+                        } else setActive(false, DIRECT_SOURCE)
+                    }
+                YnkRouteState.REROUTING -> endYnkRerouting()
                 else -> Unit
             }
         }
@@ -993,33 +1002,55 @@ class NavigationFeature private constructor(context: Context) {
     private fun mainPreviewSource(): Boolean =
         if (state.source == DIRECT_SOURCE) AppSettings.ynkProfile(app) else isYandexSource(state.source)
 
-    private fun applyYnkRouteState(next: kia.app.navigation.capture.YnkRouteState, session: DirectRouteSession) {
+    private fun applyYnkRouteState(next: YnkRouteState, session: DirectRouteSession) {
         val previous = ynkRouteState
         val changed = previous != next
         ynkRouteState = next
         fun route(active: Boolean) = handleDirect(
             DirectNavigationMessage(DirectNavigationMessage.Kind.ROUTE_ACTIVE, "", 0.0, "", 0, active), session)
         if (changed) {
+            ynkPreviewSession = null
             handler.removeCallbacks(ynkRouteTimeout)
+            handler.removeCallbacks(ynkStatusRepeat)
             AppLog.line(app, "YNK route state: $previous -> $next")
         }
         when (next) {
-            kia.app.navigation.capture.YnkRouteState.LOADING,
-            kia.app.navigation.capture.YnkRouteState.READY -> {
-                // Повтор состояния значит, что YNK жив: показ загрузки не должен погаснуть по таймеру тишины.
-                if (state.active && state.loading() && state.source == DIRECT_SOURCE) touchYandexWatchdog(DIRECT_SOURCE)
-                if (!changed) return
-                // READY — выбор маршрута: «Поехали» ещё не нажато, показываем загрузку, пока он открыт.
-                if (next == kia.app.navigation.capture.YnkRouteState.LOADING && !state.active) {
-                    ynkFinishName = null
-                    route(true)
-                    startYnkStatusRepeat()
+            YnkRouteState.LOADING,
+            YnkRouteState.READY -> {
+                // READY может прийти первым, если USB подключили уже на экране «Поехали».
+                // Повтор через 15 с подтверждает источник, но не продлевает время выбора.
+                val now = SystemClock.elapsedRealtime()
+                if (changed) ynkPreviewUntil = now +
+                    (if (next == YnkRouteState.READY) YNK_READY_HOLD_MS else YNK_LOADING_HOLD_MS)
+                if (now >= ynkPreviewUntil) {
+                    if (ynkPreviewActive()) ynkRouteTimeout.run()
+                    return
                 }
-                handler.postDelayed(ynkRouteTimeout,
-                    if (next == kia.app.navigation.capture.YnkRouteState.READY) YNK_READY_HOLD_MS else YNK_LOADING_HOLD_MS)
+                if (state.active && state.loading() && state.source == DIRECT_SOURCE) touchYandexWatchdog(DIRECT_SOURCE)
+                if (ynkPreviewSession === session) return
+                discardRevokedDirect()
+                if (session !== AdapterGateway.get(app).directRouteSession()) return
+                if (state.active && (!state.loading() || state.source != DIRECT_SOURCE)) return
+                // A USB watchdog may still be waiting for confirmation of the adapter.
+                // Keep the original deadline even while the old port cannot be written.
+                ynkPreviewSession = session.takeIf { sender.directSession == null || sender.directSession === it }
+                if (!state.active) {
+                    ynkFinishName = null
+                    pendingDirectMetrics.clear()
+                    route(true)
+                } else {
+                    sendYnkPreview()
+                }
+                if (!ynkPreviewActive()) {
+                    ynkPreviewSession = null
+                    return
+                }
+                if (ynkPreviewSession != null) startYnkStatusRepeat()
+                handler.removeCallbacks(ynkRouteTimeout)
+                handler.postDelayed(ynkRouteTimeout, (ynkPreviewUntil - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
             }
-            kia.app.navigation.capture.YnkRouteState.ACTIVE -> {
-                if (state.finishReached && previous != kia.app.navigation.capture.YnkRouteState.ACTIVE) {
+            YnkRouteState.ACTIVE -> {
+                if (state.finishReached && previous != YnkRouteState.ACTIVE) {
                     // Новый маршрут, начатый до того, как погас флаг прежнего финиша.
                     cancelFinishHold()
                     finishHoldUntil = 0L
@@ -1028,7 +1059,7 @@ class NavigationFeature private constructor(context: Context) {
                 if (ynkRerouting) endYnkRerouting()
                 if (!state.finishReached) route(true)
             }
-            kia.app.navigation.capture.YnkRouteState.REROUTING -> {
+            YnkRouteState.REROUTING -> {
                 if (!state.active || state.finishReached || ynkRerouting) return
                 ynkRerouting = true
                 ynkLanes.clear()
@@ -1038,20 +1069,37 @@ class NavigationFeature private constructor(context: Context) {
                 handler.postDelayed(ynkRouteTimeout, YNK_REROUTING_MAX_MS)
                 startYnkStatusRepeat()
             }
-            kia.app.navigation.capture.YnkRouteState.FINISHED -> {
+            YnkRouteState.FINISHED -> {
                 ynkRerouting = false
                 if (changed && state.active && !state.finishReached && state.source == DIRECT_SOURCE) {
                     markFinishReached(DIRECT_SOURCE)
                     finishRecoverySuppressUntil = System.currentTimeMillis() + FINISH_HOLD_MS
                 }
             }
-            kia.app.navigation.capture.YnkRouteState.OFF,
-            kia.app.navigation.capture.YnkRouteState.ERROR -> {
+            YnkRouteState.OFF,
+            YnkRouteState.ERROR -> {
                 ynkRerouting = false
                 ynkFinishName = null
                 if (state.active || changed) route(false)
             }
         }
+    }
+
+    private fun ynkPreviewActive(): Boolean =
+        (ynkRouteState == YnkRouteState.LOADING ||
+            ynkRouteState == YnkRouteState.READY) &&
+            state.source == DIRECT_SOURCE && sender.directSession?.ynkProfile == true && state.loading()
+
+    private fun sendYnkPreview() {
+        val session = ynkPreviewSession ?: return
+        if (!ynkPreviewActive() || session !== AdapterGateway.get(app).directRouteSession()) return
+        // 4A меняет только строку. Чтобы убрать картинку компаса 45/08, нужен сам экран расчёта 45/09.
+        val written = sender.sendRouteCalculation(session) == AdapterTxOutcome.WRITTEN
+        DirectSupportTrace.calculation(session, ynkRouteState == YnkRouteState.READY, written)
+        if (!written) return
+        clusterTx.markCustomManeuverVisual("route_loading", "route_loading / calculation", false)
+        lastSentNavigationText = ""
+        sendNavigationText("Загрузка маршрута")
     }
 
     private fun startYnkStatusRepeat() {
@@ -1062,11 +1110,16 @@ class NavigationFeature private constructor(context: Context) {
 
     private fun repeatYnkStatus() {
         if (!state.active || state.finishReached || state.source != DIRECT_SOURCE || !AppSettings.ynkProfile(app)) return
-        val loading = state.loading() && (ynkRouteState == kia.app.navigation.capture.YnkRouteState.LOADING ||
-            ynkRouteState == kia.app.navigation.capture.YnkRouteState.READY)
-        if (!loading && !ynkRerouting) return
-        lastSentNavigationText = ""
-        sendNavigationText(if (loading) "Загрузка маршрута" else "Перестроение маршрута")
+        if (ynkPreviewActive()) {
+            if (SystemClock.elapsedRealtime() >= ynkPreviewUntil) {
+                ynkRouteTimeout.run()
+                return
+            }
+            sendYnkPreview()
+        } else if (ynkRerouting) {
+            lastSentNavigationText = ""
+            sendNavigationText("Перестроение маршрута")
+        } else return
         handler.postDelayed(ynkStatusRepeat, ynkStatusRepeatDelay(++ynkStatusRepeats))
     }
 
@@ -1311,6 +1364,11 @@ class NavigationFeature private constructor(context: Context) {
                 }
                 lastSentEtaKey = ""
                 lastSentEtaTimeKey = ""
+                if (ynkPreviewActive()) {
+                    // Wait for a fresh LOADING/READY from the new port before any visual.
+                    DirectSupportTrace.reconnected()
+                    return false
+                }
                 resendKnownRouteData()
                 resetNavigationTextCache()
                 val text = textForMode(AppSettings.navTextMode(app))
@@ -2325,7 +2383,9 @@ class NavigationFeature private constructor(context: Context) {
                 )
         }
         publishNavigationState()
-        sender.sendActive(active)
+        // The preview writer sends ON immediately before 45/09.
+        val startingPreview = active && !wasActive && ynkPreviewActive()
+        if (!startingPreview) sender.sendActive(active)
         if (!active && reassertRoadSpeedLimit) {
             AppLog.navigation(
                 app,
@@ -2343,7 +2403,7 @@ class NavigationFeature private constructor(context: Context) {
             )
         }
         if (active && !wasActive) {
-            sendRouteLoadingVisual()
+            if (startingPreview) sendYnkPreview() else sendRouteLoadingVisual()
             scheduleRouteLoadingFallback()
         }
         AppLog.line(app, "Navigation: " + (if (active) state.summary() else "off"))
@@ -9331,6 +9391,7 @@ class NavigationFeature private constructor(context: Context) {
             handler.removeCallbacks(ynkRouteTimeout)
             ynkRerouting = false
             ynkRouteState = null
+            ynkPreviewSession = null
             ynkFinishName = null
             kia.app.navigation.capture.YnkHookState.clear()
         }
@@ -9356,6 +9417,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun sendConfiguredText() {
+        if (ynkPreviewActive()) return
         if (!state.active) {
             return
         }
@@ -10431,7 +10493,7 @@ class NavigationFeature private constructor(context: Context) {
         else Math.max(NavigationFeature.NO_MORE_MANEUVER_FINISH_DIRECTION_METERS, finishCompassMeters())
 
     private fun finishDirectionShouldOverride(): Boolean {
-        return finishDirectionAvailable() &&
+        return !ynkPreviewActive() && finishDirectionAvailable() &&
             state.active &&
             !state.finishReached &&
             (NavigationModeSettings.isFinishDirection(app) ||

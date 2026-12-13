@@ -19,6 +19,10 @@ class NavigationWireFramesTest {
         frame("BB 41 A1 0B 47 00 00 FA 00 00 E9", AdapterProtocol.etaDistance(250f, false))
     }
 
+    @Test fun routeCalculationReplacesCompassWithoutHeadingDistanceOrProgress() {
+        frame("BB 41 A1 0E 45 09 00 00 00 00 00 00 00 F9", AdapterProtocol.routeCalculation())
+    }
+
     @Test fun rightTurnDiffersBetweenNormalGrayAndTbt() {
         val id = "context_ra_turn_right"
         val gray = "context_ra_gray_straight_right"
