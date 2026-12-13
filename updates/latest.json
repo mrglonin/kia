@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.60-sunroof",
-    "version_code": 414,
-    "asset_name": "Kia_CANBUS_414.apk",
-    "release_notes": "YNK — исправлен показ «Загрузка маршрута» на приборке до нажатия «Поехали». Экран расчёта появляется и при подключении во время выбора. Исправления 413 сохранены. YNK 1.2.15 обновлять не нужно.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.60-414/Kia_CANBUS_414.apk",
-    "sha256": "010f46f5f51df8b036eedeae005903f736518cf19a2907fabb17f7d0ca91b058",
-    "size": 9092273
+    "version_name": "23.61-sunroof",
+    "version_code": 415,
+    "asset_name": "Kia_CANBUS_415.apk",
+    "release_notes": "YNK — экран расчёта с надписью «Перестроение маршрута» минимум на секунду. Kia ждёт точное прибытие от YNK и повторяет время вместе с расстоянием даже после смены поворота. YNK 1.2.15 и прошивку адаптера обновлять не нужно.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.61-415/Kia_CANBUS_415.apk",
+    "sha256": "b79414829c9aa4d7f56c5e0e4a49f1bbc804980eaf56fd733ce1d7dbe4684fd9",
+    "size": 9096369
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
