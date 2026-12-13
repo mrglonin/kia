@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.64-sunroof",
-    "version_code": 418,
-    "asset_name": "Kia_CANBUS_418.apk",
-    "release_notes": "Установите Kia 418 и YNK 1.2.16. В «YNK настройки → Офлайн-карты перекрёстков» выберите Казахстан или округа России. Скачивание по желанию, Атырау уже в Kia. Подробный участок дороги теперь обновляется в пути, в том числе после позднего подключения Kia.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.64-418/Kia_CANBUS_418.apk",
-    "sha256": "b30f9a4187c92abe94362d37e542dbb836440919e0ce3f2959d8d4b51f991341",
-    "size": 9256186
+    "version_name": "23.65-sunroof",
+    "version_code": 419,
+    "asset_name": "Kia_CANBUS_419.apk",
+    "release_notes": "Kia 419 с YNK 1.2.16. Подсказка прямо сохраняется до связанного светофора, даже если знак полос исчез раньше. Под стрелкой поворота добавлена серая линия. Остальные ветки показываются по данным полос и карты. Установленные карты сохраняются.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.65-419/Kia_CANBUS_419.apk",
+    "sha256": "d0c8d7274fc3675f72bb3f9583a45ed4ec4791d672adc9be9ea248d1ed3270d2",
+    "size": 9264378
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
