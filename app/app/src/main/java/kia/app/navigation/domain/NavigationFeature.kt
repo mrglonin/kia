@@ -24,6 +24,7 @@ import kia.app.navigation.capture.NavigationSourceArbitrator
 import kia.app.navigation.capture.NavigationSourcePolicy
 import kia.app.navigation.capture.TeyesIngressPolicy
 import kia.app.navigation.capture.YandexCoreBridgeContract
+import kia.app.navigation.capture.YnkHookState
 import kia.app.navigation.capture.YnkRouteState
 import kia.app.navigation.cluster.NavigationClusterSender
 import kia.app.protocol.adapter.AdapterGateway
@@ -115,10 +116,11 @@ class NavigationFeature private constructor(context: Context) {
         ManeuverProgressRolloverMarker(NavigationFeature.MANEUVER_PROGRESS_MARKER_TTL_MS)
     private var lastSentEtaKey: String = ""
     private var lastSentEtaTimeKey: String = ""
-    // Повторяем только время. Приборка может пропустить первый кадр, идущий сразу за расстоянием.
+    // Reassert YNK distance and time in display order even if the next turn has changed.
     private val etaRepeat = Runnable {
         synchronized(this@NavigationFeature) {
-            if (state.active && !state.finishReached && state.source == DIRECT_SOURCE) {
+            if (state.active && !state.finishReached && state.source == DIRECT_SOURCE &&
+                (!ynkGuidance() || sender.directSession === AdapterGateway.get(app).directRouteSession())) {
                 sendEtaTimeIfChanged(repeat = true)
             }
         }
@@ -872,7 +874,9 @@ class NavigationFeature private constructor(context: Context) {
     private var ynkStatusRepeats = 0
     /** Приборка могла пропустить единственный кадр с текстом, поэтому статус маршрута повторяем. */
     private val ynkStatusRepeat = Runnable { synchronized(this@NavigationFeature) { repeatYnkStatus() } }
-    private var ynkRerouting = false
+    private var ynkRerouteSession: DirectRouteSession? = null
+    private var ynkRerouteUntil = 0L
+    private val ynkRerouteRelease = Runnable { synchronized(this@NavigationFeature) { releaseYnkReroute() } }
     private var ynkRouteState: YnkRouteState? = null
     private var ynkPreviewSession: DirectRouteSession? = null
     private var ynkPreviewUntil = 0L
@@ -1011,7 +1015,11 @@ class NavigationFeature private constructor(context: Context) {
         if (changed) {
             ynkPreviewSession = null
             handler.removeCallbacks(ynkRouteTimeout)
-            handler.removeCallbacks(ynkStatusRepeat)
+            // ACTIVE can precede the second calculation frame. Keep this repeat until release.
+            if (next != YnkRouteState.ACTIVE || ynkRerouteSession == null) {
+                cancelYnkReroute()
+                handler.removeCallbacks(ynkStatusRepeat)
+            }
             AppLog.line(app, "YNK route state: $previous -> $next")
         }
         when (next) {
@@ -1056,21 +1064,30 @@ class NavigationFeature private constructor(context: Context) {
                     finishHoldUntil = 0L
                     setActive(false, DIRECT_SOURCE)
                 }
-                if (ynkRerouting) endYnkRerouting()
                 if (!state.finishReached) route(true)
+                if (changed && ynkRerouteSession != null) endYnkRerouting()
             }
             YnkRouteState.REROUTING -> {
-                if (!state.active || state.finishReached || ynkRerouting) return
-                ynkRerouting = true
+                discardRevokedDirect()
+                if (!confirmedDirectRoute() || sender.directSession !== session) return
+                touchYandexWatchdog(DIRECT_SOURCE)
+                if (ynkRerouteSession != null) return
+                ynkRerouteSession = session
                 ynkLanes.clear()
                 ynkText.clearRoute()
-                startRouteReroutingHold(DIRECT_SOURCE)
-                routeReroutingUntil = System.currentTimeMillis() + YNK_REROUTING_MAX_MS
+                directText.clear()
+                directRoundabout = null
+                directExitNumber = 0
+                pendingDirectRoad.clear()
+                resetFinishDirectionAnimation()
+                clearRouteChangeVisualHold(DIRECT_SOURCE, resetGuidance = true)
+                waitingForRoute = false
+                handler.removeCallbacks(etaRepeat)
+                sendYnkReroute(session)
                 handler.postDelayed(ynkRouteTimeout, YNK_REROUTING_MAX_MS)
                 startYnkStatusRepeat()
             }
             YnkRouteState.FINISHED -> {
-                ynkRerouting = false
                 if (changed && state.active && !state.finishReached && state.source == DIRECT_SOURCE) {
                     markFinishReached(DIRECT_SOURCE)
                     finishRecoverySuppressUntil = System.currentTimeMillis() + FINISH_HOLD_MS
@@ -1078,11 +1095,18 @@ class NavigationFeature private constructor(context: Context) {
             }
             YnkRouteState.OFF,
             YnkRouteState.ERROR -> {
-                ynkRerouting = false
                 ynkFinishName = null
                 if (state.active || changed) route(false)
             }
         }
+    }
+
+    // The receiver may have seen REROUTING while USB was unavailable. Do not replay
+    // the old route on reconnect. Only a fresh event can start the calculation screen.
+    private fun ynkRerouteReceived(): Boolean {
+        val value = YnkHookState.get("RouteState")?.optString("value")
+        return YnkRouteState.of(value) == YnkRouteState.REROUTING &&
+            YnkRouteState.takesPriority(value, YnkHookState.ageBase("RouteState"), SystemClock.elapsedRealtime())
     }
 
     private fun ynkPreviewActive(): Boolean =
@@ -1116,34 +1140,55 @@ class NavigationFeature private constructor(context: Context) {
                 return
             }
             sendYnkPreview()
-        } else if (ynkRerouting) {
-            lastSentNavigationText = ""
-            sendNavigationText("Перестроение маршрута")
-        } else return
+        } else {
+            sendYnkReroute(ynkRerouteSession ?: return)
+        }
         handler.postDelayed(ynkStatusRepeat, ynkStatusRepeatDelay(++ynkStatusRepeats))
     }
 
+    // This hold belongs to one YNK route and one USB epoch. The shared reroute timer
+    // can release on cached guidance, before the navigator has accepted the new route.
+    private fun sendYnkReroute(session: DirectRouteSession) {
+        if (session !== sender.directSession || session !== AdapterGateway.get(app).directRouteSession()) return
+        val written = sender.sendRouteCalculation(session) == AdapterTxOutcome.WRITTEN
+        DirectSupportTrace.rerouting(session, written)
+        if (!written) return
+        clusterTx.markCustomManeuverVisual("route_rerouting", "route_loading / rerouting_text", false)
+        lastSentNavigationText = ""
+        sendNavigationText(YNK_REROUTE_TEXT)
+        if (ynkRerouteUntil == 0L) ynkRerouteUntil = SystemClock.elapsedRealtime() + ROUTE_REROUTING_MIN_HOLD_MS
+    }
+
     private fun endYnkRerouting() {
-        ynkRerouting = false
-        val now = System.currentTimeMillis()
-        routeReroutingUntil = now + ROUTE_REROUTING_HOLD_MS
-        if (finishRouteReroutingIfReady(now, "ynk_route_ready")) return
-        // Данные нового маршрута ещё не пришли или минимальный показ не истёк.
-        val generation = ++routeReroutingGeneration
-        handler.postDelayed({
-            synchronized(this@NavigationFeature) {
-                if (generation != routeReroutingGeneration || ynkRerouting) return@postDelayed
-                routeReroutingMinUntil = 0L
-                if (finishRouteReroutingIfReady(System.currentTimeMillis(), "ynk_route_settled")) return@postDelayed
-                routeReroutingUntil = 0L
-                if (routeReroutingVisualActive()) {
-                    clearClusterVisualHold()
-                    resetNavigationTextCache()
-                    resendCurrentVisual()
-                    sendConfiguredText()
-                }
-            }
-        }, ROUTE_REROUTING_MIN_HOLD_MS)
+        // Give the fresh guidance burst following ACTIVE a chance to arrive even on a long reroute.
+        handler.removeCallbacks(ynkRerouteRelease)
+        handler.postDelayed(ynkRerouteRelease, (ynkRerouteUntil - SystemClock.elapsedRealtime()).coerceAtLeast(100L))
+    }
+
+    private fun cancelYnkReroute() {
+        if (ynkRerouteSession == null) return
+        ynkRerouteSession = null
+        ynkRerouteUntil = 0L
+        handler.removeCallbacks(ynkRerouteRelease)
+        handler.removeCallbacks(ynkStatusRepeat)
+        handler.removeCallbacks(ynkRouteTimeout)
+    }
+
+    private fun releaseYnkReroute() {
+        val session = ynkRerouteSession ?: return
+        val left = ynkRerouteUntil - SystemClock.elapsedRealtime()
+        if (left > 0) {
+            handler.postDelayed(ynkRerouteRelease, left)
+            return
+        }
+        cancelYnkReroute()
+        if (!confirmedDirectRoute() || session !== sender.directSession ||
+            session !== AdapterGateway.get(app).directRouteSession()) return
+        clearClusterVisualHold()
+        resetNavigationTextCache()
+        resendCurrentVisual()
+        sendConfiguredText()
+        resendKnownRouteData()
     }
 
     @Synchronized
@@ -1307,6 +1352,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun resetDirectRouteContext() {
+        cancelYnkReroute()
         if (dashboardRoadLimit.source == NavigationSourcePolicy.SOURCE_DIRECT) dashboardRoadLimit = DashboardRoadSpeedLimit.NONE
         pendingDirectRoad.clear()
         pendingDirectMetrics.clear()
@@ -1351,6 +1397,8 @@ class NavigationFeature private constructor(context: Context) {
             }
             DirectReconnectRoute.Action.REBIND -> {
                 val ready = requireNotNull(current)
+                val rerouting = ready.ynkProfile && (ynkRerouteSession != null || ynkRerouteReceived())
+                cancelYnkReroute()
                 directReconnect.rebound(ready)
                 sender.directSession = ready
                 // If the event which discovers the verified port explicitly ends this route,
@@ -1364,8 +1412,8 @@ class NavigationFeature private constructor(context: Context) {
                 }
                 lastSentEtaKey = ""
                 lastSentEtaTimeKey = ""
-                if (ynkPreviewActive()) {
-                    // Wait for a fresh LOADING/READY from the new port before any visual.
+                if (rerouting || ynkPreviewActive()) {
+                    // Wait for fresh YNK guidance on the new port before any replay.
                     DirectSupportTrace.reconnected()
                     return false
                 }
@@ -2230,7 +2278,11 @@ class NavigationFeature private constructor(context: Context) {
 
     @kotlin.jvm.Synchronized
     fun setActive(active: Boolean, source: String?) {
-        if (!active) directReconnect.cancel()
+        if (!active) {
+            cancelYnkReroute()
+            handler.removeCallbacks(etaRepeat)
+            directReconnect.cancel()
+        }
         val wasActive: Boolean = state.active
         val now: Long = System.currentTimeMillis()
         var reassertRoadSpeedLimit: Boolean = false
@@ -6097,7 +6149,8 @@ class NavigationFeature private constructor(context: Context) {
         }
         lastRouteGuidanceAt = now
         cancelPendingInactive("eta " + cleanSource)
-        if (arrivalText.isNullOrEmpty()) {
+        // YNK sends a separate 24-hour clock after the rounded duration.
+        if (arrivalText.isNullOrEmpty() && !(cleanSource == DIRECT_SOURCE && sender.directSession?.ynkProfile == true)) {
             arrivalText = NavigationFeature.arrivalFromRouteTime(timeText)
         }
         if (
@@ -7242,8 +7295,10 @@ class NavigationFeature private constructor(context: Context) {
         ) {
             state = state.withClusterTxText(stored.clusterTx, state.updatedAt)
         }
+        // A reroute discards every old metric, even if the last published snapshot still has it.
         if (
-            state.active &&
+            ynkRerouteSession == null &&
+                state.active &&
                 stored != null &&
                 stored.active &&
                 ((state.routeDistance.isNullOrEmpty() && !stored.routeDistance.isNullOrEmpty()) ||
@@ -8823,7 +8878,7 @@ class NavigationFeature private constructor(context: Context) {
         activeClusterVisual = ""
     }
 
-    private fun clearRouteChangeVisualHold(reason: String?) {
+    private fun clearRouteChangeVisualHold(reason: String?, resetGuidance: Boolean = false) {
         resetMainManeuverPreview("route_change_visual_" + NavigationFeature.clean(reason))
         clearLaneHintHold()
         clearEventHintHold()
@@ -8842,11 +8897,11 @@ class NavigationFeature private constructor(context: Context) {
                 "",
                 "",
                 "",
-                state.routeDistance,
-                state.routeTime,
-                state.arrivalTime,
+                if (resetGuidance) "" else state.routeDistance,
+                if (resetGuidance) "" else state.routeTime,
+                if (resetGuidance) "" else state.arrivalTime,
                 state.currentStreet,
-                state.nextStreet,
+                if (resetGuidance) "" else state.nextStreet,
                 state.finishStreet,
                 state.speedLimit,
                 state.currentSpeed,
@@ -8967,7 +9022,7 @@ class NavigationFeature private constructor(context: Context) {
                 state.finishStreet,
                 state.speedLimit,
                 state.currentSpeed,
-                NavigationFeature.clean(reason),
+                if (ynkGuidance()) DIRECT_SOURCE else NavigationFeature.clean(reason),
                 System.currentTimeMillis(),
             )
         publishNavigationState()
@@ -9389,7 +9444,7 @@ class NavigationFeature private constructor(context: Context) {
         appliedSource = selected
         if (selected.ynk != previous.ynk) {
             handler.removeCallbacks(ynkRouteTimeout)
-            ynkRerouting = false
+            cancelYnkReroute()
             ynkRouteState = null
             ynkPreviewSession = null
             ynkFinishName = null
@@ -9478,6 +9533,7 @@ class NavigationFeature private constructor(context: Context) {
 
     private fun sendNavigationText(text: String?) {
         val cleanText = NavigationFeature.clean(text)
+        if (ynkRerouteSession != null && !state.finishReached && cleanText != YNK_REROUTE_TEXT) return
         if (cleanText.isEmpty() && state.source != DIRECT_SOURCE) return
         if (cleanText.equals(lastSentNavigationText)) return
         rememberRouteWrite(confirmedDirectRoute(), { lastSentNavigationText = cleanText }) {
@@ -9894,6 +9950,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun maneuverTxBlockedByRerouting(imageId: String?): Boolean {
+        if (ynkRerouteSession != null && !state.finishReached) return true
         if (NavigationFeature.isFinishManeuver(imageId)) return false
         if (!routeReroutingActive(System.currentTimeMillis())) return false
         sendRouteReroutingVisual()
@@ -9904,30 +9961,58 @@ class NavigationFeature private constructor(context: Context) {
         return true
     }
 
-    private fun sendEtaIfChanged(distance: Float, km: Boolean) {
+    private fun ynkGuidance(): Boolean = state.source == DIRECT_SOURCE && sender.directSession?.ynkProfile == true
+
+    private fun sendEtaIfChanged(distance: Float, km: Boolean, force: Boolean = false): Boolean {
+        if (ynkRerouteSession != null || ynkPreviewActive()) return false
         val sendDistance: Float = NavigationFeature.clusterDistanceValue(distance, km)
         val key: String = sendDistance.toString() + "|" + km
-        if (key.equals(lastSentEtaKey)) return
+        if (!force && key == lastSentEtaKey) return false
         rememberRouteWrite(confirmedDirectRoute(), { lastSentEtaKey = key }) {
             sender.sendEta(sendDistance, km)
         }
+        return lastSentEtaKey == key
     }
 
     private fun sendEtaTimeIfChanged(repeat: Boolean = false) {
+        if (ynkRerouteSession != null || ynkPreviewActive() || (ynkGuidance() && state.finishReached)) return
+        val ynk = ynkGuidance()
         val remaining = AppSettings.navEtaTimeMode(app) == AppSettings.NAV_ETA_TIME_REMAINING
         val duration = if (remaining) durationHourMinute(state.routeTime) else null
-        // YNK transmits these fields separately. After a mid-trip start ArrivalTime may arrive first.
-        // Displaying 23:08 until the actual 00:06 arrives makes a short drive look like a day.
-        if (remaining && duration == null && state.source == DIRECT_SOURCE && AppSettings.ynkProfile(app)) return
-        val time = duration ?: arrivalHourMinute(state.arrivalTime) ?: return
+        // YNK transmits these fields separately. Never substitute one mode for the other.
+        val time = if (ynk && remaining) duration else duration ?: arrivalHourMinute(state.arrivalTime)
+        if (time == null) {
+            // Switching back to the known value must restart delivery even if the minute is unchanged.
+            if (ynk && lastSentEtaTimeKey.isNotEmpty()) {
+                handler.removeCallbacks(etaRepeat)
+                lastSentEtaTimeKey = ""
+            }
+            return
+        }
         val key = (if (remaining) "remaining|" else "arrival|") + time[0] + ":" + time[1]
-        if (!repeat && key == lastSentEtaTimeKey) return
+        val refreshTime = repeat || key != lastSentEtaTimeKey
+        // A new distance can replace the panel's ETA even while the minute stays the same.
+        // Send the known time immediately after 47. Unchanged input does not restart the timer.
+        if (ynk) {
+            val distance = distanceValue(state.routeDistance)
+            val refreshedDistance = distance > 0f &&
+                sendEtaIfChanged(distance, isKm(state.routeDistance), force = refreshTime)
+            if (!refreshTime && !refreshedDistance) return
+        } else if (!refreshTime) return
         rememberRouteWrite(confirmedDirectRoute(), { lastSentEtaTimeKey = key }) {
-            sender.sendEtaTime(time[0], time[1])
+            val outcome = sender.sendEtaTime(time[0], time[1])
+            if (ynk) sender.directSession?.let {
+                DirectSupportTrace.eta(it, remaining, outcome == AdapterTxOutcome.WRITTEN)
+            }
+            outcome
         }
         handler.removeCallbacks(etaRepeat)
         if (state.source == DIRECT_SOURCE) {
-            handler.postDelayed(etaRepeat, if (repeat) ETA_REPEAT_MS else ETA_FIRST_REPEAT_MS)
+            handler.postDelayed(etaRepeat, when {
+                !repeat -> ETA_FIRST_REPEAT_MS
+                ynk -> YNK_ETA_REPEAT_MS
+                else -> ETA_REPEAT_MS
+            })
         }
     }
 
@@ -9936,15 +10021,17 @@ class NavigationFeature private constructor(context: Context) {
         expireStaleYandexRoadSpeedLimit(System.currentTimeMillis(), "resend")
         // A cached sign is never replayed by route/background/transport refreshes.
         if (!state.active) return
+        val ynk = ynkGuidance()
+        val previousTime = lastSentEtaTimeKey
+        if (ynk) sendEtaTimeIfChanged()
         if (!state.routeDistance.isNullOrEmpty()) {
             sendEtaIfChanged(
                 NavigationFeature.distanceValue(state.routeDistance),
                 NavigationFeature.isKm(state.routeDistance),
             )
         }
-        if (!state.arrivalTime.isNullOrEmpty() || !state.routeTime.isNullOrEmpty()) {
-            sendEtaTimeIfChanged()
-        }
+        if (!ynk) sendEtaTimeIfChanged()
+        else if (previousTime.isNotEmpty() && previousTime != lastSentEtaTimeKey) sendConfiguredText()
     }
 
     /** A changed positive limit sends immediately; a known fresh limit repeats every 15 seconds. */
@@ -10186,6 +10273,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun routeReroutingActive(now: Long): Boolean {
+        if (ynkRerouteSession != null && state.active && !state.finishReached) return true
         if (!state.active || state.finishReached || routeReroutingUntil <= 0L) {
             routeReroutingUntil = 0L
             routeReroutingMinUntil = 0L
@@ -10201,7 +10289,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun finishRouteReroutingIfReady(now: Long, source: String?): Boolean {
-        if (routeReroutingUntil <= 0L || now < routeReroutingMinUntil || ynkRerouting) return false
+        if (routeReroutingUntil <= 0L || now < routeReroutingMinUntil || ynkRerouteSession != null) return false
         if (!state.active || state.finishReached || state.loading() || !routeDataReady())
             return false
         routeReroutingGeneration++
@@ -10217,24 +10305,8 @@ class NavigationFeature private constructor(context: Context) {
         return true
     }
 
-    /**
-     * Картинка на время перестроения: стрелка к финишу с остатком пути. Прежний манёвр на приборке
-     * оставлять нельзя — он уже неверный. Если финиш неизвестен, стрелка была бы выдумкой.
-     */
-    private fun sendYnkRouteArrow() {
-        if (!AppSettings.ynkProfile(app) || state.source != DIRECT_SOURCE || !finishPointKnown()) return
-        var step = NavigationFeature.normalizeCompassStep(0)
-        if (finishPointKnown() && gpsPointKnown()) {
-            val heading = finishReferenceHeading()
-            if (!heading.isNaN()) step = NavigationFeature.compassDirectionStep(bearingToFinish() - heading)
-        }
-        val km = NavigationFeature.isKm(state.routeDistance)
-        val distance = NavigationFeature.clusterDistanceValue(NavigationFeature.distanceValue(state.routeDistance), km)
-        sender.sendDirectionToFinish(step, distance, km)
-    }
-
     private fun sendRouteReroutingVisual() {
-        sendYnkRouteArrow()
+        if (ynkRerouteSession != null) return // sent on entry and by ynkStatusRepeat
         clusterTx.markCustomManeuverVisual(
             "route_rerouting",
             "route_loading / rerouting_text",
@@ -10403,6 +10475,7 @@ class NavigationFeature private constructor(context: Context) {
         reason: String?,
         force: Boolean,
     ): Boolean {
+        if (ynkRerouteSession != null) return false
         val step: Int = NavigationFeature.normalizeCompassStep(uiStep)
         val target: Int = NavigationFeature.normalizeCompassStep(targetStep)
         val now: Long = System.currentTimeMillis()
@@ -10493,7 +10566,7 @@ class NavigationFeature private constructor(context: Context) {
         else Math.max(NavigationFeature.NO_MORE_MANEUVER_FINISH_DIRECTION_METERS, finishCompassMeters())
 
     private fun finishDirectionShouldOverride(): Boolean {
-        return !ynkPreviewActive() && finishDirectionAvailable() &&
+        return ynkRerouteSession == null && !ynkPreviewActive() && finishDirectionAvailable() &&
             state.active &&
             !state.finishReached &&
             (NavigationModeSettings.isFinishDirection(app) ||
@@ -11132,7 +11205,8 @@ class NavigationFeature private constructor(context: Context) {
     private fun resetNavigationSendCache() {
         lastSentEtaKey = ""
         lastSentEtaTimeKey = ""
-        handler.removeCallbacks(etaRepeat)
+        // A visual cache reset (e.g. right → left) does not end the current YNK route.
+        if (!ynkGuidance() || !state.active || state.finishReached) handler.removeCallbacks(etaRepeat)
         lastSentFinishDirectionKey = ""
         lastFinishDirectionAt = 0L
         lastRouteFinishEtaAt = 0L
@@ -11209,6 +11283,10 @@ class NavigationFeature private constructor(context: Context) {
         val distance = NavigationFeature.clean(state.routeDistance)
         val time = NavigationFeature.clean(state.routeTime)
         val arrival = NavigationFeature.clean(state.arrivalTime)
+        if (ynkGuidance()) {
+            val selected = if (AppSettings.navEtaTimeMode(app) == AppSettings.NAV_ETA_TIME_REMAINING) time else arrival
+            return listOf(distance, selected).filter { it.isNotEmpty() }.joinToString(" / ")
+        }
         if (!distance.isNullOrEmpty() && !arrival.isNullOrEmpty()) {
             return distance + " / " + arrival
         }
@@ -11273,6 +11351,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun startFinishHold() {
+        cancelYnkReroute()
         if (state.source == DIRECT_SOURCE) directText.clear()
         yandexFinishSuppressed = true
         waitingForRoute = false
@@ -11638,9 +11717,11 @@ class NavigationFeature private constructor(context: Context) {
         private const val ROUTE_WAIT_MIN_MS: Long = 3000L
         private const val ROUTE_REROUTING_MIN_HOLD_MS: Long = 1000L
         private const val ROUTE_REROUTING_HOLD_MS: Long = 4000L
+        private const val YNK_REROUTE_TEXT = "Перестроение маршрута"
         private const val YNK_REROUTING_MAX_MS: Long = 30000L
         private const val ETA_FIRST_REPEAT_MS = 700L
         private const val ETA_REPEAT_MS = 10_000L
+        private const val YNK_ETA_REPEAT_MS = 3_000L
         private const val YNK_LOADING_HOLD_MS: Long = 60000L
         private const val YNK_READY_HOLD_MS: Long = 180000L
 

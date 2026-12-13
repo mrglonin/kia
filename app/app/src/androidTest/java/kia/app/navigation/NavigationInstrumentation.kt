@@ -28,6 +28,11 @@ class NavigationInstrumentation : Instrumentation() {
     private var checks = 0
     private var liveSeconds = 0
     private var arrival = false
+    private var fix415 = false
+    private data class Write(val ms: Long, val bytes: List<Int>) {
+        val cmd get() = bytes[4]
+    }
+    private val writes = CopyOnWriteArrayList<Write>()
     @Volatile private var refuseTurn = false
     private val receiver = YnkHookReceiver()
     private lateinit var transport: Any
@@ -36,7 +41,8 @@ class NavigationInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         liveSeconds = arguments?.getString("liveSeconds")?.toIntOrNull()?.coerceIn(0, 180) ?: 0
-        arrival = liveSeconds > 0 && arguments?.getString("arrival") == "true"
+        fix415 = liveSeconds == 0 && arguments?.getString("fix415") == "true"
+        arrival = fix415 || liveSeconds > 0 && arguments?.getString("arrival") == "true"
         start()
     }
 
@@ -54,7 +60,8 @@ class NavigationInstrumentation : Instrumentation() {
                 AppSettings.setNavStraightUntilMain(app, false)
                 AppSettings.setNavEtaTimeMode(app, if (arrival) AppSettings.NAV_ETA_TIME_ARRIVAL
                     else AppSettings.NAV_ETA_TIME_REMAINING)
-                AppSettings.setNavMicroManeuvers(app, true)
+                AppSettings.setNavMicroManeuvers(app, !fix415)
+                if (fix415) AppSettings.setNavFinishCompassAuto(app, false)
                 AppSettings.setNavMicroMaxDistanceMeters(app, 150)
                 attachPort(if (liveSeconds > 0) 91L else 90L)
             }
@@ -90,6 +97,10 @@ class NavigationInstrumentation : Instrumentation() {
                 result.putString("routesWithTurnDistanceTime", segments.count {
                     it.containsAll(listOf(0x45, 0x47, 0x49))
                 }.toString())
+            } else if (fix415) {
+                scriptedArrival(result)
+                scriptedRerouting(result)
+                scriptedSlowReroute()
             } else {
                 scriptedSelection(result)
                 scriptedRoute()
@@ -102,6 +113,201 @@ class NavigationInstrumentation : Instrumentation() {
         result.putString("frames", frames.groupingBy { it[4].toString(16) }.eachCount().toString())
         result.putString("errors", errors.joinToString(" | ").ifEmpty { "none" })
         finish(if (errors.isEmpty()) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
+    }
+
+    // Independent wire expectations for NORMAL mode. Distances are in metres for turns,
+    // and [high, low, tenth, km] for the remaining route in command 47.
+    private fun Write.matchesTurn(icon: Int, meters: Int) = cmd == 0x45 &&
+        bytes.subList(5, 9) == listOf(0x0d, 0, 0, icon) && bytes[11] == 0 && turnMeters(bytes) == meters
+
+    private fun List<Write>.etaPairs(km: Int, tenth: Int, hour: Int, minute: Int) =
+        zipWithNext().mapNotNull { (distance, time) ->
+            if (distance.cmd == 0x47 && distance.bytes.subList(6, 10) == listOf(0, km, tenth, 1) &&
+                time.cmd == 0x49 && time.bytes.subList(5, 7) == listOf(hour, minute)) time.ms else null
+        }
+
+    private fun leftTurn() = event("Maneuver",
+        """"sign":"turn_left","distance":640,"metric":"м","nextRoad":"Абая"""")
+
+    private fun switchEta(mode: Int, hour: Int, minute: Int) {
+        val start = writes.size
+        // Use the same refresh as the settings screen, with no further YNK input.
+        AppSettings.setNavEtaTimeMode(targetContext, mode)
+        nav.resendKnownRouteData()
+        val times = writes.drop(start).filter { it.cmd == 0x49 }
+        expect("ETA mode $mode selects $hour:$minute", times.isNotEmpty() &&
+            times.all { it.bytes.subList(5, 7) == listOf(hour, minute) })
+    }
+
+    private fun scriptedArrival(result: Bundle) {
+        var start = 0
+        var changed = 0
+        onMain {
+            route("off")
+            start = writes.size
+            route("active")
+            turn(320)
+            event("Eta.DistanceLeft", """"value":8.7,"metric":"км"""")
+            event("Eta.TimeLeft", """"day":null,"hour":null,"minute":11,"value":"11 мин"""")
+            expect("arrival waits for clock after duration", writes.drop(start).none { it.cmd == 0x49 })
+            expect("initial right turn", writes.drop(start).any { it.matchesTurn(0x0c, 320) })
+            event("Eta.ArrivalTime", """"hour":18,"minute":35""")
+            expect("first arrival is 18:35", writes.drop(start).lastOrNull { it.cmd == 0x49 }
+                ?.bytes?.subList(5, 7) == listOf(18, 35))
+            changed = writes.size
+            leftTurn()
+            expect("immediate left turn", writes.drop(changed).any { it.matchesTurn(0x24, 640) })
+        }
+        // Do not inject another ArrivalTime. Both retries must come from Kia.
+        SystemClock.sleep(5100)
+        var stopped = 0
+        onMain {
+            val times = writes.drop(start).filter { it.cmd == 0x49 }
+            expect("arrival never becomes 06:35 or duration", times.isNotEmpty() &&
+                times.all { it.bytes.subList(5, 7) == listOf(18, 35) })
+            val first = times.firstOrNull()?.ms ?: 0L
+            val repeats = writes.drop(changed).etaPairs(8, 7, 18, 35).map { it - first }
+            result.putString("arrivalPairMs", repeats.toString())
+            val retry = repeats.firstOrNull { it in 550L..1100L }
+            expect("47 + 49 after turn at 700 ms", retry != null)
+            expect("47 + 49 regularly within 4 seconds", retry != null && repeats.any { it - retry in 2000L..4000L })
+            val moved = writes.size
+            event("Eta.DistanceLeft", """"value":8.6,"metric":"км"""")
+            expect("distance refresh keeps current ETA", writes.drop(moved).etaPairs(8, 6, 18, 35).size == 1)
+            val identical = writes.size
+            event("Eta.DistanceLeft", """"value":8.6,"metric":"км"""")
+            expect("duplicate distance does not flood USB", writes.drop(identical).none { it.cmd == 0x47 || it.cmd == 0x49 })
+            switchEta(AppSettings.NAV_ETA_TIME_REMAINING, 0, 11)
+            switchEta(AppSettings.NAV_ETA_TIME_ARRIVAL, 18, 35)
+            val stop = writes.size
+            route("off")
+            expect("arrival OFF", writes.drop(stop).any { it.cmd == 0x48 && it.bytes[5] == 0 })
+            stopped = writes.size
+        }
+        SystemClock.sleep(3300)
+        expect("OFF stops ETA retries", writes.drop(stopped).none { it.cmd == 0x47 || it.cmd == 0x49 })
+    }
+
+    private fun scriptedRerouting(result: Bundle) {
+        val text = requireNotNull(AdapterProtocol.navText("Перестроение маршрута")).map { it.toInt() and 255 }
+        var start = 0
+        onMain {
+            route("active")
+            turn(320)
+            event("Eta.DistanceLeft", """"value":8.7,"metric":"км"""")
+            event("Eta.ArrivalTime", """"hour":18,"minute":35""")
+            event("Destination", """"lat":51.137,"lon":71.433,"title":"Финиш теста"""")
+            event("Position", """"lat":51.1263,"lon":71.4109,"heading":45,"speed":40,"accuracy":5""")
+            expect("reroute starts from right turn", writes.lastOrNull { isVisual(it.bytes) }
+                ?.matchesTurn(0x0c, 320) == true)
+            start = writes.size
+            route("rerouting")
+            expect("rerouting immediately shows calculation", writes.drop(start).any { it.bytes == text })
+            route("active")
+            event("Eta.DistanceLeft", """"value":6.4,"metric":"км"""")
+            event("Eta.ArrivalTime", """"hour":19,"minute":4""")
+            leftTurn()
+        }
+        SystemClock.sleep(1800)
+        var stopped = 0
+        onMain {
+            val packets = writes.drop(start)
+            val triples = packets.windowed(3).filter { (on, calc, status) ->
+                on.cmd == 0x48 && on.bytes[5] == 1 && isCalculation(calc.bytes) && status.bytes == text
+            }.map { it.last().ms }
+            val first = triples.firstOrNull() ?: 0L
+            val repeat = triples.getOrNull(1)?.minus(first)
+            result.putString("rerouteRepeatMs", repeat.toString())
+            expect("reroute ON + calculation + text repeats at 400 ms", repeat != null && repeat in 300L..800L)
+            expect("reroute holds screen for 1 second", first > 0L && packets.none {
+                it.ms < first + 1000 && (it.cmd == 0x45 && !isCalculation(it.bytes) ||
+                    it.cmd == 0x4a && it.bytes != text || it.cmd == 0x48 && it.bytes[5] == 0)
+            })
+            val visuals = packets.filter { isVisual(it.bytes) && !isCalculation(it.bytes) }
+            val resumed = visuals.firstOrNull()?.ms?.minus(first)
+            result.putString("rerouteTurnMs", resumed.toString())
+            expect("no finish arrow or stale right turn", visuals.all { it.matchesTurn(0x24, 640) })
+            expect("new left turn by 1700 ms", resumed != null && resumed in 1000L..1700L)
+            val pairs = packets.etaPairs(6, 4, 19, 4).map { it - first }
+            result.putString("reroutePairMs", pairs.toString())
+            expect("new ETA pair on resumed guidance", pairs.any { it in 1000L..1700L })
+            val cancel = writes.size
+            route("rerouting")
+            expect("second reroute opens", writes.drop(cancel).any { it.bytes == text })
+            route("active")
+            turn(320)
+            val stop = writes.size
+            route("off")
+            expect("OFF preempts reroute", writes.drop(stop).any { it.cmd == 0x48 && it.bytes[5] == 0 })
+            stopped = writes.size
+        }
+        SystemClock.sleep(1800)
+        expect("OFF cancels pending reroute and turn", writes.drop(stopped).none {
+            isVisual(it.bytes) || it.cmd == 0x48 && it.bytes[5] == 1 ||
+                it.bytes == text || it.cmd == 0x47 || it.cmd == 0x49
+        })
+    }
+
+    private fun scriptedSlowReroute() {
+        var start = 0
+        onMain {
+            route("active")
+            turn(320)
+            event("Eta.DistanceLeft", """"value":8.7,"metric":"км"""")
+            event("Eta.ArrivalTime", """"hour":18,"minute":35""")
+            event("Destination", """"lat":51.137,"lon":71.433,"title":"Финиш теста"""")
+            start = writes.size
+            route("rerouting")
+            // Old guidance is still visible to the navigator until ACTIVE.
+            turn(310)
+            event("Eta.DistanceLeft", """"value":8.6,"metric":"км"""")
+            event("Eta.ArrivalTime", """"hour":18,"minute":36""")
+            nav.setOutputMode(NavigationOutputMode.FINISH_DIRECTION)
+            event("Position", """"lat":51.1263,"lon":71.4109,"heading":45,"speed":40,"accuracy":5""")
+            nav.setOutputMode(NavigationOutputMode.NORMAL)
+            route("rerouting")
+        }
+        SystemClock.sleep(2600)
+        onMain {
+            val held = writes.drop(start)
+            expect("slow reroute repeats calculation", held.count { isCalculation(it.bytes) } >= 3)
+            expect("still calculating after one second", held.none {
+                it.cmd == 0x45 && !isCalculation(it.bytes) || it.cmd == 0x47 || it.cmd == 0x49
+            })
+            route("active")
+        }
+        SystemClock.sleep(300)
+        onMain {
+            expect("no stale guidance on late ACTIVE", writes.drop(start).none {
+                it.cmd == 0x45 && !isCalculation(it.bytes) || it.cmd == 0x47 || it.cmd == 0x49
+            })
+            leftTurn()
+            event("Eta.DistanceLeft", """"value":6.4,"metric":"км"""")
+            event("Eta.ArrivalTime", """"hour":0,"minute":4""")
+            expect("fresh turn on slow reroute", writes.lastOrNull { isVisual(it.bytes) }?.matchesTurn(0x24, 640) == true)
+            expect("midnight after reroute", writes.drop(start).etaPairs(6, 4, 0, 4).isNotEmpty())
+            val pending = writes.size
+            AppSettings.setNavEtaTimeMode(targetContext, AppSettings.NAV_ETA_TIME_REMAINING)
+            nav.resendKnownRouteData()
+            expect("no substitute for missing duration", writes.drop(pending).none { it.cmd == 0x49 })
+            switchEta(AppSettings.NAV_ETA_TIME_ARRIVAL, 0, 4)
+            route("rerouting")
+            route("active")
+            turn(320)
+            event("Eta.ArrivalTime", """"hour":0,"minute":7""")
+            start = writes.size
+            attachPort(93L)
+        }
+        SystemClock.sleep(1400)
+        onMain {
+            expect("no stale calculation, turn or ETA on replacement USB", writes.drop(start).none {
+                isVisual(it.bytes) || it.cmd == 0x47 || it.cmd == 0x49
+            })
+            route("active")
+            leftTurn()
+            expect("replacement USB accepts new guidance", writes.drop(start).any { it.matchesTurn(0x24, 640) })
+            route("off")
+        }
     }
 
     private fun scriptedSelection(result: Bundle) {
@@ -328,7 +534,10 @@ class NavigationInstrumentation : Instrumentation() {
                         throw IOException("test USB disconnected")
                     }
                     if (frame == loadingFrame) loadingTimes.add(SystemClock.uptimeMillis())
-                    if (frame[4] in 0x44..0x4a) frames.add(frame)
+                    if (frame[4] in 0x44..0x4a) {
+                        if (fix415) writes.add(Write(SystemClock.uptimeMillis(), frame))
+                        frames.add(frame)
+                    }
                     null
                 }
                 "equals" -> proxy === args[0]

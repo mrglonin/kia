@@ -33,7 +33,7 @@ class YnkHookReceiver : BroadcastReceiver() {
             val state = YnkHookState.get("RouteState")?.optString("value")
             if (YnkRouteState.takesPriority(state, YnkHookState.ageBase("RouteState"), now)) {
                 // A late turn can otherwise restart a stopped route, and late ETA can leak into the next one.
-                // Пока открыт выбор, запоздалые данные прошлого маршрута не должны заменить расчёт.
+                // During rerouting MapKit can still report the old turn. YNK replays guidance on ACTIVE.
                 if (event == "RouteActive" || YnkRouteState.of(state) in NO_GUIDANCE) return
             }
         }
@@ -58,7 +58,7 @@ class YnkHookReceiver : BroadcastReceiver() {
         )
 
         private val NO_GUIDANCE = setOf(YnkRouteState.OFF, YnkRouteState.ERROR, YnkRouteState.FINISHED,
-            YnkRouteState.LOADING, YnkRouteState.READY)
+            YnkRouteState.LOADING, YnkRouteState.READY, YnkRouteState.REROUTING)
         private val ROUTE_DATA = setOf(
             "Maneuver", "Maneuver.ExitNumber", "Eta.DistanceLeft", "Eta.TimeLeft", "Eta.ArrivalTime",
             "Lanes", "Destination",

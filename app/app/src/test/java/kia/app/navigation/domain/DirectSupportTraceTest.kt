@@ -57,6 +57,25 @@ class DirectSupportTraceTest {
         assertFalse(trace.snapshot().any { "preview=loading" in it })
     }
 
+    @Test fun reroutingAndTimeKeepOnlyFirstResultPerModeWithinEachYnkSession() {
+        val emitted = mutableListOf<String>()
+        val trace = DirectStartupTrace({ 1L }, { emitted.add(it) })
+        val ynk = DirectRouteSession(1, ynkProfile = true)
+        val other = DirectRouteSession(2, ynkProfile = false)
+        repeat(100) {
+            trace.rerouting(ynk, written = true)
+            trace.eta(ynk, remaining = false, written = false)
+            trace.eta(ynk, remaining = false, written = true)
+            trace.eta(ynk, remaining = true, written = true)
+            trace.rerouting(other, written = false)
+            trace.eta(other, remaining = true, written = false)
+        }
+        assertEquals(listOf("nav ynk rerouting calculation=written", "nav ynk eta=arrival24 tx=blocked",
+            "nav ynk eta=arrival24 tx=written", "nav ynk eta=remaining tx=written"), emitted)
+        trace.received(other, Kind.ROUTE_ACTIVE, true, false)
+        assertFalse(trace.snapshot().any { "eta=" in it || "rerouting" in it })
+    }
+
     @Test fun eachTraceLineKeepsTheProfileThatProducedItAfterASwitch() {
         val emitted = mutableListOf<String>()
         val trace = DirectStartupTrace({ 100L }, { emitted.add(it) })

@@ -46,6 +46,19 @@ internal open class DirectStartupTrace(private val now: () -> Long, private val 
         mark("preview=$phase calculation=$result")
     }
 
+    @Synchronized fun rerouting(session: DirectRouteSession, written: Boolean) {
+        if (!session.ynkProfile) return
+        beginCycle(session)
+        mark("rerouting calculation=" + if (written) "written" else "blocked")
+    }
+
+    @Synchronized fun eta(session: DirectRouteSession, remaining: Boolean, written: Boolean) {
+        if (!session.ynkProfile) return
+        beginCycle(session)
+        val mode = if (remaining) "remaining" else "arrival24"
+        mark("eta=$mode tx=" + if (written) "written" else "blocked")
+    }
+
     enum class RoadUpdate { RECEIVED, CLEARED, MATCHED, WRITTEN }
     // Only stages are recorded, never the directions, street name or position.
     private var lastSpeedLimit: Mark? = null
