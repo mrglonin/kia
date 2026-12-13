@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.62-sunroof",
-    "version_code": 416,
-    "asset_name": "Kia_CANBUS_416.apk",
-    "release_notes": "YNK — исправлена лишняя серая ветка от соседнего перекрёстка. Схема обновляется даже на месте. Подсказки «взять правее» и «взять левее» сохраняют свою стрелку. Обновите только Kia, YNK 1.2.15 остаётся прежним.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.62-416/Kia_CANBUS_416.apk",
-    "sha256": "7cdcf01dd8b1722826ed017058c5d0db96b1140244bd16600db658f00f0f47c0",
-    "size": 9096369
+    "version_name": "23.63-sunroof",
+    "version_code": 417,
+    "asset_name": "Kia_CANBUS_417.apk",
+    "release_notes": "Атырау — серые схемы 4 659 перекрёстков без подсказок по полосам. В обычном режиме ассистент показывает проезд прямо и метры до ближайшего пересечения. Сначала подключите Kia, затем постройте маршрут. Обновите только Kia, YNK 1.2.15 остаётся прежним.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.63-417/Kia_CANBUS_417.apk",
+    "sha256": "0e0b9c6efc31ca596ca7a569ae75e7a1992b365b7d431ad4e2cbaf994d3b57b2",
+    "size": 9198842
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
