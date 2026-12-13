@@ -1,11 +1,11 @@
 {
   "app": {
-    "version_name": "23.61-sunroof",
-    "version_code": 415,
-    "asset_name": "Kia_CANBUS_415.apk",
-    "release_notes": "YNK — экран расчёта с надписью «Перестроение маршрута» минимум на секунду. Kia ждёт точное прибытие от YNK и повторяет время вместе с расстоянием даже после смены поворота. YNK 1.2.15 и прошивку адаптера обновлять не нужно.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.61-415/Kia_CANBUS_415.apk",
-    "sha256": "b79414829c9aa4d7f56c5e0e4a49f1bbc804980eaf56fd733ce1d7dbe4684fd9",
+    "version_name": "23.62-sunroof",
+    "version_code": 416,
+    "asset_name": "Kia_CANBUS_416.apk",
+    "release_notes": "YNK — исправлена лишняя серая ветка от соседнего перекрёстка. Схема обновляется даже на месте. Подсказки «взять правее» и «взять левее» сохраняют свою стрелку. Обновите только Kia, YNK 1.2.15 остаётся прежним.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.62-416/Kia_CANBUS_416.apk",
+    "sha256": "7cdcf01dd8b1722826ed017058c5d0db96b1140244bd16600db658f00f0f47c0",
     "size": 9096369
   },
   "navigator": {
