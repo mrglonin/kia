@@ -131,8 +131,10 @@ class NavigationInstrumentation : Instrumentation() {
 
     // Independent wire expectations for NORMAL mode. Distances are in metres for turns,
     // and [high, low, tenth, km] for the remaining route in command 47.
-    private fun Write.matchesTurn(icon: Int, meters: Int) = cmd == 0x45 &&
-        bytes.subList(5, 9) == listOf(0x0d, 0, 0, icon) && bytes[11] == 0 && turnMeters(bytes) == meters
+    private val leftOnly = listOf(0x0d, 0x08, 0, 0x24)
+    private val rightOnly = listOf(0x0d, 0, 0x10, 0x0c)
+    private fun Write.matchesTurn(icon: List<Int>, meters: Int) = cmd == 0x45 &&
+        bytes.subList(5, 9) == icon && bytes[11] == 0 && turnMeters(bytes) == meters
 
     private fun List<Write>.etaPairs(km: Int, tenth: Int, hour: Int, minute: Int) =
         zipWithNext().mapNotNull { (distance, time) ->
@@ -140,8 +142,8 @@ class NavigationInstrumentation : Instrumentation() {
                 time.cmd == 0x49 && time.bytes.subList(5, 7) == listOf(hour, minute)) time.ms else null
         }
 
-    private fun leftTurn() = event("Maneuver",
-        """"sign":"turn_left","distance":640,"metric":"м","nextRoad":"Абая"""")
+    private fun leftTurn(meters: Int = 640) = event("Maneuver",
+        """"sign":"turn_left","distance":$meters,"metric":"м","nextRoad":"Абая"""")
 
     private fun packetsForReport() = frames.toList().filter { isTurn(it) }.map { frame ->
         frame.subList(5, 9).joinToString(" ") { it.toString(16).padStart(2, '0') } + "/" + turnMeters(frame)
@@ -171,7 +173,6 @@ class NavigationInstrumentation : Instrumentation() {
                 turnMeters(last) == meters)
         }
         // USB distances are quantized to 10 m. 107 m becomes 110 and 637 becomes 640.
-        val basic = listOf(13, 0, 0, 0x24)
         val all = listOf(13, 8, 17, 0x24)
         val early = listOf(13, 8, 1, 0)
         onMain {
@@ -184,27 +185,33 @@ class NavigationInstrumentation : Instrumentation() {
         }
         SystemClock.sleep(1500)
         onMain {
-            checkIcon("no fix", basic, 640)
+            checkIcon("no fix", leftOnly, 640)
             position()
             checkIcon("first straight left only", early, 110)
             position(accuracy = 60)
-            checkIcon("poor GPS", basic, 640)
+            checkIcon("poor GPS", leftOnly, 640)
             position(47.11191, 51.895)
-            checkIcon("off track", basic, 640)
+            checkIcon("off track", leftOnly, 640)
             AppSettings.setNavMicroManeuvers(targetContext, false)
             position()
             checkIcon("only the official maneuver with assistant off", all, 640)
+            event("Lanes", """"items":[{"dist":107,"distToManeuver":530,"forManeuver":"turn_left","recommended":["straight"],"allowed":["straight","left"]}]""")
+            checkIcon("unrelated earlier sign keeps the map with assistant off", all, 640)
+            // Require a fresh USB frame as well, so a stale icon cannot pass this check.
+            left(630)
+            checkIcon("map still available after the next maneuver update", all, 630)
+            left(637)
             event("Lanes", """"items":[{"dist":637,"distToManeuver":0,"recommended":["left"],"allowed":["left","straight"]}]""")
             checkIcon("real lanes replace map", listOf(13, 8, 1, 0x24), 640)
             noLanes()
             checkIcon("restore map", all, 640)
             turn(637)
-            checkIcon("opposite direction", listOf(13, 0, 0, 12), 640)
+            checkIcon("opposite direction", rightOnly, 640)
             left(560)
-            checkIcon("wrong distance", basic, 560)
+            checkIcon("wrong distance", leftOnly, 560)
             left(637)
             event("Route.Points", """"count":0,"points":[]""")
-            checkIcon("discard replaced geometry", basic, 640)
+            checkIcon("discard replaced geometry", leftOnly, 640)
             route("rerouting")
             geometry()
             position()
@@ -228,7 +235,7 @@ class NavigationInstrumentation : Instrumentation() {
         }
         SystemClock.sleep(1400)
         onMain {
-            checkIcon("worker from stopped route", basic, 640)
+            checkIcon("worker from stopped route", leftOnly, 640)
             geometry()
             left(637)
         }
@@ -253,7 +260,7 @@ class NavigationInstrumentation : Instrumentation() {
         }
         SystemClock.sleep(350)
         onMain {
-            checkIcon("moved window removes old geometry", basic, 640)
+            checkIcon("moved window removes old geometry", leftOnly, 640)
             ahead(200)
         }
         SystemClock.sleep(350)
@@ -263,7 +270,7 @@ class NavigationInstrumentation : Instrumentation() {
         }
         SystemClock.sleep(350)
         onMain {
-            checkIcon("new generation needs a new turn", basic, 640)
+            checkIcon("new generation needs a new turn", leftOnly, 640)
             left(637)
             noLanes()
             checkIcon("new turn confirms the window", all, 640)
@@ -277,15 +284,24 @@ class NavigationInstrumentation : Instrumentation() {
             return """{"dist":$meters,"distToManeuver":${640 - meters},"recommended":["$recommended"],"allowed":[$directions]}"""
         }
         fun lanes(items: String) = event("Lanes", """"items":[$items]""")
-        fun checkSign(label: String, items: String, icon: List<Int>, meters: Int = 640, same: String = items) {
+        fun checkVisual(label: String, icon: List<Int>, meters: Int, send: () -> Unit) {
             val before = frames.size
-            lanes(items)
+            send()
             val actual = frames.drop(before).filter { isVisual(it) }.map { it.subList(5, 12) }
             val expected = icon + listOf(meters shr 8, meters and 255, 0)
             expect("$label got $actual", actual == listOf(expected))
+        }
+        fun checkSign(label: String, items: String, icon: List<Int>, meters: Int = 640, same: String = items) {
+            checkVisual(label, icon, meters) { lanes(items) }
             val repeat = frames.size
             lanes(same)
             expect("$label repeated visual", frames.drop(repeat).none { isVisual(it) })
+        }
+        fun light(meters: Int?) {
+            // TrafficLights from DrivingRoute when the signal state isn't available.
+            val item = if (meters == null) "" else
+                """{"idx":0,"signal":"UNKNOWN","direction":"null","time":null,"dist":$meters,"section":"ROUTE"}"""
+            event("TrafficLights", """"items":[$item]""")
         }
 
         route("off")
@@ -306,7 +322,7 @@ class NavigationInstrumentation : Instrumentation() {
         checkSign("restore right", full, all)
         checkSign("closest to maneuver in either order", "$earlier,$narrow", left, same = "$narrow,$earlier")
         val right = sign(640, "right", "straight", "right")
-        checkSign("incompatible sign removes stale gray", right, listOf(0x0d, 0, 0, 0x24))
+        checkSign("incompatible sign removes stale gray", right, leftOnly)
         lanes("")
         turn(640)
         checkSign("real right turn", right, listOf(0x0d, 0, 0x11, 0x0c))
@@ -317,7 +333,51 @@ class NavigationInstrumentation : Instrumentation() {
         checkSign("slight left", sign(90, "left_slight", "straight", "left_slight"), listOf(0x14, 0, 0, 0), 90)
         checkSign("straight", sign(90, "straight", "straight", "left"), listOf(0x0d, 8, 1, 0), 90)
         checkSign("right", sign(90, "right", "straight", "right"), listOf(0x0d, 0, 0x11, 0x0c), 90)
-        checkSign("restore main turn", "", listOf(0x0d, 0, 0, 0x0c))
+        checkSign("restore main turn", "", rightOnly)
+        checkVisual("main slight right retains its own glyph", listOf(0x13, 0, 0, 0), 640) {
+            event("Maneuver", """"sign":"take_right","distance":640,"metric":"м","nextRoad":"Тест"""")
+        }
+        route("off")
+
+        // The sign stands 25 m before the light. Losing it must not flash the distant left turn.
+        route("active")
+        checkVisual("a light alone cannot create a straight instruction", leftOnly, 640) {
+            leftTurn()
+            light(75)
+        }
+        val signedStraight = listOf(0x0d, 8, 1, 0)
+        val straightOnly = listOf(0x0d, 0, 1, 0)
+        fun approach(meters: Int) =
+            """{"dist":$meters,"distToManeuver":590,"forManeuver":"turn_left","recommended":["straight"],"allowed":["straight","left"]}"""
+        // YNK emits Maneuver, Lanes and TrafficLights in that order. Until TrafficLights
+        // arrives, the previous light distance is valid, but never a different direction.
+        val signed80 = signedStraight + listOf(0, 80, 0)
+        val signed30 = signedStraight + listOf(0, 30, 0)
+        checkSign("50 m sign confirms straight to the light at 75 m", approach(50), signedStraight, 80)
+        val approaching = frames.size
+        leftTurn(595)
+        lanes(approach(5))
+        light(30)
+        val updates = frames.drop(approaching).filter { isVisual(it) }.map { it.subList(5, 12) }
+        expect("5 m to the sign, still 30 m to the light, got $updates", updates.lastOrNull() == signed30 &&
+            updates.dropLast(1).all { it == signed80 })
+        checkVisual("empty lanes keep only straight to the light", straightOnly, 30) {
+            lanes("")
+            light(30)
+        }
+        checkVisual("straight until the stop line", straightOnly, 10) {
+            leftTurn(575)
+            light(10)
+        }
+        val stopLine = frames.size
+        leftTurn(565)
+        light(0)
+        val stopped = straightOnly + listOf(0, 10, 0, 0)
+        expect("zero at the light holds 10 m with an empty bar", frames.lastOrNull { isVisual(it) }
+            ?.subList(5, 13) == stopped && frames.drop(stopLine).filter { isVisual(it) }.all {
+                it.subList(5, 13) == stopped
+            })
+        checkVisual("passing the light restores the current left turn", leftOnly, 570) { light(null) }
         route("off")
     }
 
@@ -342,13 +402,13 @@ class NavigationInstrumentation : Instrumentation() {
             event("Eta.DistanceLeft", """"value":8.7,"metric":"км"""")
             event("Eta.TimeLeft", """"day":null,"hour":null,"minute":11,"value":"11 мин"""")
             expect("arrival waits for clock after duration", writes.drop(start).none { it.cmd == 0x49 })
-            expect("initial right turn", writes.drop(start).any { it.matchesTurn(0x0c, 320) })
+            expect("initial right turn", writes.drop(start).any { it.matchesTurn(rightOnly, 320) })
             event("Eta.ArrivalTime", """"hour":18,"minute":35""")
             expect("first arrival is 18:35", writes.drop(start).lastOrNull { it.cmd == 0x49 }
                 ?.bytes?.subList(5, 7) == listOf(18, 35))
             changed = writes.size
             leftTurn()
-            expect("immediate left turn", writes.drop(changed).any { it.matchesTurn(0x24, 640) })
+            expect("immediate left turn", writes.drop(changed).any { it.matchesTurn(leftOnly, 640) })
         }
         // Do not inject another ArrivalTime. Both retries must come from Kia.
         SystemClock.sleep(5100)
@@ -391,7 +451,7 @@ class NavigationInstrumentation : Instrumentation() {
             event("Destination", """"lat":51.137,"lon":71.433,"title":"Финиш теста"""")
             event("Position", """"lat":51.1263,"lon":71.4109,"heading":45,"speed":40,"accuracy":5""")
             expect("reroute starts from right turn", writes.lastOrNull { isVisual(it.bytes) }
-                ?.matchesTurn(0x0c, 320) == true)
+                ?.matchesTurn(rightOnly, 320) == true)
             start = writes.size
             route("rerouting")
             expect("rerouting immediately shows calculation", writes.drop(start).any { it.bytes == text })
@@ -418,7 +478,7 @@ class NavigationInstrumentation : Instrumentation() {
             val visuals = packets.filter { isVisual(it.bytes) && !isCalculation(it.bytes) }
             val resumed = visuals.firstOrNull()?.ms?.minus(first)
             result.putString("rerouteTurnMs", resumed.toString())
-            expect("no finish arrow or stale right turn", visuals.all { it.matchesTurn(0x24, 640) })
+            expect("no finish arrow or stale right turn", visuals.all { it.matchesTurn(leftOnly, 640) })
             expect("new left turn by 1700 ms", resumed != null && resumed in 1000L..1700L)
             val pairs = packets.etaPairs(6, 4, 19, 4).map { it - first }
             result.putString("reroutePairMs", pairs.toString())
@@ -476,7 +536,7 @@ class NavigationInstrumentation : Instrumentation() {
             leftTurn()
             event("Eta.DistanceLeft", """"value":6.4,"metric":"км"""")
             event("Eta.ArrivalTime", """"hour":0,"minute":4""")
-            expect("fresh turn on slow reroute", writes.lastOrNull { isVisual(it.bytes) }?.matchesTurn(0x24, 640) == true)
+            expect("fresh turn on slow reroute", writes.lastOrNull { isVisual(it.bytes) }?.matchesTurn(leftOnly, 640) == true)
             expect("midnight after reroute", writes.drop(start).etaPairs(6, 4, 0, 4).isNotEmpty())
             val pending = writes.size
             AppSettings.setNavEtaTimeMode(targetContext, AppSettings.NAV_ETA_TIME_REMAINING)
@@ -497,7 +557,7 @@ class NavigationInstrumentation : Instrumentation() {
             })
             route("active")
             leftTurn()
-            expect("replacement USB accepts new guidance", writes.drop(start).any { it.matchesTurn(0x24, 640) })
+            expect("replacement USB accepts new guidance", writes.drop(start).any { it.matchesTurn(leftOnly, 640) })
             route("off")
         }
     }
@@ -603,7 +663,8 @@ class NavigationInstrumentation : Instrumentation() {
             expect("remaining mode never sends arrival while awaiting duration", frames.none { it[4] == 0x49 })
             event("Eta.DistanceLeft", """"value":1200,"metric":"м"""")
             event("Eta.TimeLeft", """"day":null,"hour":null,"minute":17,"value":"17 мин"""")
-            expect("first turn at 320 m", frames.any { it[4] == 0x45 && it[9] == 1 && it[10] == 64 })
+            expect("first turn at 320 m", frames.lastOrNull { isTurn(it) }?.subList(5, 12) ==
+                rightOnly + listOf(1, 64, 0))
             expect("1.2 km to finish", frames.any { it[4] == 0x47 && it.subList(6, 10) == listOf(0, 1, 2, 1) })
             expect("under an hour", hasTime(0, 17))
         }
@@ -626,7 +687,8 @@ class NavigationInstrumentation : Instrumentation() {
             event("Lanes", """"items":[{"dist":90,"distToManeuver":230,"recommended":["straight"],"allowed":["straight","left"]}]""")
             expect("intermediate lane", lastTurnMeters() == 90)
             event("Lanes", """"items":[]""")
-            expect("restore turn after lane", lastTurnMeters() == 320)
+            expect("restore turn after lane", frames.lastOrNull { isTurn(it) }?.subList(5, 12) ==
+                rightOnly + listOf(1, 64, 0))
             val first = frames.lastOrNull { it[4] == 0x45 }
             val before = frames.size
             nav.setOutputMode(NavigationOutputMode.TBT)

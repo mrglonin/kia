@@ -58,11 +58,13 @@ class YnkDecoderTest {
         val empty = lanes(""""items":[]""")
         assertTrue(empty.replaceLaneSign)
         assertFalse(empty.hasLaneItems)
+        assertFalse(empty.onlyEarlierLanes)
         assertNull(empty.routePoints)
         for (items in listOf("null", "{}", "false", "[null]", "[{}]",
             """[{"dist":50,"allowed":["left","straight"],"recommended":["left","straight"]}]""")) {
             val update = lanes(""""items":$items""")
             assertTrue(items, update.hasLaneItems)
+            assertFalse(items, update.onlyEarlierLanes)
             assertTrue(items, update.replaceLaneSign)
             assertNull(items, update.laneSign)
         }
@@ -88,8 +90,29 @@ class YnkDecoderTest {
             assertEquals(DirectRoadHint(true, true, false, 641), update.road)
             assertEquals("context_ra_forward", update.ynk?.laneSign?.maneuver)
             assertEquals(502, update.ynk?.laneSign?.meters)
+            assertFalse(update.ynk!!.onlyEarlierLanes)
         }
-        assertNull(YnkDecoder.read("""{"event":"Lanes","items":[$earlier]}""")!!.road)
+        val alone = YnkDecoder.read("""{"event":"Lanes","items":[$earlier]}""")!!
+        assertNull(alone.road)
+        assertTrue(alone.ynk!!.onlyEarlierLanes)
+    }
+
+    @Test fun allLaneItemsMustUnambiguouslyPrecedeTheTurn() {
+        val earlier = """{"dist":120,"distToManeuver":310,"forManeuver":"turn_right",
+            "allowed":["straight","left"],"recommended":["straight"]}"""
+        fun decode(items: String) = YnkDecoder.read("""{"event":"Lanes","items":[$items]}""")!!.ynk!!
+        val valid = decode("$earlier," + earlier.replace("120", "180").replace("310", "250"))
+        assertTrue(valid.hasLaneItems)
+        assertTrue(valid.onlyEarlierLanes)
+        assertEquals(120, valid.laneSign?.meters)
+        for (other in listOf("null", "{}", earlier.replace("120", "-1"), earlier.replace("310", "0"),
+            earlier.replace("310", "25"), earlier.replace("310", "null"), earlier.replace("310", "310.5"),
+            earlier.replace("310", "\"310\""), earlier.replace("left", "unknown"),
+            earlier.replace("""["straight"]""", """["straight","left"]"""),
+            earlier.replace("""["straight"]""", """["left"]"""))) {
+            assertFalse(other, decode("$earlier,$other").onlyEarlierLanes)
+            assertFalse(other, decode("$other,$earlier").onlyEarlierLanes)
+        }
     }
 
     @Test fun closestSignWinsEvenWithAnOffsetAndNeverFallsBackToUnrelatedLanes() {

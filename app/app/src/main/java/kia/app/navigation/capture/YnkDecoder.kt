@@ -56,6 +56,8 @@ internal data class YnkUpdate(
     val geometryGeneration: Long = 0,
     /** Только явный пустой массив Lanes.items подтверждает отсутствие знаков. */
     val hasLaneItems: Boolean = false,
+    /** Все знаки относятся к проезду прямо до основного поворота. */
+    val onlyEarlierLanes: Boolean = false,
 ) {
     val hasFinish get() = !finishLat.isNaN() && !finishLon.isNaN()
     val hasPosition get() = !lat.isNaN() && !lon.isNaN()
@@ -200,8 +202,11 @@ internal object YnkDecoder : DirectPacketDecoder {
     internal fun lanes(items: JSONArray?): DirectNavigationUpdate {
         var main: JSONObject? = null
         var nearest: JSONObject? = null
+        var onlyEarlier = items != null && items.length() > 0
         for (i in 0 until (items?.length() ?: 0)) {
-            val item = items!!.optJSONObject(i) ?: continue
+            val item = items!!.optJSONObject(i)
+            if (onlyEarlier && (item == null || !isEarlierSign(item))) onlyEarlier = false
+            if (item == null) continue
             val meters = item.optInt("dist", -1)
             if (meters < 0) continue
             if (meters > 0 && (nearest == null || meters < nearest.getInt("dist"))) nearest = item
@@ -215,7 +220,22 @@ internal object YnkDecoder : DirectPacketDecoder {
         val description = if (road == null) "" else main.optString("text").ifBlank { "есть" }
         return DirectNavigationUpdate("Полосы", description, road = road, replaceRoad = true,
             diagnosticDescription = description.ifBlank { "нет" },
-            ynk = YnkUpdate(replaceLaneSign = true, laneSign = sign, hasLaneItems = items?.length() != 0))
+            ynk = YnkUpdate(replaceLaneSign = true, laneSign = sign, hasLaneItems = items?.length() != 0,
+                onlyEarlierLanes = onlyEarlier))
+    }
+
+    private fun isEarlierSign(item: JSONObject): Boolean {
+        // Уточняем только однозначный проезд прямо. Ближний знак может стоять
+        // до самого поворота, поэтому оставляем запас даже при разных стрелках.
+        if (DirectNavigationMessage.integerInRange(item.opt("dist") as? Number, 1, 1000) == null) return false
+        val gap = DirectNavigationMessage.integerInRange(item.opt("distToManeuver") as? Number, 1, 100_000_000)
+            ?: return false
+        if (gap <= LANE_TO_MANEUVER_METERS && (gap <= 100 ||
+            item.optString("forManeuver") !in setOf("turn_left", "turn_right"))) return false
+        val recommended = item.optJSONArray("recommended") ?: return false
+        if (recommended.length() != 1 || recommended.opt(0) != "straight") return false
+        val allowed = strings(item.optJSONArray("allowed"))
+        return "straight" in allowed && allowed.all { it in LANE_MANEUVERS }
     }
 
     /** Если рекомендовано несколько направлений, выбирать за водителя нельзя. */

@@ -63,6 +63,38 @@ class YnkOfflineGuideTest {
         assertEquals(early, guide.hint(left, 420f, 150, 2300))
     }
 
+    @Test fun earlierSignOnlyUnlocksTheMainTurnAndNeverAnotherIntermediateHint() {
+        prepare()
+        guide.lanes(true, onlyEarlierLanes = true)
+        assertEquals(main, guide.hint(left, 420f, 150, 1100))
+        assertNull(guide.hint(left, 500f, 150, 1100))
+        assertNull(guide.hint("context_ra_forward", 110f, 150, 1100))
+        guide.lanes(true)
+        assertNull(guide.hint(left, 420f, 150, 1100))
+        guide.lanes(false)
+        assertEquals(early, guide.hint(left, 420f, 150, 1100))
+    }
+
+    @Test fun roundedKilometresRequireOneMatchingTurnAcrossTheEntireInterval() {
+        guide.lanes(false)
+        prepare(OfflineCrossing(1049.5, 3, 2))
+        assertEquals(main, guide.hint(left, 1000f, 0, 1100))
+        assertNull(guide.hint(left, 999f, 0, 1100))
+        assertNull(guide.hint(left, 1010f, 0, 1100))
+        assertNull(guide.hint("context_ra_turn_right", 1000f, 0, 1100))
+        prepare(OfflineCrossing(1150.0, 5, 4))
+        assertEquals(YnkOfflineGuide.Hint(5), guide.hint("context_ra_turn_right", 1200f, 0, 1100))
+        prepare(OfflineCrossing(1050.1, 3, 2))
+        assertNull(guide.hint(left, 1000f, 0, 1100))
+        prepare(OfflineCrossing(1000.0, 3, 2), OfflineCrossing(1045.0, 7, 1))
+        assertNull(guide.hint(left, 1000f, 0, 1100))
+        prepare(OfflineCrossing(110.0, 5, 1), OfflineCrossing(1000.0, 3, 2), OfflineCrossing(1045.0, 7, 1))
+        assertEquals(early, guide.hint(left, 1000f, 150, 1100))
+        prepare(OfflineCrossing(1040.0, 7, 1))
+        assertNull(guide.hint(left, 1000f, 0, 1100))
+        assertNull(guide.hint("context_ra_forward", 1000f, 0, 1100))
+    }
+
     @Test fun stalePositionOrManeuverOrReplacedRouteCannotKeepTheOverlay() {
         prepare()
         assertEquals(main, guide.hint(left, 420f, 0, 20499))

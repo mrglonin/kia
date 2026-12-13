@@ -886,6 +886,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun clearOffline(keepPosition: Boolean = false) {
+        clearPassage()
         offlineGeneration++
         offlineSession = null
         offlineWindow = 0L
@@ -964,6 +965,18 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private val ynkLanes = YnkLaneGuide()
+    private val ynkPassage = YnkStraightPassage()
+    private val ynkPassageExpiry = Runnable {
+        synchronized(this@NavigationFeature) {
+            if (ynkPassage.updateLight(null, SystemClock.elapsedRealtime())) refreshYnkLanes()
+        }
+    }
+
+    private fun clearPassage() {
+        ynkPassage.clear()
+        handler.removeCallbacks(ynkPassageExpiry)
+    }
+
     private val ynkText = YnkTextGuide()
     /** Отсчёт секунд и смена сообщений идут и тогда, когда новых событий от YNK нет. */
     private val ynkTextTick = Runnable { synchronized(this@NavigationFeature) { refreshYnkText() } }
@@ -1007,7 +1020,7 @@ class NavigationFeature private constructor(context: Context) {
         val now = System.currentTimeMillis()
         update.routePoints?.let { matchOffline(it, session, update.geometryGeneration) }
         if (update.replaceLaneSign) {
-            offline.lanes(update.hasLaneItems)
+            offline.lanes(update.hasLaneItems, update.onlyEarlierLanes)
             handler.removeCallbacks(offlineWait)
             ynkLanes.update(update.laneSign, SystemClock.elapsedRealtime())
             handler.removeCallbacks(ynkLanesExpiry)
@@ -1015,7 +1028,18 @@ class NavigationFeature private constructor(context: Context) {
             refreshYnkLanes(offlineRefresh = offline.matched)
         }
         val tick = SystemClock.elapsedRealtime()
-        if (update.replaceLight) ynkText.updateLight(update.light, tick)
+        if (update.replaceLight) {
+            ynkText.updateLight(update.light, tick)
+            if (session === sender.directSession && ynkRouteState == YnkRouteState.ACTIVE &&
+                state.active && !state.finishReached && ynkRerouteSession == null) {
+                val meters = update.light?.meters
+                val held = ynkPassage.updateLight(meters, tick)
+                handler.removeCallbacks(ynkPassageExpiry)
+                if (meters != null) handler.postDelayed(ynkPassageExpiry, YnkStraightPassage.FRESH_MS)
+                if (held || (meters != null && meters <= AppSettings.navMicroMaxDistanceMeters(app) + 40))
+                    refreshYnkLanes()
+            }
+        }
         update.events?.let { ynkText.updateEvents(it, tick) }
         if (update.replaceJam) ynkText.updateJam(update.jam, tick)
         if (update.replaceLight || update.events != null || update.replaceJam) refreshYnkText()
@@ -1106,19 +1130,22 @@ class NavigationFeature private constructor(context: Context) {
         val limit = if (AppSettings.navMicroManeuvers(app)) AppSettings.navMicroMaxDistanceMeters(app) else 0
         val now = SystemClock.elapsedRealtime()
         val lanes = if (limit > 0) ynkLanes.hint(main, limit, now) else null
-        val hint = lanes ?: run {
-            if (!grayRoad.isNullOrEmpty() || !offline.matched || !offlineCurrent()) return false
-            val geometry = offline.hint(actualManeuver, main, limit, now) ?: return false
-            val gray = grayRoadFromMask(geometry.mask)
-            val meters = geometry.straightMeters
-            if (meters == null) {
-                if (!interceptMainManeuverPreview(actualManeuver, gray, distance, km, progressBucket, force, false)) {
-                    clusterTx.rememberMainManeuver(actualManeuver, "", distance, km, progressBucket)
-                    clusterTx.sendManeuverWithGrayRoad(actualManeuver, gray, distance, km, progressBucket, force, false)
-                }
-                return true
+        val geometry = if (lanes == null && grayRoad.isNullOrEmpty() && offline.matched && offlineCurrent())
+            offline.hint(actualManeuver, main, limit, now) else null
+        val intermediate = lanes ?: geometry?.straightMeters?.let { meters ->
+            YnkLaneHint("context_ra_forward", grayRoadFromMask(geometry.mask), meters, YnkLaneGuide.progress(meters, limit))
+        }
+        val hint = ynkPassage.select(intermediate, actualManeuver, main, limit, now)
+        if (hint == null) {
+            if (!grayRoad.isNullOrEmpty()) return false
+            // The fallback follows the confirmed turn alone. Never infer a continuation or a side street.
+            val gray = if (geometry != null && geometry.straightMeters == null) grayRoadFromMask(geometry.mask)
+                else ynkTurnBackground(actualManeuver) ?: return false
+            if (!interceptMainManeuverPreview(actualManeuver, gray, distance, km, progressBucket, force, false)) {
+                clusterTx.rememberMainManeuver(actualManeuver, gray, distance, km, progressBucket)
+                clusterTx.sendManeuverWithGrayRoad(actualManeuver, gray, distance, km, progressBucket, force, false)
             }
-            YnkLaneHint("context_ra_forward", gray, meters, YnkLaneGuide.progress(meters, limit))
+            return true
         }
         clusterTx.rememberMainManeuver(actualManeuver, clean(grayRoad), distance, km, progressBucket)
         // A composite icon replaces the glyph of a slight turn with a straight arrow.
@@ -1469,6 +1496,7 @@ class NavigationFeature private constructor(context: Context) {
             dashboardRoadLimit.endDirectRoadContext()
         else dashboardRoadLimit.onDirectRouteUpdate(SystemClock.elapsedRealtime())
         if (turnChanged) {
+            clearPassage()
             // The previous intersection's lane arrows / gray road do not describe the new turn.
             clearLaneHintHold()
             state = state.withLaneHint("", "", now).withNavigationDebug(
