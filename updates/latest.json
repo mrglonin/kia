@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.66-sunroof",
-    "version_code": 420,
-    "asset_name": "Kia_CANBUS_420.apk",
-    "release_notes": "Kia 420 с YNK 1.2.16. Ассистент показывает проезд прямо до светофора даже без знака полос и карты, если поворот дальше. Отдельный повтор текста «Перестроение маршрута». Метры для камер, светофоров и дорожных событий округляются с шагом 10 м. Карты сохраняются.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.66-420/Kia_CANBUS_420.apk",
-    "sha256": "404b98dfff01f07a7689780bfa8df0a3e7878cd2cf48a0274d353380f96bba54",
-    "size": 9264378
+    "version_name": "23.67-sunroof",
+    "version_code": 421,
+    "asset_name": "Kia_CANBUS_421.apk",
+    "release_notes": "Kia 421 и YNK 1.2.17. Карты перекрёстков в боковой панели с поиском, размерами, прогрессом и удалением. На стоянке Навигатор предложит подходящий пакет при наличии покрытия. Обновите оба приложения. Установленные карты сохранятся.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.67-421/Kia_CANBUS_421.apk",
+    "sha256": "ddadd252ed61f1c685f89bbde0f424897a38b1941f657503eba3e895e82b758e",
+    "size": 9522574
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
@@ -25,17 +25,17 @@
   },
   "ynk": {
     "name": "YNK Навигатор",
-    "version": "1.2.16",
-    "version_code": 800010216,
+    "version": "1.2.17",
+    "version_code": 800010217,
     "package": "ru.yandex.yandexnavi",
     "abi": "arm64-v8a",
     "apk_dir": "updates/yandex",
     "files": [
       {
-        "name": "YNK_v1.2.16.apk",
-        "download_url": "https://github.com/mrglonin/kia/releases/download/v23.64-418/YNK_v1.2.16.apk",
-        "sha256": "52aa2fa83d307bcc3fc01f360ab33f8462fd36150a72e8fd17083756a9985823",
-        "size": 166235079
+        "name": "YNK_v1.2.17.apk",
+        "download_url": "https://github.com/mrglonin/kia/releases/download/v23.67-421/YNK_v1.2.17.apk",
+        "sha256": "e5db426e039df9521c865129c5d60b4af02c546fd5f358f0fc72d7487589c854",
+        "size": 166243271
       }
     ]
   },
