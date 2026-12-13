@@ -737,6 +737,22 @@ class NavigationInstrumentation : Instrumentation() {
             expect("arrival", lastTime() == listOf(18, 30))
             event("SpeedLimit", """"value":60""")
             expect("limit", frames.any { it[4] == 0x44 && it[5] == 60 })
+            AppSettings.setNavOverspeedTextEnabled(targetContext, true)
+            event("SpeedLimit.Alarm", """"value":true""")
+            fun camera(value: String, expected: String) {
+                event("Camera", """"action":"show","dist":"$value"""")
+                val bytes = frames.lastOrNull { it[4] == 0x4a }
+                val line = bytes?.drop(6)?.dropLast(1)?.map { it.toByte() }?.toByteArray()?.toString(Charsets.UTF_16LE)
+                expect("camera $value got $line", line == "Камера $expected")
+            }
+            camera("423 м", "420 м")
+            camera("425 м", "430 м")
+            camera("43 м", "40 м")
+            camera("3 м", "10 м")
+            camera("1.2 км", "1.2 км")
+            event("Camera", """"action":"hide"""")
+            event("SpeedLimit.Alarm", """"value":false""")
+            AppSettings.setNavOverspeedTextEnabled(targetContext, false)
             event("Lanes", """"items":[{"dist":90,"distToManeuver":230,"recommended":["straight"],"allowed":["straight","left"]}]""")
             expect("intermediate lane", lastTurnMeters() == 90)
             event("Lanes", """"items":[]""")

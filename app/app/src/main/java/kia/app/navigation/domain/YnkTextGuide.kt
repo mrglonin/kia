@@ -94,10 +94,19 @@ internal class YnkTextGuide {
         private const val NEAR_METERS = 15
         private const val EVENT_MAX_METERS = 1_000
 
-        /** Крупный шаг, чтобы строка на приборке не менялась каждую секунду. */
+        /** Округляем только текст на приборке. Пороги показа проверяем по исходным метрам. */
+        internal fun cameraDistance(meters: Double, source: String?): String {
+            if (!meters.isFinite() || meters < 0.0) return ""
+            if (meters >= 1000.0 && source != null && (source.endsWith(" км") || source.endsWith(" km")))
+                return source
+            // The decoder already normalized the unit. Do not round a fraction twice near 5 m.
+            val whole = if (meters > 0) meters.toInt().coerceAtLeast(1) else 0
+            return "${roundMeters(whole)} м"
+        }
+
         internal fun roundMeters(meters: Int): Int {
-            val step = if (meters >= 100) 50 else 10
-            return maxOf(10, (meters + step / 2) / step * step)
+            if (meters <= 0) return 0
+            return ((meters + 5L) / 10).toInt().coerceIn(1, Int.MAX_VALUE / 10) * 10
         }
     }
 }

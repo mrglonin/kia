@@ -14,6 +14,34 @@ class YnkTextGuideTest {
     private fun light(meters: Int, color: String = "", seconds: Int? = null) =
         YnkTextGuide().apply { updateLight(YnkLight(meters, color, seconds), 0L) }
 
+    @Test fun cameraUsesTheSameStepWithoutChangingTheDecodedReading() {
+        assertEquals("420 м", YnkTextGuide.cameraDistance(424.9, "424,9 м"))
+        assertEquals("430 м", YnkTextGuide.cameraDistance(425.0, "425 m"))
+        assertEquals("40 м", YnkTextGuide.cameraDistance(43.0, "0.043 km"))
+        assertEquals("10 м", YnkTextGuide.cameraDistance(0.1, "0,1 м"))
+        assertEquals("0 м", YnkTextGuide.cameraDistance(0.0, "0 м"))
+        assertEquals("1,2 км", YnkTextGuide.cameraDistance(1200.0, "1,2 км"))
+    }
+
+    @Test fun distancesRoundToTensAndPositiveValuesNeverBecomeZero() {
+        for ((meters, expected) in listOf(0 to 0, 1 to 10, 4 to 10, 14 to 10, 15 to 20,
+            43 to 40, 99 to 100, 105 to 110, 423 to 420, 425 to 430, 999 to 1000)) {
+            assertEquals("$meters м", expected, YnkTextGuide.roundMeters(meters))
+        }
+    }
+
+    @Test fun thresholdsAndClosestEventUseUnroundedDistances() {
+        assertNull(light(101).text(lights, 0L))
+        assertEquals("Светофор", light(14).text(lights, 0L))
+        assertEquals("Светофор 20 м", light(15).text(lights, 0L))
+        assertEquals("Светофор 140 м", light(143).text(lights.copy(lightMeters = 150), 0L))
+        val guide = YnkTextGuide()
+        guide.updateEvents(listOf(YnkRoadEvent("Школа", 424), YnkRoadEvent("Камера", 423)), 0L)
+        assertEquals("Камера 420 м", guide.text(all, 0L))
+        guide.updateEvents(listOf(YnkRoadEvent("Камера", 0), YnkRoadEvent("ДТП", 1001)), 1L)
+        assertNull(guide.text(all, 1L))
+    }
+
     @Test fun lightAppearsWithinTheChosenDistanceAndLeavesAfterPassing() {
         val guide = light(130)
         assertNull(guide.text(lights, 0L))
@@ -30,7 +58,7 @@ class YnkTextGuideTest {
         val guide = light(100)
         assertEquals("Светофор 100 м", guide.text(lights, 0L))
         guide.updateLight(YnkLight(112, "", null), 1000L)
-        assertEquals("Светофор 100 м", guide.text(lights, 1000L))
+        assertEquals("Светофор 110 м", guide.text(lights, 1000L))
         guide.updateLight(YnkLight(121, "", null), 2000L)
         assertNull(guide.text(lights, 2000L))
         guide.updateLight(YnkLight(112, "", null), 3000L)
@@ -56,11 +84,11 @@ class YnkTextGuideTest {
             updateEvents(listOf(YnkRoadEvent("Школа", 1200), YnkRoadEvent("Камера", 320)), 0L)
             updateJam(8, 0L)
         }
-        assertEquals("Камера 300 м", guide.text(all, 0L))
+        assertEquals("Камера 320 м", guide.text(all, 0L))
         assertEquals("Пробки 8 баллов", guide.text(all, 5000L))
         assertNull(guide.text(all, 10_000L))
         assertNull(guide.text(all, 29_999L))
-        assertEquals("Камера 300 м", guide.text(all, 30_000L))
+        assertEquals("Камера 320 м", guide.text(all, 30_000L))
     }
 
     @Test fun aLightIsMoreImportantThanEvents() {

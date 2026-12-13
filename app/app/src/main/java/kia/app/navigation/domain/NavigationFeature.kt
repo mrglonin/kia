@@ -867,7 +867,8 @@ class NavigationFeature private constructor(context: Context) {
             }
             kia.app.navigation.capture.DirectNavigationMessage.Kind.CAMERA -> {
                 handler.removeCallbacks(directCameraExpiry)
-                directCameraDistance = if (message.active && state.active) message.text else ""
+                directCameraDistance = if (message.active && state.active)
+                    YnkTextGuide.cameraDistance(message.distanceMeters, message.text) else ""
                 if (!directCameraDistance!!.isEmpty()) {
                     handler.postDelayed(directCameraExpiry, NavigationFeature.DIRECT_CAMERA_FRESH_MS)
                 }
