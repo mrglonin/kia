@@ -29,7 +29,12 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def coordinate_key(lat, lon):
+    return (lat << 29) | (lon + 180000000)
+
+
 def records(blob):
+    require(len(blob) >= 16, "truncated KJX1 header")
     magic, step, cells, total = struct.unpack_from("<4sIII", blob)
     require(magic == b"KJX1" and step == 50000 and 0 < cells <= total, "invalid KJX1 header")
     start = 16 + 12 * cells
@@ -78,7 +83,8 @@ def baseline():
     return nodes
 
 
-def check(folder, names):
+def check(folder, names, *, conflict_keys=None, strict=False):
+    """Run all existing checks and optionally collect coordinates with conflicting bearings."""
     seen, overlaps, conflicts = {}, 0, 0
     totals, results = Counter(), []
     for name in names:
@@ -91,11 +97,13 @@ def check(folder, names):
         ref = baseline() if name == "kz" else {}
         original, hits = len(ref), 0
         for lat, lon, arms, bits in records(blob):
-            key = (lat << 29) | (lon + 180000000)
+            key = coordinate_key(lat, lon)
             if key in seen:
                 overlaps += 1
                 if seen[key] != bits:
                     conflicts += 1
+                    if conflict_keys is not None:
+                        conflict_keys.add(key)
             else:
                 seen[key] = bits
             counts[len(arms)] += 1
@@ -124,6 +132,8 @@ def check(folder, names):
             print("Atyrau 417 reference matches", hits, "/", original)
     print("Rows", sum(totals.values()), "T", totals[3], "X", totals[4], "unique", len(seen),
           "overlaps", overlaps, "conflicting geometry", conflicts)
+    if strict:
+        require(not conflicts, "conflicting geometry in cleaned packages")
     return results
 
 

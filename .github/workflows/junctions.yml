@@ -34,7 +34,9 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install osmium==4.4.0
       - name: Test junction filters
-        run: '"$RUNNER_TEMP/venv/bin/python" app/tools/junctions/test_build.py'
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" app/tools/junctions/test_build.py
+          "$RUNNER_TEMP/venv/bin/python" app/tools/junctions/test_catalog.py
       - name: Extract and verify intersections
         env:
           REGION: ${{ matrix.region }}
