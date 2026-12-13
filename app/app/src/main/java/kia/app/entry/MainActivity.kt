@@ -5160,6 +5160,23 @@ class MainActivity : Activity() {
             )
         }
         addActionGridColumns(panel, routeModes.size, *routeModes.toTypedArray())
+        if (AppSettings.ynkProfile(this)) {
+            panel.addView(roleText("Схемы Атырау · © OpenStreetMap contributors · ODbL", KiaTextRole.CAPTION,
+                MainActivity.COLOR_ACCENT_BLUE).apply {
+                minHeight = dp(48)
+                gravity = Gravity.CENTER_VERTICAL
+                setOnClickListener {
+                    val url = "https://www.openstreetmap.org/copyright"
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        val clipboard = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("OpenStreetMap", url))
+                        Toast.makeText(this@MainActivity, "Ссылка на лицензию скопирована", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            })
+        }
         if (finishDirectionAvailable) {
             finishCompassAutoToggle = addInlineSwitch(
                 panel,

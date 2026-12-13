@@ -1,5 +1,6 @@
 package kia.app.navigation.capture
 
+import kia.app.navigation.domain.OfflinePoint
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -49,6 +50,10 @@ internal data class YnkUpdate(
     /** true — пришло событие TrafficLevel; [jam] == null тогда значит «балл неизвестен». */
     val replaceJam: Boolean = false,
     val jam: Int? = null,
+    /** null — другое событие. Пустой список сбрасывает прежнюю геометрию целиком. */
+    val routePoints: List<OfflinePoint>? = null,
+    /** Только явный пустой массив Lanes.items подтверждает отсутствие знаков. */
+    val hasLaneItems: Boolean = false,
 ) {
     val hasFinish get() = !finishLat.isNaN() && !finishLon.isNaN()
     val hasPosition get() = !lat.isNaN() && !lon.isNaN()
@@ -101,6 +106,11 @@ internal object YnkDecoder : DirectPacketDecoder {
                 DirectNavigationUpdate("Состояние маршрута", json.optString("text").ifBlank { state.name },
                     ynk = YnkUpdate(routeState = state))
             }
+            "Route.Points" -> {
+                val points = routePoints(json)
+                DirectNavigationUpdate("Геометрия маршрута", "точек ${points.size}",
+                    ynk = YnkUpdate(routePoints = points))
+            }
             "Lanes" -> lanes(json.optJSONArray("items"))
             "TrafficLights" -> {
                 val light = light(json.optJSONArray("items"))
@@ -140,6 +150,23 @@ internal object YnkDecoder : DirectPacketDecoder {
         }
     }
 
+    /** ModHook.emitRouteExtras прореживает маршрут с целым шагом. В нём может быть больше 150 точек. */
+    private fun routePoints(json: JSONObject): List<OfflinePoint> {
+        val points = json.optJSONArray("points") ?: return emptyList()
+        val size = points.length()
+        if (size !in 2..320 || (json.opt("count") as? Number)?.toDouble() != size.toDouble()) return emptyList()
+        val result = ArrayList<OfflinePoint>(size)
+        for (i in 0 until size) {
+            // Пропуск повреждённой точки соединил бы две несмежные части дороги.
+            val point = points.optJSONObject(i) ?: return emptyList()
+            val lat = (point.opt("lat") as? Number)?.toDouble() ?: return emptyList()
+            val lon = (point.opt("lon") as? Number)?.toDouble() ?: return emptyList()
+            if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return emptyList()
+            result.add(OfflinePoint(lat, lon))
+        }
+        return result
+    }
+
     /** ModHook.emitEta заменяет нулевые компоненты на null. В 1.2.14 округление могло дать 60 минут. */
     private fun remainingTime(json: JSONObject): DirectNavigationUpdate? {
         if (json.isNull("day") && json.isNull("hour") && json.isNull("minute")) return null
@@ -176,7 +203,7 @@ internal object YnkDecoder : DirectPacketDecoder {
         val description = if (road == null) "" else main.optString("text").ifBlank { "есть" }
         return DirectNavigationUpdate("Полосы", description, road = road, replaceRoad = true,
             diagnosticDescription = description.ifBlank { "нет" },
-            ynk = YnkUpdate(replaceLaneSign = true, laneSign = sign))
+            ynk = YnkUpdate(replaceLaneSign = true, laneSign = sign, hasLaneItems = items?.length() != 0))
     }
 
     /** Если рекомендовано несколько направлений, выбирать за водителя нельзя. */

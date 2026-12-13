@@ -72,6 +72,40 @@ class YnkPacketTest {
         assertFalse(YnkRouteState.takesPriority(null, -1L, 0L))
     }
 
+    @Test fun onlyFreshGuidanceAcceptsRouteGeometryIncludingAnEarlyReroute() {
+        assertTrue("Route.Points" in YnkHookReceiver.FORWARD)
+        fun accepts(state: String?, event: String = "Route.Points", now: Long = 1001L) =
+            YnkHookReceiver.acceptsRouteData(event, state, 1000L, now)
+        for (state in YnkRouteState.entries) {
+            val name = state.name.lowercase()
+            assertEquals(name, state == YnkRouteState.ACTIVE || state == YnkRouteState.REROUTING, accepts(name))
+            assertFalse(name, accepts(name, "RouteActive"))
+            for (event in listOf("Maneuver", "Eta.DistanceLeft", "Lanes", "Destination")) {
+                assertEquals("$name $event", state == YnkRouteState.ACTIVE, accepts(name, event))
+            }
+        }
+        assertFalse(accepts(null))
+        assertFalse(accepts("unknown"))
+        assertFalse(accepts("active", now = 46001L))
+        assertTrue(accepts("active", "RouteActive", 46001L))
+        assertTrue(accepts(null, "Maneuver"))
+    }
+
+    @Test fun routePointsUseTheExtendedPacketLimitAndRejectOversizedLists() {
+        fun geometry(size: Int): Int {
+            val points = (1..size).joinToString(",") { """{"lat":51.123456,"lon":71.$it}""" }
+            val raw = """{"count":$size,"points":[$points],"event":"Route.Points"}"""
+            assertTrue(raw.length > 4096)
+            val packet = requireNotNull(YnkDecoder.packet(raw))
+            val update = requireNotNull(YnkDecoder.read(packet))
+            assertEquals(update, YnkDecoder.read(raw))
+            return requireNotNull(update.ynk?.routePoints).size
+        }
+        assertEquals(299, geometry(299))
+        assertEquals(320, geometry(320))
+        assertEquals(0, geometry(321))
+    }
+
     @Test fun parsedPacketsKeepBothTheEnvelopeAndTheBaseLimits() {
         val padding = "x".repeat(5000)
         val extended = """{"event":"Lanes","items":[],"extra":"$padding"}"""

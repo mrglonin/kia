@@ -14,6 +14,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.regex.Pattern
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kia.app.core.NavigationLog as AppLog
 import kia.app.core.StateStore
 import kia.app.core.model.NavigationState
@@ -42,6 +45,12 @@ class NavigationFeature private constructor(context: Context) {
     private var lastNavigationEnabled: Boolean = false
     private val handler: Handler = Handler(Looper.getMainLooper())
     private val directText = DirectRouteText()
+    private val offline = YnkOfflineGuide()
+    private var offlineSession: DirectRouteSession? = null
+    private var offlineGeneration = 0L
+    private val offlineExpiry = Runnable { synchronized(this@NavigationFeature) { refreshOffline() } }
+    private val offlineMove = Runnable { synchronized(this@NavigationFeature) { refreshOffline() } }
+    private val offlineWait = Runnable { synchronized(this@NavigationFeature) { refreshOffline() } }
     private val pendingDirectRoad = DirectPendingRoad()
     private val pendingDirectMetrics = DirectPendingMetrics()
     private val directReconnect get() = sender.directReconnect
@@ -864,6 +873,69 @@ class NavigationFeature private constructor(context: Context) {
         }
     }
 
+    // Один расчёт и максимум одна ожидающая линия. Чтение карты и поиск узлов не блокируют USB и UI.
+    private val offlineWorker by lazy {
+        ThreadPoolExecutor(0, 1, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(1),
+            ThreadPoolExecutor.DiscardOldestPolicy())
+    }
+    private val junctions by lazy {
+        app.assets.open("atyrau_junctions.tsv").bufferedReader().use { OfflineJunctions.read(it) }
+    }
+
+    private fun clearOffline(keepPosition: Boolean = false) {
+        offlineGeneration++
+        offlineSession = null
+        offline.clear(keepPosition)
+        handler.removeCallbacks(offlineExpiry)
+        handler.removeCallbacks(offlineMove)
+        handler.removeCallbacks(offlineWait)
+    }
+
+    private fun offlineCurrent(): Boolean {
+        val session = offlineSession ?: return false
+        return session === sender.directSession && session === AdapterGateway.get(app).directRouteSession() &&
+            confirmedDirectRoute() && ynkRouteState == YnkRouteState.ACTIVE && ynkRerouteSession == null &&
+            !directReconnect.holdsVisual(session) && AppSettings.ynkProfile(app)
+    }
+
+    private fun refreshOffline() {
+        if (!offline.matched || !offlineCurrent()) return
+        scheduleOfflineExpiry()
+        refreshYnkLanes(offlineRefresh = true)
+    }
+
+    private fun scheduleOfflineExpiry() {
+        handler.removeCallbacks(offlineExpiry)
+        val left = offline.validUntil() - SystemClock.elapsedRealtime()
+        if (left > 0) handler.postDelayed(offlineExpiry, left)
+    }
+
+    private fun matchOffline(points: List<OfflinePoint>, session: DirectRouteSession) {
+        if (sender.directSession !== session || !confirmedDirectRoute() ||
+            (ynkRouteState != YnkRouteState.ACTIVE && ynkRouteState != YnkRouteState.REROUTING)) return
+        val restore = offline.matched
+        clearOffline(keepPosition = true)
+        if (restore) refreshYnkLanes(offlineRefresh = true)
+        if (points.isEmpty()) return
+        offlineSession = session
+        val generation = offlineGeneration
+        offlineWorker.execute {
+            val route = try { junctions.match(points) } catch (e: Exception) {
+                AppLog.navigation(app, "YNK offline: " + e.javaClass.simpleName)
+                return@execute
+            }
+            handler.post {
+                synchronized(this@NavigationFeature) {
+                    if (generation != offlineGeneration || session !== sender.directSession ||
+                        session !== AdapterGateway.get(app).directRouteSession() || !confirmedDirectRoute()) return@post
+                    offline.install(route)
+                    AppLog.navigation(app, "YNK offline: узлов на маршруте " + route.crossings.size)
+                    refreshOffline()
+                }
+            }
+        }
+    }
+
     private val ynkLanes = YnkLaneGuide()
     private val ynkText = YnkTextGuide()
     /** Отсчёт секунд и смена сообщений идут и тогда, когда новых событий от YNK нет. */
@@ -906,11 +978,14 @@ class NavigationFeature private constructor(context: Context) {
         if (!AppSettings.ynkProfile(app) || session !== AdapterGateway.get(app).directRouteSession()) return
         update.routeState?.let { applyYnkRouteState(it, session) }
         val now = System.currentTimeMillis()
+        update.routePoints?.let { matchOffline(it, session) }
         if (update.replaceLaneSign) {
+            offline.lanes(update.hasLaneItems)
+            handler.removeCallbacks(offlineWait)
             ynkLanes.update(update.laneSign, SystemClock.elapsedRealtime())
             handler.removeCallbacks(ynkLanesExpiry)
             if (update.laneSign != null) handler.postDelayed(ynkLanesExpiry, YnkLaneGuide.FRESH_MS)
-            refreshYnkLanes()
+            refreshYnkLanes(offlineRefresh = offline.matched)
         }
         val tick = SystemClock.elapsedRealtime()
         if (update.replaceLight) ynkText.updateLight(update.light, tick)
@@ -925,6 +1000,15 @@ class NavigationFeature private constructor(context: Context) {
                 lastYandexHeadingAt = now
             }
             onGpsUpdated(now)
+            if (session === sender.directSession && state.active && !state.finishReached) {
+                offline.position(OfflinePoint(update.lat, update.lon), update.heading, update.speedKmh, update.accuracy, tick)
+                // В движении Position опережает Maneuver того же цикла. Даём YNK обновить метры,
+                // чтобы при проезде узла не послать на миг предыдущую дистанцию главного поворота.
+                if (offline.matched) {
+                    handler.removeCallbacks(offlineMove)
+                    if (update.speedKmh >= 5) handler.postDelayed(offlineMove, 160L) else refreshOffline()
+                }
+            }
         }
         if (!state.active || state.finishReached || state.source != DIRECT_SOURCE) return
         if (update.hasFinish) {
@@ -941,9 +1025,9 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     /** Пересчитывает стрелку на приборке: полосы ближайшего перекрёстка или сам манёвр. */
-    private fun refreshYnkLanes() {
+    private fun refreshYnkLanes(offlineRefresh: Boolean = false) {
         if (!state.active || state.finishReached || state.source != DIRECT_SOURCE || state.loading() || routeWaiting() ||
-            !AppSettings.navMicroManeuvers(app) || !NavigationModeSettings.isNormal(app) ||
+            (!offlineRefresh && !AppSettings.navMicroManeuvers(app)) || !NavigationModeSettings.isNormal(app) ||
             routeReroutingActive(System.currentTimeMillis()) || finishDirectionShouldOverride()) return
         val distance = nonZeroDistance(state.maneuverDistance)
         if (state.maneuver.isNullOrEmpty() || distance.isNullOrEmpty()) return
@@ -990,10 +1074,25 @@ class NavigationFeature private constructor(context: Context) {
     private fun interceptYnkLanes(
         actualManeuver: String, grayRoad: String?, distance: Float, km: Boolean, progressBucket: Int, force: Boolean,
     ): Boolean {
-        if (state.source != DIRECT_SOURCE || !AppSettings.ynkProfile(app) || !AppSettings.navMicroManeuvers(app) ||
-            !NavigationModeSettings.isNormal(app)) return false
-        val hint = ynkLanes.hint(if (km) distance * 1000f else distance,
-            AppSettings.navMicroMaxDistanceMeters(app), SystemClock.elapsedRealtime()) ?: return false
+        if (!ynkGuidance() || !AppSettings.ynkProfile(app) || !NavigationModeSettings.isNormal(app)) return false
+        val main = if (km) distance * 1000f else distance
+        val limit = if (AppSettings.navMicroManeuvers(app)) AppSettings.navMicroMaxDistanceMeters(app) else 0
+        val now = SystemClock.elapsedRealtime()
+        val lanes = if (limit > 0) ynkLanes.hint(main, limit, now) else null
+        val hint = lanes ?: run {
+            if (!grayRoad.isNullOrEmpty() || !offline.matched || !offlineCurrent()) return false
+            val geometry = offline.hint(actualManeuver, main, limit, now) ?: return false
+            val gray = grayRoadFromMask(geometry.mask)
+            val meters = geometry.straightMeters
+            if (meters == null) {
+                if (!interceptMainManeuverPreview(actualManeuver, gray, distance, km, progressBucket, force, false)) {
+                    clusterTx.rememberMainManeuver(actualManeuver, "", distance, km, progressBucket)
+                    clusterTx.sendManeuverWithGrayRoad(actualManeuver, gray, distance, km, progressBucket, force, false)
+                }
+                return true
+            }
+            YnkLaneHint("context_ra_forward", gray, meters, YnkLaneGuide.progress(meters, limit))
+        }
         clusterTx.rememberMainManeuver(actualManeuver, clean(grayRoad), distance, km, progressBucket)
         // A composite icon replaces the glyph of a slight turn with a straight arrow.
         if (hint.grayRoad.isEmpty() || !canMergeGrayRoad(hint.maneuver) ||
@@ -1015,6 +1114,7 @@ class NavigationFeature private constructor(context: Context) {
         fun route(active: Boolean) = handleDirect(
             DirectNavigationMessage(DirectNavigationMessage.Kind.ROUTE_ACTIVE, "", 0.0, "", 0, active), session)
         if (changed) {
+            if (next != YnkRouteState.ACTIVE) clearOffline()
             ynkPreviewSession = null
             handler.removeCallbacks(ynkRouteTimeout)
             // ACTIVE can precede the second calculation frame. Keep this repeat until release.
@@ -1188,6 +1288,7 @@ class NavigationFeature private constructor(context: Context) {
             session !== AdapterGateway.get(app).directRouteSession()) return
         clearClusterVisualHold()
         resetNavigationTextCache()
+        if (offline.matched) scheduleOfflineExpiry()
         resendCurrentVisual()
         sendConfiguredText()
         resendKnownRouteData()
@@ -1329,6 +1430,12 @@ class NavigationFeature private constructor(context: Context) {
         if (!state.active && !NavigationFeature.isFinishManeuver(message.maneuver)) activateDirectRoute(session, maneuver = true)
         if (!state.active) return
         val now = System.currentTimeMillis()
+        if (session === offlineSession && ynkRouteState == YnkRouteState.ACTIVE) {
+            if (offline.maneuver(SystemClock.elapsedRealtime())) {
+                handler.postDelayed(offlineWait, YnkOfflineGuide.LANES_WAIT_MS)
+            }
+            if (offline.matched) scheduleOfflineExpiry()
+        }
         val roadChanged = directText.afterRoad.isNotEmpty() && message.text != null && message.text != directText.afterRoad
         val turnChanged = directText.maneuver(message.maneuver, message.distanceMeters.toFloat(), message.text)
         dashboardRoadLimit = if (turnChanged || roadChanged || isFinishManeuver(message.maneuver))
@@ -1359,6 +1466,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun resetDirectRouteContext() {
+        clearOffline()
         cancelYnkReroute()
         if (dashboardRoadLimit.source == NavigationSourcePolicy.SOURCE_DIRECT) dashboardRoadLimit = DashboardRoadSpeedLimit.NONE
         pendingDirectRoad.clear()
@@ -1403,6 +1511,7 @@ class NavigationFeature private constructor(context: Context) {
                 return false
             }
             DirectReconnectRoute.Action.REBIND -> {
+                clearOffline()
                 val ready = requireNotNull(current)
                 val rerouting = ready.ynkProfile && (ynkRerouteSession != null || ynkRerouteReceived())
                 cancelYnkReroute()
@@ -2286,6 +2395,7 @@ class NavigationFeature private constructor(context: Context) {
     @kotlin.jvm.Synchronized
     fun setActive(active: Boolean, source: String?) {
         if (!active) {
+            clearOffline()
             cancelYnkReroute()
             handler.removeCallbacks(etaRepeat)
             directReconnect.cancel()
@@ -9450,6 +9560,7 @@ class NavigationFeature private constructor(context: Context) {
         if (selected == previous) return
         appliedSource = selected
         if (selected.ynk != previous.ynk) {
+            clearOffline()
             handler.removeCallbacks(ynkRouteTimeout)
             cancelYnkReroute()
             ynkRouteState = null
@@ -10917,6 +11028,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private fun markFinishReached(source: String?) {
+        clearOffline()
         if (state.source == DIRECT_SOURCE) directText.clear()
         val now: Long = System.currentTimeMillis()
         val preserveRoadContext: Boolean = shouldPreserveRoadContext(source, now)

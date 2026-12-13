@@ -42,7 +42,7 @@ internal class YnkLaneGuide {
         private const val MAIN_TOLERANCE_METERS = 12
         private const val EMPTY_METERS = 10
 
-        private fun progress(meters: Int, maxMeters: Int): Int =
+        fun progress(meters: Int, maxMeters: Int): Int =
             if (meters <= EMPTY_METERS) 0 else Math.round(meters * 9f / maxMeters).coerceIn(0, 9)
     }
 }

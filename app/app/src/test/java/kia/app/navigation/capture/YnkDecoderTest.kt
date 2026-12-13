@@ -1,5 +1,6 @@
 package kia.app.navigation.capture
 
+import kia.app.navigation.domain.OfflinePoint
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -16,11 +17,64 @@ class YnkDecoderTest {
         assertNull(YnkDecoder.read("not json"))
     }
 
+    @Test fun modHookPointsKeepOrderAndDoNotEnterTheDiagnosticSummary() {
+        val raw = """{"count":2,"points":[{"lat":51.123456,"lon":71.987654},
+            {"lat":-35.123456,"lon":-178}],"event":"Route.Points"}"""
+        val packet = requireNotNull(YnkDecoder.packet(raw))
+        val update = requireNotNull(YnkDecoder.read(packet))
+        assertEquals(listOf(OfflinePoint(51.123456, 71.987654), OfflinePoint(-35.123456, -178.0)),
+            update.ynk?.routePoints)
+        assertEquals("точек 2", update.diagnosticDescription)
+        assertEquals("точек 2", YnkDiagnostics.brief(packet.json))
+        assertFalse(requireNotNull(update.ynk).hasLaneItems)
+        assertNull(YnkDecoder.read("""{"event":"RouteState","value":"active"}""")!!.ynk!!.routePoints)
+        assertNull(DirectNavDecoder.read(packet))
+    }
+
+    @Test fun invalidGeometryClearsTheWholePreviousRoute() {
+        val point = """{"lat":51.12,"lon":71.43}"""
+        fun checkEmpty(fields: String) {
+            val update = YnkDecoder.read("""{"event":"Route.Points",$fields}""")
+            assertEquals(fields, emptyList<OfflinePoint>(), update?.ynk?.routePoints)
+        }
+        for (bad in listOf("null", "false", "[]", "{}", """{"lat":5}""", """{"lon":5}""",
+            """{"lat":null,"lon":5}""", """{"lat":"51","lon":5}""", """{"lat":0,"lon":true}""",
+            """{"lat":90.01,"lon":0}""", """{"lat":-91,"lon":0}""", """{"lat":0,"lon":181}""",
+            """{"lat":0,"lon":-180.1}""")) {
+            checkEmpty(""""count":3,"points":[$point,$bad,$point]""")
+        }
+        checkEmpty(""""count":0,"points":[]""")
+        checkEmpty(""""count":1,"points":[$point]""")
+        checkEmpty(""""count":2""")
+        checkEmpty(""""count":2,"points":{}""")
+        checkEmpty(""""points":[$point,$point]""")
+        for (count in listOf("null", "3", "2.5", "\"2\"")) {
+            checkEmpty(""""count":$count,"points":[$point,$point]""")
+        }
+    }
+
+    @Test fun onlyAnExplicitEmptyLaneListReportsNoSigns() {
+        fun lanes(fields: String) = YnkDecoder.read("""{"event":"Lanes",$fields}""")!!.ynk!!
+        val empty = lanes(""""items":[]""")
+        assertTrue(empty.replaceLaneSign)
+        assertFalse(empty.hasLaneItems)
+        assertNull(empty.routePoints)
+        for (items in listOf("null", "{}", "false", "[null]", "[{}]",
+            """[{"dist":50,"allowed":["left","straight"],"recommended":["left","straight"]}]""")) {
+            val update = lanes(""""items":$items""")
+            assertTrue(items, update.hasLaneItems)
+            assertTrue(items, update.replaceLaneSign)
+            assertNull(items, update.laneSign)
+        }
+        assertTrue(YnkDecoder.read("""{"event":"Lanes"}""")!!.ynk!!.hasLaneItems)
+    }
+
     @Test fun lanesBecomeAllDirectionsOfTheNearestManeuver() {
         val road = YnkDecoder.read("""{"event":"Lanes","items":[
             {"dist":90,"distToManeuver":null,"allowed":["left"]},
             {"dist":120,"distToManeuver":30,"allowed":["straight","right_slight"]}]}""")!!
         assertTrue(road.replaceRoad)
+        assertTrue(road.ynk!!.hasLaneItems)
         assertEquals(DirectRoadHint(straight = true, left = false, right = true, meters = 150), road.road)
     }
 

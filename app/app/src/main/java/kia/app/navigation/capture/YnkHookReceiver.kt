@@ -29,13 +29,9 @@ class YnkHookReceiver : BroadcastReceiver() {
             AppLog.navigation(context, "YNK hook: принято $count событий, последнее $event")
         }
         // RouteState точнее RouteActive: знает про загрузку, перестроение и финиш. Старым версиям YNK хватает RouteActive.
-        if (event == "RouteActive" || event in ROUTE_DATA) {
+        if (event in ROUTE_DATA) {
             val state = YnkHookState.get("RouteState")?.optString("value")
-            if (YnkRouteState.takesPriority(state, YnkHookState.ageBase("RouteState"), now)) {
-                // A late turn can otherwise restart a stopped route, and late ETA can leak into the next one.
-                // During rerouting MapKit can still report the old turn. YNK replays guidance on ACTIVE.
-                if (event == "RouteActive" || YnkRouteState.of(state) in NO_GUIDANCE) return
-            }
+            if (!acceptsRouteData(event, state, YnkHookState.ageBase("RouteState"), now)) return
         }
         if (event in FORWARD) {
             try { DirectNavIngress.acceptYnk(context.applicationContext, packet) }
@@ -53,15 +49,24 @@ class YnkHookReceiver : BroadcastReceiver() {
         internal val FORWARD = setOf(
             "RouteActive", "Maneuver", "Maneuver.ExitNumber", "Eta.DistanceLeft", "Eta.TimeLeft",
             "Eta.ArrivalTime", "SpeedLimit", "SpeedLimit.Alarm", "Camera",
-            "RouteState", "Lanes", "Destination", "Position", "RoadName",
+            "RouteState", "Route.Points", "Lanes", "Destination", "Position", "RoadName",
             "TrafficLights", "Alert", "TrafficLevel",
         )
 
-        private val NO_GUIDANCE = setOf(YnkRouteState.OFF, YnkRouteState.ERROR, YnkRouteState.FINISHED,
-            YnkRouteState.LOADING, YnkRouteState.READY, YnkRouteState.REROUTING)
         private val ROUTE_DATA = setOf(
             "Maneuver", "Maneuver.ExitNumber", "Eta.DistanceLeft", "Eta.TimeLeft", "Eta.ArrivalTime",
-            "Lanes", "Destination",
+            "RouteActive", "Route.Points", "Lanes", "Destination",
         )
+
+        internal fun acceptsRouteData(event: String, state: String?, receivedAt: Long, now: Long): Boolean {
+            if (!YnkRouteState.takesPriority(state, receivedAt, now)) return event != "Route.Points"
+            // При перестроении манёвр и ETA ещё могут быть старыми. YNK повторит их на ACTIVE,
+            // а геометрию нового маршрута может передать единственный раз во время REROUTING.
+            return when (YnkRouteState.of(state)) {
+                YnkRouteState.ACTIVE -> event != "RouteActive"
+                YnkRouteState.REROUTING -> event == "Route.Points"
+                else -> false
+            }
+        }
     }
 }

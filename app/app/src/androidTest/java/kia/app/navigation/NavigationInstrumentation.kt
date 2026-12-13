@@ -30,6 +30,7 @@ class NavigationInstrumentation : Instrumentation() {
     private var arrival = false
     private var fix415 = false
     private var gray416 = false
+    private var offline417 = false
     private data class Write(val ms: Long, val bytes: List<Int>) {
         val cmd get() = bytes[4]
     }
@@ -42,6 +43,7 @@ class NavigationInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         liveSeconds = arguments?.getString("liveSeconds")?.toIntOrNull()?.coerceIn(0, 180) ?: 0
+        offline417 = liveSeconds == 0 && arguments?.getString("offline417") == "true"
         gray416 = liveSeconds == 0 && arguments?.getString("gray416") == "true"
         fix415 = liveSeconds == 0 && !gray416 && arguments?.getString("fix415") == "true"
         arrival = gray416 || fix415 || liveSeconds > 0 && arguments?.getString("arrival") == "true"
@@ -63,7 +65,7 @@ class NavigationInstrumentation : Instrumentation() {
                 AppSettings.setNavEtaTimeMode(app, if (arrival) AppSettings.NAV_ETA_TIME_ARRIVAL
                     else AppSettings.NAV_ETA_TIME_REMAINING)
                 AppSettings.setNavMicroManeuvers(app, !fix415)
-                if (fix415 || gray416) AppSettings.setNavFinishCompassAuto(app, false)
+                if (fix415 || gray416 || offline417) AppSettings.setNavFinishCompassAuto(app, false)
                 AppSettings.setNavMicroMaxDistanceMeters(app, 150)
                 attachPort(if (liveSeconds > 0) 91L else 90L)
             }
@@ -71,6 +73,8 @@ class NavigationInstrumentation : Instrumentation() {
                 // No injected events in this mode. Only Android broadcasts from the running Navigator.
                 val names = listOf("Heartbeat", "RouteState", "Maneuver", "Eta.DistanceLeft", "Eta.TimeLeft", "Eta.ArrivalTime")
                 SystemClock.sleep(liveSeconds * 1000L)
+                result.putString("geometry", listOf("Route.Points", "Position", "Lanes").associateWith { YnkHookState.count(it) }.toString())
+                result.putString("turnDistances", packetsForReport())
                 result.putString("received", names.associateWith { YnkHookState.count(it) }.toString())
                 for (name in names) expect(name, YnkHookState.count(name) > 0)
                 for (cmd in listOf(0x47, 0x48, 0x49)) {
@@ -102,6 +106,9 @@ class NavigationInstrumentation : Instrumentation() {
                 result.putString("routesWithTurnDistanceTime", segments.count {
                     it.containsAll(listOf(0x45, 0x47, 0x49))
                 }.toString())
+            } else if (offline417) {
+                scriptedOffline()
+                result.putString("turnDistances", packetsForReport())
             } else if (gray416) {
                 scriptedGrayRoad()
             } else if (fix415) {
@@ -135,6 +142,100 @@ class NavigationInstrumentation : Instrumentation() {
 
     private fun leftTurn() = event("Maneuver",
         """"sign":"turn_left","distance":640,"metric":"м","nextRoad":"Абая"""")
+
+    private fun packetsForReport() = frames.toList().filter { isTurn(it) }.map { frame ->
+        frame.subList(5, 9).joinToString(" ") { it.toString(16).padStart(2, '0') } + "/" + turnMeters(frame)
+    }.distinct().take(24).toString()
+
+    private fun scriptedOffline() {
+        // Public road geometry, Atyrau. © OpenStreetMap contributors, ODbL 1.0.
+        val points = """[{"lat":47.11191,"lon":51.893046},
+            {"lat":47.1109541,"lon":51.8932298},
+            {"lat":47.110037,"lon":51.8934084},
+            {"lat":47.1091721,"lon":51.8935955},
+            {"lat":47.1080705,"lon":51.8938245},
+            {"lat":47.1073179,"lon":51.893983},
+            {"lat":47.1065199,"lon":51.8941507},
+            {"lat":47.1062379,"lon":51.8942097},
+            {"lat":47.1063488,"lon":51.8955116}]"""
+        fun geometry() = event("Route.Points", """"count":9,"points":$points""")
+        fun position(lat: Double = 47.11191, lon: Double = 51.893046, accuracy: Int = 4) =
+            event("Position", """"lat":$lat,"lon":$lon,"accuracy":$accuracy,"speed":0""")
+        fun noLanes() = event("Lanes", """"items":[]""")
+        fun left(m: Int) = event("Maneuver", """"sign":"turn_left","distance":$m,"metric":"м","nextRoad":"Кулманова"""")
+        fun checkIcon(label: String, icon: List<Int>, meters: Int) {
+            val last = frames.lastOrNull { isTurn(it) }
+            expect("$label got ${last?.subList(5, 12)}", last != null && last.subList(5, 9) == icon &&
+                turnMeters(last) == meters)
+        }
+        // USB distances are quantized to 10 m. 107 m becomes 110 and 637 becomes 640.
+        val basic = listOf(13, 0, 0, 0x24)
+        val all = listOf(13, 8, 17, 0x24)
+        val early = listOf(13, 8, 1, 0)
+        onMain {
+            route("off")
+            route("active")
+            event("Eta.DistanceLeft", """"value":736,"metric":"м"""")
+            geometry()
+            left(637)
+            noLanes()
+        }
+        SystemClock.sleep(1500)
+        onMain {
+            checkIcon("no fix", basic, 640)
+            position()
+            checkIcon("first straight left only", early, 110)
+            position(accuracy = 60)
+            checkIcon("poor GPS", basic, 640)
+            position(47.11191, 51.895)
+            checkIcon("off track", basic, 640)
+            AppSettings.setNavMicroManeuvers(targetContext, false)
+            position()
+            checkIcon("only the official maneuver with assistant off", all, 640)
+            event("Lanes", """"items":[{"dist":637,"distToManeuver":0,"recommended":["left"],"allowed":["left","straight"]}]""")
+            checkIcon("real lanes replace map", listOf(13, 8, 1, 0x24), 640)
+            noLanes()
+            checkIcon("restore map", all, 640)
+            turn(637)
+            checkIcon("opposite direction", listOf(13, 0, 0, 12), 640)
+            left(560)
+            checkIcon("wrong distance", basic, 560)
+            left(637)
+            event("Route.Points", """"count":0,"points":[]""")
+            checkIcon("discard replaced geometry", basic, 640)
+            route("rerouting")
+            geometry()
+            position()
+        }
+        SystemClock.sleep(500)
+        onMain {
+            expect("no arrows during reroute", frames.lastOrNull { isVisual(it) }?.let { isCalculation(it) } == true)
+            route("active")
+            left(637)
+            noLanes()
+        }
+        SystemClock.sleep(1000)
+        onMain {
+            checkIcon("geometry received only while rerouting", all, 640)
+            geometry()
+            route("off")
+            route("active")
+            left(637)
+            position()
+            noLanes()
+        }
+        SystemClock.sleep(1400)
+        onMain {
+            checkIcon("worker from stopped route", basic, 640)
+            geometry()
+            left(637)
+        }
+        SystemClock.sleep(1600)
+        onMain {
+            checkIcon("no Lanes event", all, 640)
+            route("off")
+        }
+    }
 
     private fun scriptedGrayRoad() = onMain {
         fun sign(meters: Int, recommended: String, vararg allowed: String): String {
