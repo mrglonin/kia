@@ -56,12 +56,21 @@ def source_url(region):
 def fetch(region, cache):
     url = source_url(region)
     target = cache / url.rsplit("/", 1)[1]
+    partial = target.with_suffix(".part")
     if not target.exists():
-        partial = target.with_suffix(".part")
         print("Downloading", url, flush=True)
-        subprocess.run(["curl", "-fLsS", "--retry", "4", "--connect-timeout", "30",
-                        "--speed-limit", "10000", "--speed-time", "60", "-C", "-",
-                        "-o", str(partial), url], check=True)
+        # Keep partial bytes between CI retries. A second curl invocation computes
+        # the resume offset again after a transfer interrupted mid-response.
+        for attempt in range(2):
+            result = subprocess.run([
+                "curl", "-fLsS", "--retry", "3", "--retry-all-errors", "--retry-delay", "4",
+                "--connect-timeout", "25", "--speed-limit", "10000", "--speed-time", "60",
+                "-C", "-", "-o", str(partial), url,
+            ])
+            if result.returncode == 0:
+                break
+            if attempt or result.returncode not in (18, 28, 52, 55, 56, 92):
+                result.check_returncode()
     else:
         partial = target
     md5, sha = hashlib.md5(), hashlib.sha256()

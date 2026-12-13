@@ -2,6 +2,12 @@ name: Offline junction maps
 
 on:
   workflow_dispatch:
+    inputs:
+      regions:
+        description: 'JSON array of region IDs, see app/tools/junctions'
+        type: string
+        required: true
+        default: '["kz","ru-central","ru-south","ru-volga","ru-ural","ru-siberia","ru-northwest","ru-caucasus","ru-fareast"]'
 
 permissions:
   contents: read
@@ -15,16 +21,20 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        region: [kz, ru-central, ru-south, ru-volga, ru-ural, ru-siberia, ru-northwest, ru-caucasus, ru-fareast]
+        region: ${{ fromJSON(inputs.regions) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: app/tools
+          sparse-checkout: |
+            app/tools
+            app/app/src/main/assets
       - name: Install Python tools
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install osmium==4.4.0
+      - name: Test junction filters
+        run: '"$RUNNER_TEMP/venv/bin/python" app/tools/junctions/test_build.py'
       - name: Extract and verify intersections
         env:
           REGION: ${{ matrix.region }}
