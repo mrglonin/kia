@@ -46,7 +46,7 @@ internal class JunctionDownloads private constructor(private val app: Applicatio
         private set
     var percent = -1
         private set
-    var catalog = runCatching { MapEdition.catalog(prefs.getString("catalog", "")!!) }.getOrDefault(emptyMap())
+    var catalog = MapEdition.localCatalog(app)
         private set
     var installed = readInstalled()
         private set

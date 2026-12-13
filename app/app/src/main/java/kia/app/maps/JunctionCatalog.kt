@@ -41,6 +41,15 @@ internal data class MapEdition(val region: MapRegion, val date: LocalDate, val b
             return MapEdition(region, LocalDate.parse(obj.getString("date")), bytes, count, sha)
         }
 
+        /** Cached metadata only. A download always rechecks the server catalog. */
+        fun localCatalog(context: android.content.Context): Map<MapRegion, MapEdition> {
+            val prefs = context.createDeviceProtectedStorageContext().getSharedPreferences("junctions", android.content.Context.MODE_PRIVATE)
+            val cached = prefs.getString("catalog", null)
+            return cached?.let { runCatching { catalog(it) }.getOrNull() } ?: runCatching {
+                context.assets.open("junction_catalog.json").bufferedReader().use { catalog(it.readText()) }
+            }.getOrDefault(emptyMap())
+        }
+
         fun catalog(raw: String): Map<MapRegion, MapEdition> {
             val obj = JSONObject(raw)
             require(obj.getInt("format") == 1)

@@ -1,0 +1,158 @@
+{
+  "format": 1,
+  "attribution": "© OpenStreetMap contributors",
+  "copyright": "https://www.openstreetmap.org/copyright",
+  "license": "https://opendatacommons.org/licenses/odbl/1-0/",
+  "packages": [
+    {
+      "id": "kz",
+      "date": "2026-12-12",
+      "count": 200962,
+      "size": 2135624,
+      "sha256": "8825a80455aad6f0704086da7b972387de79d85ca19bfb7c9c7684643abc255a",
+      "file": "kz-8825a80455aad6f0.bin",
+      "sources": [
+        {
+          "url": "https://download.geofabrik.de/asia/kazakhstan/kazakhstan-261212.osm.pbf",
+          "md5": "91391a0bbdfda0324639c85c8e3059e6",
+          "sha256": "e10cf733dcc0aa8953eab5c4bfa74d4c4901f82ec6031b4263d8b186914497da",
+          "timestamp": "2026-12-12T21:21:21Z"
+        }
+      ]
+    },
+    {
+      "id": "ru-central",
+      "date": "2026-12-12",
+      "count": 282161,
+      "size": 3101550,
+      "sha256": "6eb0dc063f7aee14532a058f30a7d9711dfd704d89c159c3928d4667e8625dc4",
+      "file": "ru-central-6eb0dc063f7aee14.bin",
+      "sources": [
+        {
+          "url": "https://download.geofabrik.de/russia/central-fed-district/central-fed-district-261212.osm.pbf",
+          "md5": "9e26970670c0b1096454fee6939c906c",
+          "sha256": "51ba67b4af2bfef169aa9ff7c395531938f08d882aa2c543420ffdb9fe749f99",
+          "timestamp": "2026-12-12T21:21:21Z"
+        }
+      ]
+    },
+    {
+      "id": "ru-south",
+      "date": "2026-12-12",
+      "count": 189745,
+      "size": 1995074,
+      "sha256": "70b1698b42a3b7a770df4a183422a520a83f0649894ba64ad3c2e63a426737d4",
+      "file": "ru-south-70b1698b42a3b7a7.bin",
+      "sources": [
+        {
+          "url": "https://download.geofabrik.de/russia/south-fed-district/south-fed-district-261212.osm.pbf",
+          "md5": "c2d288b4879c02f20c3c81ad817aefc9",
+          "sha256": "3b1dc067e1ce8f565a168f5db642ee53b4ae6d5765afda35d84c950d49589919",
+          "timestamp": "2026-12-12T21:21:21Z"
+        },
+        {
+          "url": "https://download.geofabrik.de/russia/crimean-fed-district/crimean-fed-district-261212.osm.pbf",
+          "md5": "08d3e748a561199e3795a797b3be0dde",
+          "sha256": "075f2b1b10539052a0d69818e150f51b3e9cdc5b1b98f1bdf5f0cb2fe344b6ac",
+          "timestamp": "2026-12-12T21:21:21Z"
+        }
+      ]
+    },
+    {
+      "id": "ru-volga",
+      "date": "2026-12-12",
+      "count": 307303,
+      "size": 3379574,
+      "sha256": "40572b168fa15771e202c514d3eaef60dee746c7585bd0554909537cb988db0f",
+      "file": "ru-volga-40572b168fa15771.bin",
+      "sources": [
+        {
+          "url": "https://download.geofabrik.de/russia/volga-fed-district/volga-fed-district-261212.osm.pbf",
+          "md5": "263b19d0518bcc8597bc168583d0e162",
+          "sha256": "5d71b9f03e29b4d2cb9c5b98dffe5a92d67e598365592d3fb794cad58a88357c",
+          "timestamp": "2026-12-12T21:21:21Z"
+        }
+      ]
+    },
+    {
+      "id": "ru-ural",
+      "date": "2026-12-12",
+      "count": 120522,
+      "size": 1323544,
+      "sha256": "08d828dbc56eb7227b6f76f7e61c7c1a5a7c0f75703badf99f5f8eb242212e1c",
+      "file": "ru-ural-08d828dbc56eb722.bin",
+      "sources": [
+        {
+          "url": "https://download.geofabrik.de/russia/ural-fed-district/ural-fed-district-261212.osm.pbf",
+          "md5": "cf541eae406ac6bc77f50b3d80d08320",
+          "sha256": "337ad111d879d6eab8c13ad78bcbe6ae34afcbd3601abab31490f02d7b8f0052",
+          "timestamp": "2026-12-12T21:21:21Z"
+        }
+      ]
+    },
+    {
+      "id": "ru-siberia",
+      "date": "2026-12-12",
+      "count": 197790,
+      "size": 2169460,
+      "sha256": "2c3f03067e6f763113f445120c2f78bd0b9c27bfc1b7da745b7cc32e73a84185",
+      "file": "ru-siberia-2c3f03067e6f7631.bin",
+      "sources": [
+        {
+          "url": "https://download.geofabrik.de/russia/siberian-fed-district/siberian-fed-district-261212.osm.pbf",
+          "md5": "5bc3cdb092bd730eab983ae537f7301b",
+          "sha256": "cfdd7eac5490dd29f41dfef89be8ed60a4e112386f4c1b4c17e57f72f0bada08",
+          "timestamp": "2026-12-12T21:21:21Z"
+        }
+      ]
+    },
+    {
+      "id": "ru-northwest",
+      "date": "2026-12-12",
+      "count": 116820,
+      "size": 1325956,
+      "sha256": "062be1565c3fdabd79f296438655c30c7f60acadae07cdcfcd434e9b7135708b",
+      "file": "ru-northwest-062be1565c3fdabd.bin",
+      "sources": [
+        {
+          "url": "https://download.geofabrik.de/russia/northwestern-fed-district/northwestern-fed-district-261212.osm.pbf",
+          "md5": "06370de6407ea5782edd17de626fb9c7",
+          "sha256": "11b833f1f7206717b19cf7fcd64b6b626aad8ee2802253d9b5a37294886cd84b",
+          "timestamp": "2026-12-12T21:21:21Z"
+        }
+      ]
+    },
+    {
+      "id": "ru-caucasus",
+      "date": "2026-12-12",
+      "count": 95489,
+      "size": 991218,
+      "sha256": "391c5e8f61ff1a2294afc08af52db4e2bb8b0f975298d367329347179a21f825",
+      "file": "ru-caucasus-391c5e8f61ff1a22.bin",
+      "sources": [
+        {
+          "url": "https://download.geofabrik.de/russia/north-caucasus-fed-district/north-caucasus-fed-district-261212.osm.pbf",
+          "md5": "80f3790d7a8009d19b3fad9f3b31e235",
+          "sha256": "8c6f2440db18d5920ab7051ddd920c18b548f2a2fcc5f77903b98e2f27f25af4",
+          "timestamp": "2026-12-12T21:21:21Z"
+        }
+      ]
+    },
+    {
+      "id": "ru-fareast",
+      "date": "2026-12-12",
+      "count": 53923,
+      "size": 601286,
+      "sha256": "f590241ab6bea7658bd2ade8c568b529acb74b4bea0e6859965c3ba3d8dce7b4",
+      "file": "ru-fareast-f590241ab6bea765.bin",
+      "sources": [
+        {
+          "url": "https://download.geofabrik.de/russia/far-eastern-fed-district/far-eastern-fed-district-261212.osm.pbf",
+          "md5": "d8f35f6f76e4080118ba55815c03a420",
+          "sha256": "f6143b339b2d063441a2243ac34519b96d9f21ef9701234e47712284b00988d7",
+          "timestamp": "2026-12-12T21:21:21Z"
+        }
+      ]
+    }
+  ]
+}
