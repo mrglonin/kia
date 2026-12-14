@@ -10245,7 +10245,9 @@ class NavigationFeature private constructor(context: Context) {
         }
         val duration = if (remaining) durationHourMinute(state.routeTime) else null
         val time = duration ?: arrivalHourMinute(state.arrivalTime) ?: return
-        val key = (if (remaining) "remaining|" else "arrival|") + time[0] + ":" + time[1]
+        // Other sources can fall back to arrival when a duration is not available.
+        val sendingDuration = duration != null
+        val key = (if (sendingDuration) "remaining|" else "arrival|") + time[0] + ":" + time[1]
         if (!repeat && key == lastSentEtaTimeKey) return
         rememberRouteWrite(confirmedDirectRoute(), { lastSentEtaTimeKey = key }) {
             sender.sendEtaTime(time[0], time[1])

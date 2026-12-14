@@ -18,6 +18,7 @@ object AdapterProtocol {
     const val CMD_ETA: Int = 0x47
     const val CMD_NAV_ON: Int = 0x48
     const val CMD_ETA_TIME: Int = 0x49
+    private const val ETA_HOURS_MINUTES: Byte = 0x09
     const val CMD_NAV_TEXT: Int = 0x4A
     const val CMD_FIRMWARE: Int = 0x55
     const val CMD_VERSION: Int = 0x56
@@ -302,18 +303,16 @@ object AdapterProtocol {
 
     @JvmStatic
     fun etaTime(hour: Int, minute: Int): ByteArray? {
-        val frame: ByteArray =
+        // The caller selects arrival or duration. Both use hours/minutes at the cluster.
+        // The adapter reads Type at offset 7. Keep the checksum in its own byte at 8.
+        return packet(
+            CMD_ETA_TIME,
             byteArrayOf(
-                0xBB.toByte(),
-                0x41,
-                0xA1.toByte(),
-                0x08,
-                AdapterProtocol.CMD_ETA_TIME.toByte(),
-                AdapterProtocol.clamp(hour, 0, 23).toByte(),
-                AdapterProtocol.clamp(minute, 0, 59).toByte(),
-                0,
-            )
-        return AdapterProtocol.checksum(frame)
+                clamp(hour, 0, 23).toByte(),
+                clamp(minute, 0, 59).toByte(),
+                ETA_HOURS_MINUTES,
+            ),
+        )
     }
 
     @JvmStatic

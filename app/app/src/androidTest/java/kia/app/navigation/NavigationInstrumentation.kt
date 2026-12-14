@@ -98,7 +98,7 @@ class NavigationInstrumentation : Instrumentation() {
                 result.putString("compassDuringPreview", interruptions.toString())
                 result.putString("calculationBeforeFirstTurn", beforeTurn.count { isCalculation(it) }.toString())
                 result.putString("loadingBeforeFirstTurn", beforeTurn.count { it == loadingFrame }.toString())
-                result.putString("time", packets.filter { it[4] == 0x49 }.map { it.subList(5, 7) }.distinct().toString())
+                result.putString("time", packets.filter { it[4] == 0x49 }.map { it.subList(5, 8) }.distinct().toString())
                 result.putString("compass", packets.count { it[4] == 0x45 && it[5] == 8 }.toString())
                 val segments = mutableListOf<MutableSet<Int>>(mutableSetOf())
                 for (frame in packets) {
@@ -140,10 +140,13 @@ class NavigationInstrumentation : Instrumentation() {
     private fun Write.matchesTurn(icon: List<Int>, meters: Int) = cmd == 0x45 &&
         bytes.subList(5, 9) == icon && bytes[11] == 0 && turnMeters(bytes) == meters
 
+    private fun List<Int>.isEta(hour: Int, minute: Int) =
+        size == 9 && this[3] == 9 && this[4] == 0x49 && subList(5, 8) == listOf(hour, minute, 0x09)
+
     private fun List<Write>.etaPairs(km: Int, tenth: Int, hour: Int, minute: Int) =
         zipWithNext().mapNotNull { (distance, time) ->
             if (distance.cmd == 0x47 && distance.bytes.subList(6, 10) == listOf(0, km, tenth, 1) &&
-                time.cmd == 0x49 && time.bytes.subList(5, 7) == listOf(hour, minute)) time.ms else null
+                time.bytes.isEta(hour, minute)) time.ms else null
         }
 
     private fun leftTurn(meters: Int = 640) = event("Maneuver",
@@ -437,8 +440,8 @@ class NavigationInstrumentation : Instrumentation() {
         AppSettings.setNavEtaTimeMode(targetContext, mode)
         nav.resendKnownRouteData()
         val times = writes.drop(start).filter { it.cmd == 0x49 }
-        expect("ETA mode $mode selects $hour:$minute", times.isNotEmpty() &&
-            times.all { it.bytes.subList(5, 7) == listOf(hour, minute) })
+        expect("ETA mode $mode selects $hour:$minute in hours and minutes", times.isNotEmpty() &&
+            times.all { it.bytes.isEta(hour, minute) })
     }
 
     private fun scriptedArrival(result: Bundle) {
@@ -455,7 +458,7 @@ class NavigationInstrumentation : Instrumentation() {
             expect("initial right turn", writes.drop(start).any { it.matchesTurn(rightOnly, 320) })
             event("Eta.ArrivalTime", """"hour":18,"minute":35""")
             expect("first arrival is 18:35", writes.drop(start).lastOrNull { it.cmd == 0x49 }
-                ?.bytes?.subList(5, 7) == listOf(18, 35))
+                ?.bytes?.isEta(18, 35) == true)
             changed = writes.size
             leftTurn()
             expect("immediate left turn", writes.drop(changed).any { it.matchesTurn(leftOnly, 640) })
@@ -467,7 +470,7 @@ class NavigationInstrumentation : Instrumentation() {
         onMain {
             val times = writes.drop(start).filter { it.cmd == 0x49 }
             expect("arrival never becomes 06:35 or duration", times.isNotEmpty() &&
-                times.all { it.bytes.subList(5, 7) == listOf(18, 35) })
+                times.all { it.bytes.isEta(18, 35) })
             val first = times.firstOrNull()?.ms ?: 0L
             val repeats = writes.drop(changed).etaPairs(8, 7, 18, 35).map { it - first }
             result.putString("arrivalPairMs", repeats.toString())
@@ -499,6 +502,19 @@ class NavigationInstrumentation : Instrumentation() {
             switchEta(AppSettings.NAV_ETA_TIME_REMAINING, 0, 10)
             changeMinute("4", 9, 37, 0, 9)
             switchEta(AppSettings.NAV_ETA_TIME_ARRIVAL, 18, 37)
+            // Same digits must still reissue the command when switching its meaning.
+            event("Eta.ArrivalTime", """"hour":0,"minute":9""")
+            switchEta(AppSettings.NAV_ETA_TIME_REMAINING, 0, 9)
+            switchEta(AppSettings.NAV_ETA_TIME_ARRIVAL, 0, 9)
+            for ((hour, minute) in listOf(17 to 38, 17 to 37, 17 to 39, 17 to 57, 17 to 58, 17 to 59, 18 to 0)) {
+                val mark = writes.size
+                event("Eta.ArrivalTime", """"hour":$hour,"minute":$minute""")
+                expect("hours and minutes for arrival $hour:$minute", writes.drop(mark).etaPairs(8, 4, hour, minute).size == 1)
+            }
+            event("Eta.TimeLeft", """"minute":15""")
+            event("Eta.ArrivalTime", """"hour":17,"minute":59""")
+            switchEta(AppSettings.NAV_ETA_TIME_REMAINING, 0, 15)
+            switchEta(AppSettings.NAV_ETA_TIME_ARRIVAL, 17, 59)
             event("Eta.DistanceLeft", """"value":8.3,"metric":"км"""")
             val stop = writes.size
             route("off")
@@ -753,7 +769,7 @@ class NavigationInstrumentation : Instrumentation() {
         }
         SystemClock.sleep(1000)
         onMain {
-            expect("independent ETA repeat", frames.count { it[4] == 0x49 && it[5] == 0 && it[6] == 17 } >= 2)
+            expect("independent ETA repeat", frames.count { it.isEta(0, 17) } >= 2)
             event("Eta.TimeLeft", """"day":null,"hour":1,"minute":null,"value":"1 ч."""")
             expect("exact hour", hasTime(1, 0))
             event("Eta.TimeLeft", """"day":null,"hour":1,"minute":60,"value":"1 ч. 60 мин"""")
@@ -810,7 +826,7 @@ class NavigationInstrumentation : Instrumentation() {
             expect("old ETA discarded", frames.drop(stop).none { it[4] == 0x49 && it[5] == 19 && it[6] == 57 })
             event("Eta.ArrivalTime", """"hour":18,"minute":30""")
             expect("second route", frames.drop(stop).any { isTurn(it) })
-            expect("second ETA", frames.drop(stop).any { it[4] == 0x49 && it[5] == 18 && it[6] == 30 })
+            expect("second ETA", frames.drop(stop).any { it.isEta(18, 30) })
             val lost = frames.size
             refuseTurn = true
             turn(240)
@@ -901,6 +917,9 @@ class NavigationInstrumentation : Instrumentation() {
         })
         expect("headers, lengths and checksums", frames.isNotEmpty() && frames.all {
             it.take(3) == listOf(187, 65, 161) && it[3] == it.size && (it.dropLast(1).sum() and 255) == it.last()
+        })
+        expect("each ETA has an explicit type before its checksum", packets.filter { it[4] == 0x49 }.all {
+            it.size == 9 && it[7] == 0x09
         })
     }
 

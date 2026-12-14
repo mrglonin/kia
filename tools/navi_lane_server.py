@@ -5972,7 +5972,7 @@ def eta_time_packet(value):
         minute = int(match.group(2))
     hour = max(0, min(23, hour))
     minute = max(0, min(59, minute))
-    return checksum(bytearray([0xBB, 0x41, 0xA1, 0x08, 0x49, hour, minute, 0x00]))
+    return checksum(bytearray([0xBB, 0x41, 0xA1, 0x09, 0x49, hour, minute, 0x09, 0x00]))
 
 
 def frames_for_request(data):

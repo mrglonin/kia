@@ -7,10 +7,28 @@ import org.junit.Test
 
 /** Golden frames from apk/tools/{navi_lane,finish_arrow_mapper}_server.py and media_serial_tester.py. */
 class NavigationWireFramesTest {
-    @Test fun etaUsesBinaryHoursAndMinutesIncludingMidnight() {
-        frame("BB 41 A1 08 49 00 00 EE", AdapterProtocol.etaTime(0, 0))
-        frame("BB 41 A1 08 49 12 1E 1E", AdapterProtocol.etaTime(18, 30))
-        frame("BB 41 A1 08 49 17 3B 40", AdapterProtocol.etaTime(23, 59))
+    @Test fun etaKeepsTheHoursMinutesTypeWhenTheMinuteChanges() {
+        frame("BB 41 A1 09 49 00 00 09 F8", AdapterProtocol.etaTime(0, 0))
+        frame("BB 41 A1 09 49 00 18 09 10", AdapterProtocol.etaTime(0, 24))
+        frame("BB 41 A1 09 49 11 25 09 2E", AdapterProtocol.etaTime(17, 37))
+        frame("BB 41 A1 09 49 11 26 09 2F", AdapterProtocol.etaTime(17, 38))
+        frame("BB 41 A1 09 49 11 27 09 30", AdapterProtocol.etaTime(17, 39))
+        frame("BB 41 A1 09 49 11 3B 09 44", AdapterProtocol.etaTime(17, 59))
+        frame("BB 41 A1 09 49 12 00 09 0A", AdapterProtocol.etaTime(18, 0))
+        frame("BB 41 A1 09 49 17 3B 09 4A", AdapterProtocol.etaTime(23, 59))
+    }
+
+    @Test fun etaFormatIsIndependentOfTheChecksumAtEveryMinute() {
+        for (hour in 0..23) for (minute in 0..59) {
+            val bytes = requireNotNull(AdapterProtocol.etaTime(hour, minute))
+            assertEquals(9, bytes.size)
+            assertEquals(9, bytes[3].toInt())
+            assertEquals(0x49, bytes[4].toInt())
+            assertEquals(hour, bytes[5].toInt())
+            assertEquals(minute, bytes[6].toInt())
+            assertEquals(0x09, bytes[7].toInt())
+            assertTrue(AdapterProtocol.validChecksum(bytes))
+        }
     }
 
     @Test fun distanceUsesBigEndianWholeTenthsAndUnits() {
