@@ -5558,7 +5558,7 @@ class MainActivity : Activity() {
     private fun experimentalFeaturesPanel(): LinearLayout {
         val panel = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
         addSettingsPanelHeader(panel, "Экспериментальные функции", null, MainActivity.COLOR_ACCENT_BLUE)
-        addActionGrid(panel, action("Проверка приборки", "Значки Gen5W и подсказки YNK на стоянке",
+        addActionGrid(panel, action("Проверка приборки", "Схемы дорог, символы в строке и значки TBT на стоянке",
             MainActivity.COLOR_ACCENT_BLUE, Runnable {
                 val checks = clusterChecks ?: ClusterChecksDialog(this) {
                     val report = supportReportDialog ?: SupportReportDialog(this).also { supportReportDialog = it }

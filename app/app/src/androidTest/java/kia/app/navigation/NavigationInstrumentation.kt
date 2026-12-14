@@ -51,7 +51,8 @@ class NavigationInstrumentation : Instrumentation() {
         offline417 = liveSeconds == 0 && arguments?.getString("offline417") == "true"
         tbt424 = liveSeconds == 0 && arguments?.getString("tbt424") == "true"
         displayChecks = liveSeconds == 0 &&
-            (arguments?.getString("checks424") == "true" || arguments?.getString("checks423") == "true")
+            (arguments?.getString("checks425") == "true" || arguments?.getString("checks424") == "true" ||
+                arguments?.getString("checks423") == "true")
         gray416 = liveSeconds == 0 && arguments?.getString("gray416") == "true"
         fix415 = liveSeconds == 0 && !gray416 && arguments?.getString("fix415") == "true"
         arrival = gray416 || fix415 || liveSeconds > 0 && arguments?.getString("arrival") == "true"
@@ -881,8 +882,18 @@ class NavigationInstrumentation : Instrumentation() {
             val start = frames.size
             expect("send " + item.name, test.start(item, true))
             val emitted = frames.drop(start)
-            expect("single TBT visual " + item.name,
-                emitted.singleOrNull(::isVisual)?.subList(5, 9) == listOf(item.icon, 0, 0, 0))
+            if (item.normal) {
+                val visual = requireNotNull(item.visual().frame).map { it.toInt() and 255 }
+                expect("single normal visual " + item.name, emitted.singleOrNull(::isVisual) == visual)
+                val trip = emitted.filter { it[4] == 0x47 || it[4] == 0x49 }
+                val clock = item.clock
+                expect("trip fields " + item.name, if (clock == null) trip.isEmpty() else
+                    trip.map { it[4] } == listOf(0x47, 0x49) && trip[0].subList(6, 10) == listOf(0, 8, 7, 1) &&
+                        trip[1].subList(5, 7) == listOf(clock.first, clock.second))
+            } else {
+                expect("single TBT visual " + item.name,
+                    emitted.singleOrNull(::isVisual)?.subList(5, 9) == listOf(item.icon, 0, 0, 0))
+            }
             val caption = item.caption?.let { value ->
                 requireNotNull(AdapterProtocol.navText(value)).map { it.toInt() and 255 }
             }
@@ -905,7 +916,7 @@ class NavigationInstrumentation : Instrumentation() {
         val fresh = frames.size
         expect("old display retired", test.unavailable() != null && test.stop() && fresh == frames.size)
         nav.updateGpsSpeed(0f)
-        expect("check before route", test.start(ClusterCheck.NEXT, true))
+        expect("check before route", test.start(ClusterCheck.PAIR_LEFT, true))
         route("active")
         turn()
         val real = frames.size

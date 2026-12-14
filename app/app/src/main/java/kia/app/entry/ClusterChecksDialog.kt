@@ -78,25 +78,26 @@ internal class ClusterChecksDialog(private val host: Activity, private val repor
         groups()
     }
 
-    private fun groups() = with(screen("Проверка приборки")) {
-        val results = ClusterCheck.entries.filter { ClusterChecks.result(host, it) != null }
-        note("Только на стоянке. Выберите YNK в Kia и закройте маршрут. Одна проба длится 5 секунд.", 0)
-        fun section(title: String, groups: List<CheckGroup>) {
-            body.addView(label(title, 16f, true, ink).apply { setPadding(0, dp(12), 0, 0) })
-            for (pair in groups.chunked(2)) {
-                options(*pair.map { group ->
-                    val tests = ClusterCheck.entries.filter { it.group == group }
-                    val count = tests.count { it in results }
-                    option(group.title + "\n" + count + " из " + tests.size, count == tests.size) {
-                        detail(tests.firstOrNull { it !in results } ?: tests.first())
-                    }
-                }.toTypedArray())
-            }
+    private fun groups(release: Int = 425): Unit = with(screen("Проверка приборки")) {
+        val results = ClusterCheck.entries.filterTo(mutableSetOf()) { ClusterChecks.result(host, it) != null }
+        note("Только на стоянке. Выберите YNK и завершите маршрут. Режим навигации сохранится.", 0)
+        fun tab(title: String, version: Int) = option(title, release == version) {
+            if (release != version) groups(version)
         }
-        val (added, previous) = CheckGroup.entries.partition { it.addedIn424 }
-        section("Новое в 424", added)
-        section("Примеры из 423", previous)
-        note("Значки показываются в формате TBT. Полосы, следующий манёвр, светофор и камера — текст над стрелкой. Выбранный режим навигации сохранится.")
+        options(tab("Обычный режим · 425", 425), tab("TBT · 424", 424), tab("TBT · 423", 423))
+        note(when (release) {
+            425 -> "Сверьте схему дороги и все символы в строке. Если вместо стрелок видны квадраты, отметьте «Другое»."
+            else -> "На приборке появится один значок TBT. Подсказки о полосах и следующем повороте выводятся текстом."
+        })
+        for (pair in CheckGroup.entries.filter { it.release == release }.chunked(2)) {
+            options(*pair.map { group ->
+                val tests = ClusterCheck.entries.filter { it.group == group }
+                val count = tests.count { it in results }
+                option(group.title + "\n" + count + " из " + tests.size, count == tests.size) {
+                    detail(tests.firstOrNull { it !in results } ?: tests.first())
+                }
+            }.toTypedArray())
+        }
         if (results.isNotEmpty()) action("Отчёт о навигации · " + results.size) {
             dismiss()
             report()
@@ -110,8 +111,17 @@ internal class ClusterChecksDialog(private val host: Activity, private val repor
         val d = screen(test.group.title)
         with(d) {
             val old = ClusterChecks.result(host, test)
-            val heading = card("Пример " + (index + 1) + " из " + group.size)
+            val mode = if (test.normal) "Обычный режим" else "TBT"
+            val heading = card("$mode · Пример ${index + 1} из ${group.size}")
             heading.text = test.title
+            if (test.normal) test.caption?.let { caption ->
+                card("Ожидаемая строка на приборке").apply {
+                    text = caption
+                    textSize = 18f
+                    setTextColor(accent)
+                    gravity = Gravity.CENTER_HORIZONTAL
+                }
+            }
             note(test.description, 0)
             val status = note("", 8).apply {
                 setTextColor(accent)
@@ -138,8 +148,8 @@ internal class ClusterChecksDialog(private val host: Activity, private val repor
             val next = option("Дальше") { detail(group[index + 1]) }
             prev.isEnabled = index > 0
             next.isEnabled = index < group.lastIndex
-            options(prev, option("Разделы") { groups() }, next)
-            val startTitle = "Показать на приборке · 5 с"
+            options(prev, option("Разделы") { groups(test.group.release) }, next)
+            val startTitle = "Показать на приборке · ${(test.durationMs + 999) / 1000} с"
             var written = false
             var info: String? = null
             val button = action(startTitle) {}
@@ -156,9 +166,9 @@ internal class ClusterChecksDialog(private val host: Activity, private val repor
                 val active = checks.running
                 val rate = written || old != null
                 resultTitle.text = when {
-                    old != null -> "Результат сохранён. Нажмите ещё раз, чтобы снять отметку."
-                    written -> "Что показала приборка?"
-                    else -> "Оценка доступна после отправки примера."
+                    old != null -> "Отмечено «${old.title}». Повторное нажатие снимет отметку."
+                    written -> "Сравните с примером и выберите результат."
+                    else -> "После показа отметьте результат."
                 }
                 choices.forEach { it.isEnabled = rate }
                 confirm.isChecked = parked
