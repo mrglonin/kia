@@ -58,6 +58,17 @@ public final class SettingsTransferTest {
     }
 
     @Test
+    public void independentAlertLevelsTransferWithoutTurningAnythingOn() {
+        Map<String, Object> prefs = new LinkedHashMap<>();
+        prefs.put("rcta_volume_percent", 225);
+        prefs.put("sunroof_volume_percent", 75);
+        assertEquals(prefs, SettingsTransfer.validatePreferenceMaps(files(prefs, null), CURRENT_SCHEMA).files.get("Kia"));
+        assertInvalidAppValue("rcta_volume_percent", "225");
+        assertInvalidAppValue("rcta_volume_percent", 301);
+        assertInvalidAppValue("sunroof_volume_percent", 24);
+    }
+
+    @Test
     public void sunroofPreferencesRoundTripWithIndependentSoundFlags() {
         Map<String, Object> app = new LinkedHashMap<>();
         app.put("sunroof_overlay", true);

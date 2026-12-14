@@ -30,12 +30,12 @@ internal class SupportReportDialog(private val activity: Activity) {
 
     fun dismiss() { current?.dismiss() }
 
-    fun show() {
+    fun show(initialTopic: String = "general") {
         if (current?.isShowing == true) return
         pending?.let { showStatus(it); return }
         val dialog = KiaDialog(activity, "Отчёт в поддержку", PopupPurpose.PRIVATE)
         val choices = mutableListOf<RadioButton>()
-        var selectedTopic = topics.first().first
+        var selectedTopic = topics.firstOrNull { it.first == initialTopic }?.first ?: topics.first().first
         dialog.body.addView(dialog.label("Тема обращения", 16f, true, dialog.ink).apply { isAccessibilityHeading = true })
         val cfg = activity.resources.configuration
         val columns = if (cfg.screenWidthDp >= 510 && cfg.fontScale < 1.55f) 2 else 1
@@ -81,6 +81,8 @@ internal class SupportReportDialog(private val activity: Activity) {
             dialog.body.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dialog.dp(8) })
         }
         refresh()
+        if (kia.app.navigation.cluster.ClusterChecks.results(activity).isNotEmpty())
+            dialog.note("В отчёт о навигации и общую диагностику войдут ваши отметки проверки приборки.")
         dialog.note("На glonin.kz будут отправлены модель магнитолы, версия Android, версии Kia и связанных приложений, выбранные профили и технические события по теме отчёта. Для медиа указывается, доступно ли название трека. Названия треков и адреса маршрута не отправляются. ID и прошивка адаптера указываются только при подключении.", 14)
         var submitted = false
         dialog.action("Отправить") {

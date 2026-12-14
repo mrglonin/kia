@@ -14,6 +14,9 @@ import kia.app.core.StateStore
 import kia.app.core.settings.AppSettings
 import kia.app.navigation.capture.YnkHookReceiver
 import kia.app.navigation.capture.YnkHookState
+import kia.app.navigation.cluster.ClusterCheck
+import kia.app.navigation.cluster.ClusterChecks
+import kia.app.navigation.cluster.CheckResult
 import kia.app.navigation.domain.NavigationFeature
 import kia.app.navigation.domain.NavigationOutputMode
 import kia.app.protocol.adapter.AdapterGateway
@@ -31,6 +34,7 @@ class NavigationInstrumentation : Instrumentation() {
     private var fix415 = false
     private var gray416 = false
     private var offline417 = false
+    private var checks423 = false
     private data class Write(val ms: Long, val bytes: List<Int>) {
         val cmd get() = bytes[4]
     }
@@ -44,6 +48,7 @@ class NavigationInstrumentation : Instrumentation() {
         super.onCreate(arguments)
         liveSeconds = arguments?.getString("liveSeconds")?.toIntOrNull()?.coerceIn(0, 180) ?: 0
         offline417 = liveSeconds == 0 && arguments?.getString("offline417") == "true"
+        checks423 = liveSeconds == 0 && arguments?.getString("checks423") == "true"
         gray416 = liveSeconds == 0 && arguments?.getString("gray416") == "true"
         fix415 = liveSeconds == 0 && !gray416 && arguments?.getString("fix415") == "true"
         arrival = gray416 || fix415 || liveSeconds > 0 && arguments?.getString("arrival") == "true"
@@ -106,6 +111,8 @@ class NavigationInstrumentation : Instrumentation() {
                 result.putString("routesWithTurnDistanceTime", segments.count {
                     it.containsAll(listOf(0x45, 0x47, 0x49))
                 }.toString())
+            } else if (checks423) {
+                scriptedChecks()
             } else if (offline417) {
                 scriptedOffline()
                 result.putString("turnDistances", packetsForReport())
@@ -802,6 +809,48 @@ class NavigationInstrumentation : Instrumentation() {
             turn()
             expect("YNK ignored in mVite mode", frames.size == switched)
         }
+    }
+
+    private fun scriptedChecks() = onMain {
+        val app = targetContext
+        val test = ClusterChecks(app)
+        val before = frames.size
+        expect("no automatic output", !test.running && !ClusterChecks.showing)
+        nav.updateGpsSpeed(0f)
+        expect("parking confirmation required", !test.start(ClusterCheck.RIGHT, false))
+        nav.updateGpsSpeed(8f)
+        expect("moving rejected", !test.start(ClusterCheck.RIGHT, true))
+        expect("no check submitted while driving", frames.drop(before).none(::isVisual))
+        nav.updateGpsSpeed(0f)
+        for (item in ClusterCheck.entries) {
+            val start = frames.size
+            expect("send " + item.name, test.start(item, true))
+            expect("single visual " + item.name, frames.drop(start).count(::isVisual) == 1)
+            expect("one active check", ClusterChecks.showing && !test.start(ClusterCheck.RIGHT, true))
+            expect("clear " + item.name, test.stop() && !ClusterChecks.showing && frames.lastOrNull()?.let {
+                it[4] == AdapterProtocol.CMD_NAV_ON && it[5] == 0
+            } == true)
+        }
+        expect("ordinary mode preserved", AppSettings.navOutputMode(app) == NavigationOutputMode.NORMAL)
+        expect("no synthetic route", !nav.active())
+        expect("marked result starts empty", ClusterChecks.result(app, ClusterCheck.RIGHT) == null)
+        ClusterChecks.save(app, ClusterCheck.RIGHT, CheckResult.MATCH)
+        expect("marks persisted", ClusterChecks.results(app).any { "RIGHT=MATCH" in it })
+        ClusterChecks.save(app, ClusterCheck.RIGHT, null)
+        expect("unmark", ClusterChecks.result(app, ClusterCheck.RIGHT) == null)
+        expect("check before reconnection", test.start(ClusterCheck.LIGHT, true))
+        attachPort(93L)
+        val fresh = frames.size
+        expect("old display retired", test.unavailable() != null && test.stop() && fresh == frames.size)
+        nav.updateGpsSpeed(0f)
+        expect("check before route", test.start(ClusterCheck.NEXT, true))
+        route("active")
+        turn()
+        val real = frames.size
+        expect("real route owns display", nav.active() && !ClusterChecks.showing && test.unavailable() != null)
+        expect("no clear after takeover", test.stop() && real == frames.size)
+        expect("no test on route", !test.start(ClusterCheck.IN_R, true))
+        route("off")
     }
 
     // Compass (08) and finish direction (02) are not turn instructions.

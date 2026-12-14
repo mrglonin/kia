@@ -3,9 +3,9 @@ plugins {
     id "org.jetbrains.kotlin.android"
 }
 
-def kiaVersionCode = 422
-def kiaVersionName = "23.68-sunroof"
-def kiaReleaseApk = "kia_422_sunroof-unsigned.apk"
+def kiaVersionCode = 423
+def kiaVersionName = "23.69-sunroof"
+def kiaReleaseApk = "kia_423_sunroof-unsigned.apk"
 
 android {
     namespace "kia.app"

@@ -11,6 +11,9 @@ import android.os.PowerManager
 import android.os.SystemClock
 import kia.app.R
 import kia.app.core.AppLog
+import kia.app.core.audio.AlertGain
+import kia.app.core.audio.AlertSoundPreview
+import kia.app.core.settings.AppSettings
 
 /** Finite roof speech and ADAS cues. Main thread only; playback never restarts itself. */
 class SunroofSoundPlayer internal constructor(scheduler: Scheduler?, factory: Factory?) {
@@ -41,7 +44,9 @@ class SunroofSoundPlayer internal constructor(scheduler: Scheduler?, factory: Fa
     private var deadline: Long = 0
     private var player: Clip? = null
 
-    constructor(context: Context) : this(MainScheduler(), AndroidFactory(context))
+    constructor(context: Context) : this(context, sample = false)
+
+    internal constructor(context: Context, sample: Boolean) : this(MainScheduler(), AndroidFactory(context, sample))
 
     init {
         require(!(scheduler == null || factory == null)) { "scheduler/factory" }
@@ -153,7 +158,7 @@ class SunroofSoundPlayer internal constructor(scheduler: Scheduler?, factory: Fa
         }
     }
 
-    private class AndroidFactory(context: Context) : Factory {
+    private class AndroidFactory(context: Context, private val sample: Boolean) : Factory {
         private val app: Context
 
         init {
@@ -216,6 +221,7 @@ class SunroofSoundPlayer internal constructor(scheduler: Scheduler?, factory: Fa
             error: Runnable?,
         ) : Clip {
             private val media: MediaPlayer?
+            private val gain = AlertGain(app, media)
             private val audio: AudioManager?
             private val focus: AudioFocusRequest?
             private val error: Runnable?
@@ -256,6 +262,7 @@ class SunroofSoundPlayer internal constructor(scheduler: Scheduler?, factory: Fa
             override fun start() {
                 if (closed) return
                 try {
+                    if (!sample) AlertSoundPreview.gate.warningStarted(this)
                     focusRequested = audio != null
                     val result: Int =
                         if (audio == null) AudioManager.AUDIOFOCUS_REQUEST_FAILED
@@ -282,6 +289,7 @@ class SunroofSoundPlayer internal constructor(scheduler: Scheduler?, factory: Fa
                             else SunroofSoundPlayer.TRANSITION_WINDOW_MS
                         )
                     }
+                    gain.apply(AppSettings.sunroofVolumePercent(app))
                     startedAt = SystemClock.elapsedRealtime()
                     media!!.start()
                     log(
@@ -311,6 +319,7 @@ class SunroofSoundPlayer internal constructor(scheduler: Scheduler?, factory: Fa
             override fun close() {
                 if (closed) return
                 closed = true
+                if (!sample) AlertSoundPreview.gate.warningStopped(this)
                 var positionMs: Int = -1
                 try {
                     positionMs = media!!.getCurrentPosition()
@@ -333,6 +342,7 @@ class SunroofSoundPlayer internal constructor(scheduler: Scheduler?, factory: Fa
                 try {
                     media!!.stop()
                 } catch (ignored: RuntimeException) {}
+                gain.close()
                 try {
                     media!!.release()
                 } catch (ignored: RuntimeException) {}

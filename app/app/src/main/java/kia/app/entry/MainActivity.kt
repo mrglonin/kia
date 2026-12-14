@@ -197,6 +197,8 @@ class MainActivity : Activity() {
     private var rctaPreview: BlindSpotOverlayView? = null
     private var rctaDemoOverlay: BlindSpotOverlayView? = null
     private var rctaSound: RctaSoundPlayer? = null
+    private var soundPreview: kia.app.core.audio.AlertSoundPreview? = null
+    private var clusterChecks: ClusterChecksDialog? = null
     private var rctaDemoLeftActive: Boolean = false
     private var rctaDemoRightActive: Boolean = false
     private var rctaDemoForceSound: Boolean = false
@@ -801,6 +803,8 @@ class MainActivity : Activity() {
 
     override protected fun onPause() {
         activityVisible = false
+        soundPreview?.stop()
+        clusterChecks?.dismiss()
         manualFirmwareDialog?.dismiss()
         handler.removeCallbacks(refreshTick)
         handler.removeCallbacks(pendingStateRefresh)
@@ -1597,6 +1601,7 @@ class MainActivity : Activity() {
     }
 
     private fun renderTab() {
+        soundPreview?.stop()
         if (screenFrame == null) return
         if (!focusPermissionsAfterRender && !focusExperimentalAfterRender) rememberScrollPosition()
         if (settingsTab == MainActivity.SETTINGS_ADAS && !AppSettings.expertMode(this)) {
@@ -2983,7 +2988,8 @@ class MainActivity : Activity() {
 
     private fun isExperimentalQuery(query: String?): Boolean {
         val text = query.orEmpty().trim().lowercase(Locale.ROOT)
-        return MainActivity.containsAny(text, "эксперимент", "experimental", "виджет", "widget") ||
+        return MainActivity.containsAny(text, "эксперимент", "experimental", "виджет", "widget",
+            "проверка приборки", "тест приборки", "gen5w") ||
             (text.contains("teyes") && MainActivity.containsAny(text, "tpms", "шин", "давлен"))
     }
 
@@ -5537,6 +5543,15 @@ class MainActivity : Activity() {
     private fun experimentalFeaturesPanel(): LinearLayout {
         val panel = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
         addSettingsPanelHeader(panel, "Экспериментальные функции", null, MainActivity.COLOR_ACCENT_BLUE)
+        addActionGrid(panel, action("Проверка приборки", "Значки Gen5W и подсказки YNK на стоянке",
+            MainActivity.COLOR_ACCENT_BLUE, Runnable {
+                val checks = clusterChecks ?: ClusterChecksDialog(this) {
+                    val report = supportReportDialog ?: SupportReportDialog(this).also { supportReportDialog = it }
+                    report.show("nav")
+                }.also { clusterChecks = it }
+                checks.show()
+            }))
+        panel.addView(settingsDivider())
         addInlineSwitch(
             panel,
             "Виджет давления TEYES",
@@ -5646,6 +5661,7 @@ class MainActivity : Activity() {
             options.parking, CompoundButton.OnCheckedChangeListener { _, on -> changed(parking = on) })
         addInlineSwitch(panel, "Звук и анимация", "Показывать движение люка со звуком. При выключении напоминание остаётся беззвучным.",
             options.movement, CompoundButton.OnCheckedChangeListener { _, on -> changed(movement = on) })
+        panel.addView(alertVolumeSlider(sunroof = true))
         updateSunroofSettingsStatus()
         return panel
     }
@@ -6044,6 +6060,7 @@ class MainActivity : Activity() {
                 refresh()
             },
         )
+        settings.addView(alertVolumeSlider(sunroof = false))
         root.addView(settings)
     }
 
@@ -6118,6 +6135,71 @@ class MainActivity : Activity() {
 
     private fun rctaColorChoice(color: Int): Int {
         return choiceColor(AppSettings.rctaColor(this) == color)
+    }
+
+    private fun alertVolumeSlider(sunroof: Boolean): View {
+        val box = rctaSliderBox()
+        val heading = if (sunroof) "Громкость люка" else "Громкость RCTA"
+        val current = if (sunroof) AppSettings.sunroofVolumePercent(this) else AppSettings.rctaVolumePercent(this)
+        var stored = current
+        val value = roleText(getString(R.string.alert_volume_percent, current), KiaTextRole.CARD, COLOR_ACCENT_BLUE)
+        box.addView(row().apply {
+            addView(roleText(heading, KiaTextRole.CARD, Color.WHITE), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(value)
+        })
+        val slider = SeekBar(this)
+        styleSettingsSeekBar(slider)
+        slider.min = AppSettings.ALERT_VOLUME_MIN
+        slider.max = AppSettings.ALERT_VOLUME_MAX
+        slider.progress = current
+        slider.keyProgressIncrement = 5
+        slider.contentDescription = heading
+        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                val percent = if (fromUser) (progress + 2) / 5 * 5 else progress
+                if (percent != progress) {
+                    bar.progress = percent
+                    return
+                }
+                if (percent == stored) return
+                stored = percent
+                value.text = getString(R.string.alert_volume_percent, percent)
+                if (sunroof) AppSettings.setSunroofVolumePercent(this@MainActivity, percent)
+                else AppSettings.setRctaVolumePercent(this@MainActivity, percent)
+            }
+            override fun onStartTrackingTouch(bar: SeekBar) { soundPreview?.stop() }
+            override fun onStopTrackingTouch(bar: SeekBar) = Unit
+        })
+        box.addView(slider, LinearLayout.LayoutParams(-1, dp(48)))
+        fun preview(right: Boolean = false) {
+            val player = soundPreview ?: kia.app.core.audio.AlertSoundPreview(this).also { soundPreview = it }
+            val played = if (sunroof) player.playSunroof() else player.playRcta(right)
+            if (!played) Toast.makeText(this, "Сейчас идёт предупреждение. Повторите позже.", Toast.LENGTH_SHORT).show()
+        }
+        box.addView(row().apply {
+            fun option(title: String, onTap: () -> Unit) {
+                val gap = if (childCount > 0) dp(6) else 0
+                addView(roleText(title, KiaTextRole.BODY, Color.WHITE).apply {
+                    gravity = Gravity.CENTER
+                    background = settingsActionBackground(false, COLOR_ACCENT_BLUE)
+                    minimumHeight = dp(48)
+                    isFocusable = true
+                    setPadding(dp(4),dp(6),dp(4),dp(6))
+                    setOnClickListener { onTap() }
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = gap })
+            }
+            if (sunroof || (AppSettings.rctaStyle(this@MainActivity) != AppSettings.RCTA_STYLE_MODERN &&
+                    AppSettings.rctaSoundMode(this@MainActivity) != AppSettings.RCTA_SOUND_VOICE))
+                option("Послушать") { preview() }
+            else {
+                option("Тест слева") { preview() }
+                option("Тест справа") { preview(true) }
+            }
+            option("Сброс 100 %") { soundPreview?.stop(); slider.progress = AppSettings.ALERT_VOLUME_DEFAULT }
+        })
+        box.addView(roleText("100 % — обычный уровень. Усиление зависит от магнитолы.",
+            KiaTextRole.CAPTION, COLOR_MUTED).apply { setPadding(0, dp(8), 0, 0) })
+        return box
     }
 
     private fun rctaArrowCountSlider(): View {

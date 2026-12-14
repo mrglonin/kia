@@ -650,6 +650,7 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
     }
 
     private fun sendStep(step: Int): Boolean {
+        if (kia.app.navigation.cluster.ClusterChecks.showing) return false
         if (!canSendCompass()) return false
         val gateway: AdapterGateway? = AdapterGateway.get(app!!)
         if (!gateway!!.usbReady()) return false

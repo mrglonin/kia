@@ -108,6 +108,8 @@ object SettingsTransfer {
             "tpms_high_temp",
             "rcta_style",
             "rcta_sound_mode",
+            AppSettings.KEY_RCTA_VOLUME_PERCENT,
+            AppSettings.KEY_SUNROOF_VOLUME_PERCENT,
             "rcta_color",
             "rcta_bg_alpha",
             "rcta_arrow_count",
@@ -324,6 +326,15 @@ object SettingsTransfer {
                     continue
                 }
 
+                if (fileName == PREFS_APP && (key == AppSettings.KEY_RCTA_VOLUME_PERCENT || key == AppSettings.KEY_SUNROOF_VOLUME_PERCENT)) {
+                    val percent = requireInt(value, "$fileName.$key")
+                    require(percent in AppSettings.ALERT_VOLUME_MIN..AppSettings.ALERT_VOLUME_MAX) {
+                        "Громкость предупреждения вне допустимого диапазона"
+                    }
+                    accepted[key] = percent
+                    entries++
+                    continue
+                }
                 if (fileName == PREFS_APP && key == AppSettings.KEY_RCTA_STYLE) {
                     accepted[key] = AppSettings.normalizeRctaStyle(requireInt(value, "$fileName.$key"))
                     entries++

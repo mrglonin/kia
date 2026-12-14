@@ -15,6 +15,7 @@ object AppSettings {
     private const val KEY_SUNROOF_OVERLAY: String = "sunroof_overlay"
     private const val KEY_SUNROOF_PARKING_WARNING: String = "sunroof_parking_warning"
     private const val KEY_SUNROOF_SOUND: String = "sunroof_sound"
+    internal const val KEY_SUNROOF_VOLUME_PERCENT = "sunroof_volume_percent"
     private const val KEY_SUNROOF_TRANSITION_SOUND: String = "sunroof_transition_sound"
     internal const val OBSOLETE_AUTO_START_KEY: String = "auto_start"
     private const val KEY_MEDIA: String = "media_enabled"
@@ -71,6 +72,7 @@ object AppSettings {
     private const val KEY_TPMS_HIGH_TEMP: String = "tpms_high_temp"
     private const val KEY_RCTA_OVERLAY: String = "rcta_overlay"
     private const val KEY_RCTA_SOUND: String = "rcta_sound"
+    internal const val KEY_RCTA_VOLUME_PERCENT = "rcta_volume_percent"
     private const val KEY_RCTA_SOUND_MODE: String = "rcta_sound_mode"
     internal const val KEY_RCTA_STYLE: String = "rcta_style"
     private const val KEY_RCTA_COLOR: String = "rcta_color"
@@ -129,6 +131,9 @@ object AppSettings {
     const val RCTA_STYLE_MODERN: Int = 3
     const val RCTA_SOUND_TONE: Int = 0
     const val RCTA_SOUND_VOICE: Int = 1
+    const val ALERT_VOLUME_MIN = 25
+    const val ALERT_VOLUME_MAX = 300
+    const val ALERT_VOLUME_DEFAULT = 100
     const val RCTA_COLOR_AMBER: Int = -0x3bc5
     const val RCTA_COLOR_RED: Int = -0xac9c
     const val RCTA_COLOR_CYAN: Int = -0xc62c42
@@ -1366,6 +1371,13 @@ object AppSettings {
     }
 
     @JvmStatic
+    fun sunroofVolumePercent(context: Context): Int = alertVolume(context, KEY_SUNROOF_VOLUME_PERCENT)
+
+    @JvmStatic
+    fun setSunroofVolumePercent(context: Context, value: Int) =
+        setAlertVolume(context, KEY_SUNROOF_VOLUME_PERCENT, value)
+
+    @JvmStatic
     fun sunroofTransitionSoundEnabled(context: Context): Boolean {
         return AppSettings.prefs(context)
             .getBoolean(AppSettings.KEY_SUNROOF_TRANSITION_SOUND, false)
@@ -1392,6 +1404,20 @@ object AppSettings {
     @JvmStatic
     fun setRctaSoundEnabled(context: Context, value: Boolean) {
         AppSettings.prefs(context).edit().putBoolean(AppSettings.KEY_RCTA_SOUND, value).apply()
+    }
+
+    @JvmStatic
+    fun rctaVolumePercent(context: Context): Int = alertVolume(context, KEY_RCTA_VOLUME_PERCENT)
+
+    @JvmStatic
+    fun setRctaVolumePercent(context: Context, value: Int) =
+        setAlertVolume(context, KEY_RCTA_VOLUME_PERCENT, value)
+
+    private fun alertVolume(context: Context, key: String): Int =
+        prefs(context).getInt(key, ALERT_VOLUME_DEFAULT).coerceIn(ALERT_VOLUME_MIN, ALERT_VOLUME_MAX)
+
+    private fun setAlertVolume(context: Context, key: String, value: Int) {
+        prefs(context).edit().putInt(key, value.coerceIn(ALERT_VOLUME_MIN, ALERT_VOLUME_MAX)).apply()
     }
 
     @JvmStatic

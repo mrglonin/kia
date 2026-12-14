@@ -2466,6 +2466,7 @@ class NavigationFeature private constructor(context: Context) {
 
     @kotlin.jvm.Synchronized
     fun setActive(active: Boolean, source: String?) {
+        if (active) kia.app.navigation.cluster.ClusterChecks.routeStarted()
         if (!active) {
             clearOffline()
             cancelYnkReroute()
