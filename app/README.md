@@ -44,6 +44,13 @@ adb -s "$serial" shell am instrument -w -r kia.app.test/kia.app.navigation.Navig
 
 Базовый сценарий 420 включает 55 проверок, в том числе вывод «Камера» в кадре `4A` при округлении расстояния до десятков метров.
 
+**Проверка TBT в 424.** Введите команды на чистом эмуляторе с закрытым YNK. Первая проверяет 50 ручных примеров. Вторая проверяет ведение от события YNK до тестового порта, в том числе угол выезда с кольца, строку о полосе и второй поворот. [Руководство по TBT](../docs/checks-424.md).
+
+```sh
+adb -s "$serial" shell am instrument -w -r -e checks424 true kia.app.test/kia.app.navigation.NavigationInstrumentation
+adb -s "$serial" shell am instrument -w -r -e tbt424 true kia.app.test/kia.app.navigation.NavigationInstrumentation
+```
+
 **Проверка приборки в 423.** На чистом эмуляторе с закрытым YNK запустите отдельный сценарий для [экспериментального раздела](../docs/checks-423.md).
 
 ```sh
