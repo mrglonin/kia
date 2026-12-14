@@ -1,11 +1,11 @@
 {
   "app": {
-    "version_name": "23.72-sunroof",
-    "version_code": 426,
-    "asset_name": "Kia_CANBUS_426.apk",
-    "release_notes": "Kia 426 исправляет обновление времени на приборке. При одновременной смене расстояния и минуты Kia передаёт новую пару значений без промежуточного старого времени. Убраны 82 ручные проверки приборки. Все подсказки TBT в поездке сохранены. Если установлен YNK 1.2.22, обновите только Kia.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.72-426/Kia_CANBUS_426.apk",
-    "sha256": "f809373810ecf399f27f8b0347fea9d00828da921bd2b29966c2aad821d3230c",
+    "version_name": "23.73-sunroof",
+    "version_code": 427,
+    "asset_name": "Kia_CANBUS_427.apk",
+    "release_notes": "Kia 427 исправляет передачу времени на приборку. Оба режима запрашивают часы и минуты. «Прибытие» показывает, во сколько приедете, «Осталось» — сколько ещё ехать. Раньше при смене минуты мог появляться формат PM или пропадать время. Если установлен YNK 1.2.22, обновите только Kia.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.73-427/Kia_CANBUS_427.apk",
+    "sha256": "34b7aa75db12f52b7775a03f231b52d7f626a4dd4ab4acb542cfba1719609988",
     "size": 9608590
   },
   "navigator": {
