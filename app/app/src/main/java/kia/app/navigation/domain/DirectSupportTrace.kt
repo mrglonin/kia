@@ -61,7 +61,7 @@ internal open class DirectStartupTrace(private val now: () -> Long, private val 
         if (!session.ynkProfile) return
         beginCycle(session)
         val mode = if (remaining) "remaining" else "arrival24"
-        mark("eta=$mode tx=" + if (written) "written" else "blocked")
+        mark("eta=$mode tx=" + if (written) "written" else "blocked", refresh = true)
     }
 
     enum class RoadUpdate { RECEIVED, CLEARED, MATCHED, WRITTEN }

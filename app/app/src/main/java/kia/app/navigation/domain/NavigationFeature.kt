@@ -128,6 +128,8 @@ class NavigationFeature private constructor(context: Context) {
         ManeuverProgressRolloverMarker(NavigationFeature.MANEUVER_PROGRESS_MARKER_TTL_MS)
     private var lastSentEtaKey: String = ""
     private var lastSentEtaTimeKey: String = ""
+    private val ynkEta = YnkEtaDelivery()
+    private var ynkMetricsText = ""
     // Reassert YNK distance and time in display order even if the next turn has changed.
     private val etaRepeat = Runnable {
         synchronized(this@NavigationFeature) {
@@ -1257,7 +1259,7 @@ class NavigationFeature private constructor(context: Context) {
                 resetFinishDirectionAnimation()
                 clearRouteChangeVisualHold(DIRECT_SOURCE, resetGuidance = true)
                 waitingForRoute = false
-                handler.removeCallbacks(etaRepeat)
+                cancelEtaDelivery()
                 sendYnkReroute(session)
                 handler.postDelayed(ynkRouteTimeout, YNK_REROUTING_MAX_MS)
                 startYnkStatusRepeat()
@@ -1564,7 +1566,7 @@ class NavigationFeature private constructor(context: Context) {
         if (dashboardRoadLimit.source == NavigationSourcePolicy.SOURCE_DIRECT) dashboardRoadLimit = DashboardRoadSpeedLimit.NONE
         pendingDirectRoad.clear()
         pendingDirectMetrics.clear()
-        handler.removeCallbacks(etaRepeat)
+        cancelEtaDelivery()
         handler.removeCallbacks(ynkStatusRepeat)
         ynkLanes.clear()
         sender.tbtOutput.select(null, null)
@@ -1621,9 +1623,12 @@ class NavigationFeature private constructor(context: Context) {
                     sender.directSession = previous
                     return false
                 }
+                cancelEtaDelivery()
                 lastSentEtaKey = ""
                 lastSentEtaTimeKey = ""
                 if (rerouting || ynkPreviewActive()) {
+                    // An interrupted reroute may have received only part of the new trip.
+                    if (rerouting) clearRouteChangeVisualHold(DIRECT_SOURCE, resetGuidance = true)
                     // Wait for fresh YNK guidance on the new port before any replay.
                     DirectSupportTrace.reconnected()
                     return false
@@ -1876,6 +1881,7 @@ class NavigationFeature private constructor(context: Context) {
         resetNavigationTextCache()
         sender.resetNavigationRoute()
         sender.sendActive(true)
+        if (ynkGuidance()) cancelEtaDelivery()
         resendKnownRouteData()
         resendCurrentVisual()
         sendConfiguredText()
@@ -1913,6 +1919,7 @@ class NavigationFeature private constructor(context: Context) {
         resetNavigationTextCache()
         sender.resetNavigationRoute()
         sender.sendActive(true)
+        if (ynkGuidance()) cancelEtaDelivery()
         resendKnownRouteData()
         resendCurrentVisual()
         sendConfiguredText()
@@ -2489,11 +2496,10 @@ class NavigationFeature private constructor(context: Context) {
 
     @kotlin.jvm.Synchronized
     fun setActive(active: Boolean, source: String?) {
-        if (active) kia.app.navigation.cluster.ClusterChecks.routeStarted()
         if (!active) {
             clearOffline()
             cancelYnkReroute()
-            handler.removeCallbacks(etaRepeat)
+            cancelEtaDelivery()
             directReconnect.cancel()
         }
         val wasActive: Boolean = state.active
@@ -6498,7 +6504,8 @@ class NavigationFeature private constructor(context: Context) {
         }
         finishRouteReroutingIfReady(System.currentTimeMillis(), cleanSource + "_eta_ready")
         if (!wasActive) sender.sendActive(true)
-        sendEtaTimeIfChanged()
+        val ynk = ynkGuidance()
+        sendEtaTimeIfChanged(distanceEvent = !distanceText.isNullOrEmpty())
         if (finishDirectionShouldOverride()) {
             if (!sendDirectionToFinishIfNeeded(false)) sendFinishDirectionPlaceholder(false)
         }
@@ -6521,7 +6528,7 @@ class NavigationFeature private constructor(context: Context) {
             if (finish) startFinishHold() else sendConfiguredText()
             return
         }
-        sendEtaIfChanged(distance, km)
+        if (!ynk) sendEtaIfChanged(distance, km)
         if (finish) startFinishHold() else sendConfiguredText()
         AppLog.line(app, "Navigation eta: " + state.summary())
     }
@@ -9514,6 +9521,7 @@ class NavigationFeature private constructor(context: Context) {
         resetMainManeuverPreview("output_mode")
         AppLog.line(app, "Navigation route output mode: " + NavigationModeSettings.label(app))
         resetNavigationSendCache()
+        if (ynkGuidance()) cancelEtaDelivery()
         if (state.active) sender.sendActive(true)
         resendKnownRouteData()
         if (NavigationModeSettings.isFinishDirection(app)) {
@@ -10177,56 +10185,74 @@ class NavigationFeature private constructor(context: Context) {
 
     private fun ynkGuidance(): Boolean = state.source == DIRECT_SOURCE && sender.directSession?.ynkProfile == true
 
-    private fun sendEtaIfChanged(distance: Float, km: Boolean, force: Boolean = false): Boolean {
-        if (ynkRerouteSession != null || ynkPreviewActive()) return false
-        val sendDistance: Float = NavigationFeature.clusterDistanceValue(distance, km)
-        val key: String = sendDistance.toString() + "|" + km
-        if (!force && key == lastSentEtaKey) return false
+    private fun cancelEtaDelivery() {
+        handler.removeCallbacks(etaRepeat)
+        ynkEta.reset()
+        ynkMetricsText = ""
+    }
+
+    // Legacy sources publish distance and time independently.
+    private fun sendEtaIfChanged(distance: Float, km: Boolean) {
+        if (ynkRerouteSession != null || ynkPreviewActive()) return
+        val sendDistance = clusterDistanceValue(distance, km)
+        val key = sendDistance.toString() + "|" + km
+        if (key == lastSentEtaKey) return
         rememberRouteWrite(confirmedDirectRoute(), { lastSentEtaKey = key }) {
             sender.sendEta(sendDistance, km)
         }
-        return lastSentEtaKey == key
     }
 
-    private fun sendEtaTimeIfChanged(repeat: Boolean = false) {
-        if (ynkRerouteSession != null || ynkPreviewActive() || (ynkGuidance() && state.finishReached)) return
-        val ynk = ynkGuidance()
-        val remaining = AppSettings.navEtaTimeMode(app) == AppSettings.NAV_ETA_TIME_REMAINING
-        val duration = if (remaining) durationHourMinute(state.routeTime) else null
-        // YNK transmits these fields separately. Never substitute one mode for the other.
-        val time = if (ynk && remaining) duration else duration ?: arrivalHourMinute(state.arrivalTime)
-        if (time == null) {
-            // Switching back to the known value must restart delivery even if the minute is unchanged.
-            if (ynk && lastSentEtaTimeKey.isNotEmpty()) {
-                handler.removeCallbacks(etaRepeat)
-                lastSentEtaTimeKey = ""
+    private fun sendYnkEta(remaining: Boolean, distanceEvent: Boolean, timer: Boolean) {
+        val session = sender.directSession ?: return
+        if (!confirmedDirectRoute() || session !== AdapterGateway.get(app).directRouteSession()) return
+        val km = isKm(state.routeDistance)
+        val distance = clusterDistanceValue(distanceValue(state.routeDistance), km)
+            .takeIf { it > 0f }?.let { YnkEtaDelivery.Distance(it, km) }
+        val selected = if (remaining) durationHourMinute(state.routeTime) else arrivalHourMinute(state.arrivalTime)
+        val clock = selected?.let { YnkEtaDelivery.Clock(it[0], it[1], remaining) }
+        val flushDistance = timer && ynkEta.collecting
+        val result = ynkEta.update(distance, clock, distanceEvent, timer,
+            writeDistance = { sender.sendEta(it.value, it.km) == AdapterTxOutcome.WRITTEN },
+            writeClock = { sender.sendEtaTime(it.hour, it.minute) == AdapterTxOutcome.WRITTEN })
+        if (result == YnkEtaDelivery.Result.UNCHANGED) return
+        handler.removeCallbacks(etaRepeat)
+        if (result == YnkEtaDelivery.Result.CLOCK || result == YnkEtaDelivery.Result.DISTANCE_ONLY) {
+            // The fallback text line must describe the same distance and minute as the two fields.
+            ynkMetricsText = routeMetricsText().orEmpty()
+            if (flushDistance) sendConfiguredText()
+        }
+        val next = when (result) {
+            YnkEtaDelivery.Result.WAIT -> YNK_ETA_COLLECT_MS
+            YnkEtaDelivery.Result.RETRY -> {
+                DirectSupportTrace.eta(session, remaining, false)
+                ETA_FIRST_REPEAT_MS
             }
+            YnkEtaDelivery.Result.CLOCK -> {
+                DirectSupportTrace.eta(session, remaining, true)
+                if (timer && !flushDistance) YNK_ETA_REPEAT_MS else ETA_FIRST_REPEAT_MS
+            }
+            else -> return
+        }
+        handler.postDelayed(etaRepeat, next)
+    }
+
+    private fun sendEtaTimeIfChanged(repeat: Boolean = false, distanceEvent: Boolean = false) {
+        if (ynkRerouteSession != null || ynkPreviewActive()) return
+        val remaining = AppSettings.navEtaTimeMode(app) == AppSettings.NAV_ETA_TIME_REMAINING
+        if (ynkGuidance()) {
+            sendYnkEta(remaining, distanceEvent, repeat)
             return
         }
+        val duration = if (remaining) durationHourMinute(state.routeTime) else null
+        val time = duration ?: arrivalHourMinute(state.arrivalTime) ?: return
         val key = (if (remaining) "remaining|" else "arrival|") + time[0] + ":" + time[1]
-        val refreshTime = repeat || key != lastSentEtaTimeKey
-        // A new distance can replace the panel's ETA even while the minute stays the same.
-        // Send the known time immediately after 47. Unchanged input does not restart the timer.
-        if (ynk) {
-            val distance = distanceValue(state.routeDistance)
-            val refreshedDistance = distance > 0f &&
-                sendEtaIfChanged(distance, isKm(state.routeDistance), force = refreshTime)
-            if (!refreshTime && !refreshedDistance) return
-        } else if (!refreshTime) return
+        if (!repeat && key == lastSentEtaTimeKey) return
         rememberRouteWrite(confirmedDirectRoute(), { lastSentEtaTimeKey = key }) {
-            val outcome = sender.sendEtaTime(time[0], time[1])
-            if (ynk) sender.directSession?.let {
-                DirectSupportTrace.eta(it, remaining, outcome == AdapterTxOutcome.WRITTEN)
-            }
-            outcome
+            sender.sendEtaTime(time[0], time[1])
         }
         handler.removeCallbacks(etaRepeat)
         if (state.source == DIRECT_SOURCE) {
-            handler.postDelayed(etaRepeat, when {
-                !repeat -> ETA_FIRST_REPEAT_MS
-                ynk -> YNK_ETA_REPEAT_MS
-                else -> ETA_REPEAT_MS
-            })
+            handler.postDelayed(etaRepeat, if (repeat) ETA_REPEAT_MS else ETA_FIRST_REPEAT_MS)
         }
     }
 
@@ -10235,17 +10261,16 @@ class NavigationFeature private constructor(context: Context) {
         expireStaleYandexRoadSpeedLimit(System.currentTimeMillis(), "resend")
         // A cached sign is never replayed by route/background/transport refreshes.
         if (!state.active) return
-        val ynk = ynkGuidance()
-        val previousTime = lastSentEtaTimeKey
-        if (ynk) sendEtaTimeIfChanged()
-        if (!state.routeDistance.isNullOrEmpty()) {
-            sendEtaIfChanged(
-                NavigationFeature.distanceValue(state.routeDistance),
-                NavigationFeature.isKm(state.routeDistance),
-            )
+        if (ynkGuidance()) {
+            val previous = ynkEta.sentClock
+            sendEtaTimeIfChanged()
+            if (previous != ynkEta.sentClock) sendConfiguredText()
+            return
         }
-        if (!ynk) sendEtaTimeIfChanged()
-        else if (previousTime.isNotEmpty() && previousTime != lastSentEtaTimeKey) sendConfiguredText()
+        if (!state.routeDistance.isNullOrEmpty()) {
+            sendEtaIfChanged(distanceValue(state.routeDistance), isKm(state.routeDistance))
+        }
+        sendEtaTimeIfChanged()
     }
 
     /** A changed positive limit sends immediately; a known fresh limit repeats every 15 seconds. */
@@ -11417,7 +11442,7 @@ class NavigationFeature private constructor(context: Context) {
         lastSentEtaKey = ""
         lastSentEtaTimeKey = ""
         // A visual cache reset (e.g. right → left) does not end the current YNK route.
-        if (!ynkGuidance() || !state.active || state.finishReached) handler.removeCallbacks(etaRepeat)
+        if (!ynkGuidance() || !state.active || state.finishReached) cancelEtaDelivery()
         lastSentFinishDirectionKey = ""
         lastFinishDirectionAt = 0L
         lastRouteFinishEtaAt = 0L
@@ -11495,6 +11520,7 @@ class NavigationFeature private constructor(context: Context) {
         val time = NavigationFeature.clean(state.routeTime)
         val arrival = NavigationFeature.clean(state.arrivalTime)
         if (ynkGuidance()) {
+            if (ynkEta.collecting) return ynkMetricsText
             val selected = if (AppSettings.navEtaTimeMode(app) == AppSettings.NAV_ETA_TIME_REMAINING) time else arrival
             return listOf(distance, selected).filter { it.isNotEmpty() }.joinToString(" / ")
         }
@@ -11932,6 +11958,7 @@ class NavigationFeature private constructor(context: Context) {
         private const val YNK_REROUTING_MAX_MS: Long = 30000L
         private const val ETA_FIRST_REPEAT_MS = 700L
         private const val ETA_REPEAT_MS = 10_000L
+        private const val YNK_ETA_COLLECT_MS = 180L
         private const val YNK_ETA_REPEAT_MS = 3_000L
         private const val YNK_LOADING_HOLD_MS: Long = 60000L
         private const val YNK_READY_HOLD_MS: Long = 180000L

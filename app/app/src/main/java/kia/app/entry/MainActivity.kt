@@ -198,7 +198,6 @@ class MainActivity : Activity() {
     private var rctaDemoOverlay: BlindSpotOverlayView? = null
     private var rctaSound: RctaSoundPlayer? = null
     private var soundPreview: kia.app.core.audio.AlertSoundPreview? = null
-    private var clusterChecks: ClusterChecksDialog? = null
     private var rctaDemoLeftActive: Boolean = false
     private var rctaDemoRightActive: Boolean = false
     private var rctaDemoForceSound: Boolean = false
@@ -804,7 +803,6 @@ class MainActivity : Activity() {
     override protected fun onPause() {
         activityVisible = false
         soundPreview?.stop()
-        clusterChecks?.dismiss()
         manualFirmwareDialog?.dismiss()
         handler.removeCallbacks(refreshTick)
         handler.removeCallbacks(pendingStateRefresh)
@@ -2988,8 +2986,7 @@ class MainActivity : Activity() {
 
     private fun isExperimentalQuery(query: String?): Boolean {
         val text = query.orEmpty().trim().lowercase(Locale.ROOT)
-        return MainActivity.containsAny(text, "эксперимент", "experimental", "виджет", "widget",
-            "проверка приборки", "тест приборки", "gen5w") ||
+        return MainActivity.containsAny(text, "эксперимент", "experimental", "виджет", "widget") ||
             (text.contains("teyes") && MainActivity.containsAny(text, "tpms", "шин", "давлен"))
     }
 
@@ -5558,15 +5555,6 @@ class MainActivity : Activity() {
     private fun experimentalFeaturesPanel(): LinearLayout {
         val panel = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
         addSettingsPanelHeader(panel, "Экспериментальные функции", null, MainActivity.COLOR_ACCENT_BLUE)
-        addActionGrid(panel, action("Проверка приборки", "Схемы дорог, символы в строке и значки TBT на стоянке",
-            MainActivity.COLOR_ACCENT_BLUE, Runnable {
-                val checks = clusterChecks ?: ClusterChecksDialog(this) {
-                    val report = supportReportDialog ?: SupportReportDialog(this).also { supportReportDialog = it }
-                    report.show("nav")
-                }.also { clusterChecks = it }
-                checks.show()
-            }))
-        panel.addView(settingsDivider())
         addInlineSwitch(
             panel,
             "Виджет давления TEYES",

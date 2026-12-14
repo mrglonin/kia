@@ -14,9 +14,6 @@ import kia.app.core.StateStore
 import kia.app.core.settings.AppSettings
 import kia.app.navigation.capture.YnkHookReceiver
 import kia.app.navigation.capture.YnkHookState
-import kia.app.navigation.cluster.ClusterCheck
-import kia.app.navigation.cluster.ClusterChecks
-import kia.app.navigation.cluster.CheckResult
 import kia.app.navigation.domain.NavigationFeature
 import kia.app.navigation.domain.NavigationOutputMode
 import kia.app.protocol.adapter.AdapterGateway
@@ -34,7 +31,6 @@ class NavigationInstrumentation : Instrumentation() {
     private var fix415 = false
     private var gray416 = false
     private var offline417 = false
-    private var displayChecks = false
     private var tbt424 = false
     private data class Write(val ms: Long, val bytes: List<Int>) {
         val cmd get() = bytes[4]
@@ -50,9 +46,6 @@ class NavigationInstrumentation : Instrumentation() {
         liveSeconds = arguments?.getString("liveSeconds")?.toIntOrNull()?.coerceIn(0, 180) ?: 0
         offline417 = liveSeconds == 0 && arguments?.getString("offline417") == "true"
         tbt424 = liveSeconds == 0 && arguments?.getString("tbt424") == "true"
-        displayChecks = liveSeconds == 0 &&
-            (arguments?.getString("checks425") == "true" || arguments?.getString("checks424") == "true" ||
-                arguments?.getString("checks423") == "true")
         gray416 = liveSeconds == 0 && arguments?.getString("gray416") == "true"
         fix415 = liveSeconds == 0 && !gray416 && arguments?.getString("fix415") == "true"
         arrival = gray416 || fix415 || liveSeconds > 0 && arguments?.getString("arrival") == "true"
@@ -117,8 +110,6 @@ class NavigationInstrumentation : Instrumentation() {
                 }.toString())
             } else if (tbt424) {
                 scriptedTbt()
-            } else if (displayChecks) {
-                scriptedChecks()
             } else if (offline417) {
                 scriptedOffline()
                 result.putString("turnDistances", packetsForReport())
@@ -471,6 +462,7 @@ class NavigationInstrumentation : Instrumentation() {
         }
         // Do not inject another ArrivalTime. Both retries must come from Kia.
         SystemClock.sleep(5100)
+        var moved = 0
         var stopped = 0
         onMain {
             val times = writes.drop(start).filter { it.cmd == 0x49 }
@@ -482,14 +474,32 @@ class NavigationInstrumentation : Instrumentation() {
             val retry = repeats.firstOrNull { it in 550L..1100L }
             expect("47 + 49 after turn at 700 ms", retry != null)
             expect("47 + 49 regularly within 4 seconds", retry != null && repeats.any { it - retry in 2000L..4000L })
-            val moved = writes.size
+            moved = writes.size
             event("Eta.DistanceLeft", """"value":8.6,"metric":"км"""")
+            expect("distance waits for accompanying time", writes.drop(moved).none { it.cmd in listOf(0x47, 0x49) })
+        }
+        SystemClock.sleep(380)
+        onMain {
             expect("distance refresh keeps current ETA", writes.drop(moved).etaPairs(8, 6, 18, 35).size == 1)
             val identical = writes.size
             event("Eta.DistanceLeft", """"value":8.6,"metric":"км"""")
             expect("duplicate distance does not flood USB", writes.drop(identical).none { it.cmd == 0x47 || it.cmd == 0x49 })
             switchEta(AppSettings.NAV_ETA_TIME_REMAINING, 0, 11)
             switchEta(AppSettings.NAV_ETA_TIME_ARRIVAL, 18, 35)
+            fun changeMinute(distance: String, duration: Int, arrivalMinute: Int, h: Int, m: Int) {
+                val from = writes.size
+                event("Eta.DistanceLeft", """"value":8.$distance,"metric":"км"""")
+                event("Eta.TimeLeft", """"minute":$duration""")
+                event("Eta.ArrivalTime", """"hour":18,"minute":$arrivalMinute""")
+                val trip = writes.drop(from).filter { it.cmd == 0x47 || it.cmd == 0x49 }
+                expect("one fresh pair for $h:$m", trip.size == 2 &&
+                    trip.etaPairs(8, distance.toInt(), h, m).size == 1)
+            }
+            changeMinute("5", 10, 36, 18, 36)
+            switchEta(AppSettings.NAV_ETA_TIME_REMAINING, 0, 10)
+            changeMinute("4", 9, 37, 0, 9)
+            switchEta(AppSettings.NAV_ETA_TIME_ARRIVAL, 18, 37)
+            event("Eta.DistanceLeft", """"value":8.3,"metric":"км"""")
             val stop = writes.size
             route("off")
             expect("arrival OFF", writes.drop(stop).any { it.cmd == 0x48 && it.bytes[5] == 0 })
@@ -624,6 +634,13 @@ class NavigationInstrumentation : Instrumentation() {
             route("active")
             leftTurn()
             expect("replacement USB accepts new guidance", writes.drop(start).any { it.matchesTurn(leftOnly, 640) })
+            event("Eta.DistanceLeft", """"value":5.2,"metric":"км"""")
+        }
+        SystemClock.sleep(380)
+        onMain {
+            expect("replacement USB never revives 00:07", writes.drop(start).none { it.cmd == 0x49 })
+            event("Eta.ArrivalTime", """"hour":0,"minute":8""")
+            expect("fresh ETA on replacement USB", writes.drop(start).etaPairs(5, 2, 0, 8).size == 1)
             route("off")
         }
     }
@@ -702,11 +719,11 @@ class NavigationInstrumentation : Instrumentation() {
             }
             result.putString("turnProgress", progress.toString())
             expect("turn bar counts down independently of ETA", progress == listOf(9, 7, 5, 0))
-            expect("8.7 km to finish", frames.drop(reconnect).lastOrNull { it[4] == 0x47 }
-                ?.subList(6, 10) == listOf(0, 8, 7, 1))
         }
         SystemClock.sleep(1800)
         onMain {
+            expect("8.7 km to finish", frames.drop(guidance).lastOrNull { it[4] == 0x47 }
+                ?.subList(6, 10) == listOf(0, 8, 7, 1))
             expect("loading stays off during guidance", frames.drop(guidance).none { it == loadingFrame || isCalculation(it) })
             route("off")
         }
@@ -864,65 +881,6 @@ class NavigationInstrumentation : Instrumentation() {
         route("off")
         route("active")
         detail("take_right", "SLIGHT_RIGHT", 0x42)
-        route("off")
-    }
-
-    private fun scriptedChecks() = onMain {
-        val app = targetContext
-        val test = ClusterChecks(app)
-        val before = frames.size
-        expect("no automatic output", !test.running && !ClusterChecks.showing)
-        nav.updateGpsSpeed(0f)
-        expect("parking confirmation required", !test.start(ClusterCheck.RIGHT, false))
-        nav.updateGpsSpeed(8f)
-        expect("moving rejected", !test.start(ClusterCheck.RIGHT, true))
-        expect("no check submitted while driving", frames.drop(before).none(::isVisual))
-        nav.updateGpsSpeed(0f)
-        for (item in ClusterCheck.entries) {
-            val start = frames.size
-            expect("send " + item.name, test.start(item, true))
-            val emitted = frames.drop(start)
-            if (item.normal) {
-                val visual = requireNotNull(item.visual().frame).map { it.toInt() and 255 }
-                expect("single normal visual " + item.name, emitted.singleOrNull(::isVisual) == visual)
-                val trip = emitted.filter { it[4] == 0x47 || it[4] == 0x49 }
-                val clock = item.clock
-                expect("trip fields " + item.name, if (clock == null) trip.isEmpty() else
-                    trip.map { it[4] } == listOf(0x47, 0x49) && trip[0].subList(6, 10) == listOf(0, 8, 7, 1) &&
-                        trip[1].subList(5, 7) == listOf(clock.first, clock.second))
-            } else {
-                expect("single TBT visual " + item.name,
-                    emitted.singleOrNull(::isVisual)?.subList(5, 9) == listOf(item.icon, 0, 0, 0))
-            }
-            val caption = item.caption?.let { value ->
-                requireNotNull(AdapterProtocol.navText(value)).map { it.toInt() and 255 }
-            }
-            expect("only expected caption " + item.name,
-                emitted.filter { it[4] == AdapterProtocol.CMD_NAV_TEXT } == listOfNotNull(caption))
-            expect("one active check", ClusterChecks.showing && !test.start(ClusterCheck.RIGHT, true))
-            expect("clear " + item.name, test.stop() && !ClusterChecks.showing && frames.lastOrNull()?.let {
-                it[4] == AdapterProtocol.CMD_NAV_ON && it[5] == 0
-            } == true)
-        }
-        expect("ordinary mode preserved", AppSettings.navOutputMode(app) == NavigationOutputMode.NORMAL)
-        expect("no synthetic route", !nav.active())
-        expect("marked result starts empty", ClusterChecks.result(app, ClusterCheck.RIGHT) == null)
-        ClusterChecks.save(app, ClusterCheck.RIGHT, CheckResult.MATCH)
-        expect("marks persisted", ClusterChecks.results(app).any { "RIGHT=MATCH" in it })
-        ClusterChecks.save(app, ClusterCheck.RIGHT, null)
-        expect("unmark", ClusterChecks.result(app, ClusterCheck.RIGHT) == null)
-        expect("check before reconnection", test.start(ClusterCheck.LIGHT, true))
-        attachPort(93L)
-        val fresh = frames.size
-        expect("old display retired", test.unavailable() != null && test.stop() && fresh == frames.size)
-        nav.updateGpsSpeed(0f)
-        expect("check before route", test.start(ClusterCheck.PAIR_LEFT, true))
-        route("active")
-        turn()
-        val real = frames.size
-        expect("real route owns display", nav.active() && !ClusterChecks.showing && test.unavailable() != null)
-        expect("no clear after takeover", test.stop() && real == frames.size)
-        expect("no test on route", !test.start(ClusterCheck.IN_R, true))
         route("off")
     }
 

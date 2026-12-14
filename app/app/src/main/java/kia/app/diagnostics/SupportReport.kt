@@ -27,7 +27,6 @@ object SupportReport {
             addAll(AndroidSupportSnapshot.events(context))
             if (topic == "media" || topic == "general") addAll(MediaSupportTrace.snapshot())
             if (topic == "nav" || topic == "general") {
-                addAll(kia.app.navigation.cluster.ClusterChecks.results(context))
                 addAll(DirectSupportTrace.snapshot())
                 if (AppSettings.navSourceMode(context) == AppSettings.NAV_SOURCE_DIRECT)
                     add(DirectSupportTrace.speedLimitSnapshot())

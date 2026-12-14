@@ -81,8 +81,6 @@ internal class SupportReportDialog(private val activity: Activity) {
             dialog.body.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dialog.dp(8) })
         }
         refresh()
-        if (kia.app.navigation.cluster.ClusterChecks.results(activity).isNotEmpty())
-            dialog.note("В отчёт о навигации и общую диагностику войдут ваши отметки проверки приборки.")
         dialog.note("На glonin.kz будут отправлены модель магнитолы, версия Android, версии Kia и связанных приложений, выбранные профили и технические события по теме отчёта. Для медиа указывается, доступно ли название трека. Названия треков и адреса маршрута не отправляются. ID и прошивка адаптера указываются только при подключении.", 14)
         var submitted = false
         dialog.action("Отправить") {
