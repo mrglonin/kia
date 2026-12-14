@@ -1,8 +1,8 @@
 # YNK Навигатор для магнитолы
 
-**YNK 1.2.22 · Kia CANBUS 23.70-sunroof (424) · 14 декабря 2026 года**
+**YNK 1.2.22 · Kia CANBUS 23.71-sunroof (425) · 14 декабря 2026 года**
 
-[Скачать YNK для ARM64](https://github.com/mrglonin/kia/releases/download/v23.70-424/YNK_v1.2.22.apk) · [Скачать Kia 424](https://github.com/mrglonin/kia/releases/download/v23.70-424/Kia_CANBUS_424.apk) · [Совместный выпуск](https://github.com/mrglonin/kia/releases/tag/v23.70-424) · [Изменения версии](../CHANGELOG.md) · [Диагностика](#проверка-и-поддержка)
+[Скачать YNK для ARM64](https://github.com/mrglonin/kia/releases/download/v23.70-424/YNK_v1.2.22.apk) · [Скачать Kia 425](https://github.com/mrglonin/kia/releases/download/v23.71-425/Kia_CANBUS_425.apk) · [Выпуск Kia 425](https://github.com/mrglonin/kia/releases/tag/v23.71-425) · [Изменения версии](../CHANGELOG.md) · [Диагностика](#проверка-и-поддержка)
 
 YNK — сборка Яндекс Навигатора на базе 31.1.4. На магнитоле можно увеличить карту, настроить голос и выбрать нагрузку на графику. Приложение Kia принимает от YNK данные маршрута и выводит на штатную приборку повороты, подсказки по полосам, время и предупреждения. Для работы YNK не требуется устанавливать mVite.
 
