@@ -1,6 +1,8 @@
 package kia.app.navigation.capture
 
 import kia.app.navigation.domain.OfflinePoint
+import kia.app.navigation.domain.YnkTbtCue
+import kia.app.navigation.domain.YnkTbtGuide
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -58,6 +60,10 @@ internal data class YnkUpdate(
     val hasLaneItems: Boolean = false,
     /** Все знаки относятся к проезду прямо до основного поворота. */
     val onlyEarlierLanes: Boolean = false,
+    /** Физические полосы из Lanes и пара манёвров из Ahead обновляются независимо. */
+    val laneCue: YnkTbtCue? = null,
+    val replaceAhead: Boolean = false,
+    val aheadCue: YnkTbtCue? = null,
 ) {
     val hasFinish get() = !finishLat.isNaN() && !finishLon.isNaN()
     val hasPosition get() = !lat.isNaN() && !lon.isNaN()
@@ -98,6 +104,11 @@ internal object YnkDecoder : DirectPacketDecoder {
         val json = packet.json
         return when (packet.name) {
             "Eta.TimeLeft" -> if (DirectNavigationMessage.supports(packet)) remainingTime(json) else null
+            "Maneuver" -> {
+                val base = DirectNavigationMessage.fromPacket(packet) ?: return null
+                val icon = YnkTbtIcon.read(base.maneuver, base.text, json)
+                DirectNavDecoder.describe(if (icon == null) base else base.copy(tbtIcon = icon))
+            }
             "Maneuver.ExitNumber" -> {
                 // ModHook присылает явное null при выходе с кольца или завершении маршрута.
                 if (json.has("value") && json.isNull("value") && DirectNavigationMessage.supports(packet)) {
@@ -126,6 +137,11 @@ internal object YnkDecoder : DirectPacketDecoder {
                     ynk = YnkUpdate(routePoints = points))
             }
             "Lanes" -> lanes(json.optJSONArray("items"))
+            "Ahead" -> {
+                val cue = followingTurn(json.optJSONArray("items"))
+                DirectNavigationUpdate("Следующий манёвр", cue?.text ?: "нет",
+                    ynk = YnkUpdate(replaceAhead = true, aheadCue = cue))
+            }
             "TrafficLights" -> {
                 val light = light(json.optJSONArray("items"))
                 DirectNavigationUpdate("Светофор", light?.let { "${it.meters} м ${it.color}".trim() } ?: "нет",
@@ -221,7 +237,58 @@ internal object YnkDecoder : DirectPacketDecoder {
         return DirectNavigationUpdate("Полосы", description, road = road, replaceRoad = true,
             diagnosticDescription = description.ifBlank { "нет" },
             ynk = YnkUpdate(replaceLaneSign = true, laneSign = sign, hasLaneItems = items?.length() != 0,
-                onlyEarlierLanes = onlyEarlier))
+                onlyEarlierLanes = onlyEarlier, laneCue = nearest?.let(::laneCue)))
+    }
+
+    private fun JSONObject.meters(field: String, min: Int, max: Int) =
+        DirectNavigationMessage.integerInRange(opt(field) as? Number, min, max)
+
+    // Сравниваем с первой стрелкой. Нельзя пропустить неизвестный второй манёвр и взять третий.
+    private fun followingTurn(items: JSONArray?): YnkTbtCue? {
+        if (items == null) return null
+        var first: JSONObject? = null
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: return null
+            when (item.optString("kind")) {
+                "light", "camera", "lanes" -> continue
+                "maneuver" -> Unit
+                else -> return null
+            }
+            val current = first
+            if (current == null) { first = item; continue }
+            val meters = current.meters("dist", 1, 1500) ?: return null
+            val then = item.meters("dist", meters + 1, 1500) ?: return null
+            return YnkTbtGuide.following(current.optString("sign"), meters, item.optString("sign"), then - meters)
+        }
+        return null
+    }
+
+    /** «recommended» перечисляет направления. Номера берём только из реально подсвеченных рядов. */
+    private fun laneCue(item: JSONObject): YnkTbtCue? {
+        val meters = item.meters("dist", 1, 1000) ?: return null
+        val gap = item.meters("distToManeuver", 0, LANE_TO_MANEUVER_METERS) ?: return null
+        val lanes = item.optJSONArray("lanes") ?: return null
+        if (lanes.length() !in 2..16) return null
+        val recommended = strings(item.optJSONArray("recommended"))
+        val sign = item.optString("forManeuver")
+        val selected = mutableListOf<Int>()
+        for (index in 0 until lanes.length()) {
+            val layers = lanes.optJSONArray(index) ?: return null
+            var special = false
+            var highlight = false
+            for (j in 0 until layers.length()) {
+                val layer = layers.optJSONObject(j) ?: return null
+                val type = layer.optString("type")
+                if (type.endsWith("_LANE")) special = true
+                if (layer.opt("isHighlighted") != true) continue
+                val direction = YnkTbtGuide.direction(type) ?: return null
+                if (direction !in recommended || !YnkTbtGuide.matches(sign, direction)) return null
+                highlight = true
+            }
+            if (highlight && special) return null
+            if (highlight) selected.add(index + 1)
+        }
+        return YnkTbtGuide.lanes(sign, meters + gap, lanes.length(), selected)
     }
 
     private fun isEarlierSign(item: JSONObject): Boolean {

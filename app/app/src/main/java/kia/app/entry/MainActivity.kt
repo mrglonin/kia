@@ -5174,7 +5174,7 @@ class MainActivity : Activity() {
         val finishDirectionAvailable = AppSettings.navFinishDirectionAvailable(this)
         val routeModes = mutableListOf(
             navRouteModeAction(NavigationOutputMode.NORMAL, "Обычный", "манёвр + серая дорога"),
-            navRouteModeAction(NavigationOutputMode.TBT, "TBT", "отдельные TBT-иконки"),
+            navRouteModeAction(NavigationOutputMode.TBT, "TBT", "значки манёвров, полосы и следующий поворот"),
         )
         if (finishDirectionAvailable) {
             routeModes.add(
@@ -5311,6 +5311,21 @@ class MainActivity : Activity() {
         // Полосы с расстоянием присылает только YNK: у 2GIS и mVite переключатель ничего бы не делал.
         if (!AppSettings.ynkProfile(this)) return panel
         panel.addView(settingsDivider())
+        if (NavigationModeSettings.isTbt(this)) {
+            addSettingsSubHeader(panel, "2. Ассистент TBT",
+                "основная стрелка остаётся на месте, подсказка появляется в строке над ней")
+            addInlineSwitch(panel, "Полосы и следующий манёвр",
+                "сначала рекомендованные полосы, затем второй поворот, если он рядом",
+                AppSettings.ynkTbtGuide(this), CompoundButton.OnCheckedChangeListener { _, enabled ->
+                    AppSettings.setYnkTbtGuide(this, enabled)
+                    NavigationFeature.get(this).onYnkTextSettingsChanged()
+                    renderTab()
+                    refresh()
+                })
+            addActionGrid(panel, navMicroDistanceCycleAction(false, tbt = true))
+            addYnkTextOptions(panel, true)
+            return panel
+        }
         addSettingsSubHeader(
             panel,
             "2. Ассистент манёвров",
@@ -5338,13 +5353,13 @@ class MainActivity : Activity() {
     }
 
     /** Светофоры, события и пробки временно встают на место улицы; предупреждения о скорости и камере важнее. */
-    private fun addYnkTextOptions(panel: LinearLayout, normalMode: Boolean) {
+    private fun addYnkTextOptions(panel: LinearLayout, textEnabled: Boolean) {
         panel.addView(settingsDivider())
         addSettingsSubHeader(
             panel,
             "3. Текст вместо улицы · YNK",
-            if (normalMode) "на время заменяет улицу на панели, потом возвращает её"
-            else "доступно только в режиме маршрута Обычный",
+            if (textEnabled) "на время заменяет улицу на панели, потом возвращает её"
+            else "доступно в режимах Обычный и TBT",
         )
         fun changed() {
             NavigationFeature.get(this)!!.onYnkTextSettingsChanged()
@@ -5354,8 +5369,8 @@ class MainActivity : Activity() {
         fun switch(title: String, hint: String, checked: Boolean, set: (Boolean) -> Unit) {
             val toggle = addInlineSwitch(panel, title, hint, checked,
                 CompoundButton.OnCheckedChangeListener { _, enabled -> set(enabled); changed() })
-            toggle.setEnabled(normalMode)
-            toggle.setAlpha(if (normalMode) 1f else 0.45f)
+            toggle.setEnabled(textEnabled)
+            toggle.setAlpha(if (textEnabled) 1f else 0.45f)
         }
         fun choice(title: String, hint: String, enabled: Boolean, dialog: String, current: Int,
                    values: IntArray, label: (Int) -> String, set: (Int) -> Unit): View {
@@ -5379,7 +5394,7 @@ class MainActivity : Activity() {
         }
         val meters = AppSettings.navYnkLightMeters(this)
         addActionGrid(panel, choice("Показывать за $meters м",
-            if (lights) "расстояние до светофора" else "сначала включите светофор", normalMode && lights,
+            if (lights) "расстояние до светофора" else "сначала включите светофор", textEnabled && lights,
             "За сколько показывать светофор", meters, AppSettings.NAV_YNK_LIGHT_METERS_CHOICES, { "$it м" }) {
             AppSettings.setNavYnkLightMeters(this, it)
         })
@@ -5393,7 +5408,7 @@ class MainActivity : Activity() {
         val interval = AppSettings.navYnkTextIntervalSeconds(this)
         addActionGrid(panel, choice("Раз в $interval с",
             if (events || jams) "события и пробки, каждое на 5 секунд" else "сначала включите события или пробки",
-            normalMode && (events || jams), "Как часто показывать события и пробки", interval,
+            textEnabled && (events || jams), "Как часто показывать события и пробки", interval,
             AppSettings.NAV_YNK_TEXT_INTERVAL_CHOICES, { "$it с" }) {
             AppSettings.setNavYnkTextIntervalSeconds(this, it)
         })
@@ -7317,11 +7332,13 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun navMicroDistanceCycleAction(normalMode: Boolean): View? {
+    private fun navMicroDistanceCycleAction(normalMode: Boolean, tbt: Boolean = false): View? {
         val meters: Int = AppSettings.navMicroMaxDistanceMeters(this)
-        val enabled: Boolean = normalMode && AppSettings.navMicroManeuvers(this)
+        val enabled = if (tbt) AppSettings.ynkTbtGuide(this) else normalMode && AppSettings.navMicroManeuvers(this)
         val hint: String =
-            if (!normalMode) "доступно только в обычном режиме"
+            if (tbt && enabled) "общая дистанция подсказок для TBT и обычного режима"
+            else if (tbt) "сначала включите подсказки о полосах и манёврах"
+            else if (!normalMode) "доступно только в обычном режиме"
             else if (enabled) "расстояние до перекрёстка, с которого видна подсказка"
             else "сначала включите ассистент подсказок"
         val button: View =
@@ -7331,8 +7348,8 @@ class MainActivity : Activity() {
                 if (enabled) MainActivity.COLOR_ACCENT_BLUE else MainActivity.COLOR_MUTED,
                 false,
                 Runnable {
-                    if (!navNormalSettingsEnabled() || !AppSettings.navMicroManeuvers(this))
-                        return@Runnable
+                    if (!enabled || (tbt && !NavigationModeSettings.isTbt(this)) ||
+                        (!tbt && !navNormalSettingsEnabled())) return@Runnable
                     showMeterChoice(
                         "За сколько показывать подсказку",
                         meters,
@@ -7456,7 +7473,8 @@ class MainActivity : Activity() {
             "Navigation maneuver assistant max distance meters: " +
                 AppSettings.navMicroMaxDistanceMeters(this),
         )
-        NavigationFeature.get(this).onManeuverDisplaySettingsChanged("micro_max_distance")
+        if (NavigationModeSettings.isTbt(this)) NavigationFeature.get(this).onYnkTextSettingsChanged()
+        else NavigationFeature.get(this).onManeuverDisplaySettingsChanged("micro_max_distance")
         renderTab()
         refresh()
     }

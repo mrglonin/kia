@@ -17,14 +17,17 @@ import kia.app.protocol.adapter.DirectRouteSession
 class NavigationClusterSender(context: Context) {
     private val app: Context?
     private val normalOutput: NormalNavigationOutput = NormalNavigationOutput()
-    private val tbtOutput: TbtNavigationOutput = TbtNavigationOutput()
+    internal val tbtOutput: TbtNavigationOutput = TbtNavigationOutput()
     private val finishDirectionOutput: FinishDirectionNavigationOutput =
         FinishDirectionNavigationOutput()
     private val visuals = NavigationVisualWriter(::sendRoute) { SystemClock.elapsedRealtime() }
     internal val directReconnect = DirectReconnectRoute()
     internal var directSession: DirectRouteSession? = null
         set(value) {
-            if (value !== field) visuals.reset()
+            if (value !== field) {
+                visuals.reset()
+                tbtOutput.select(null, null)
+            }
             field = value
         }
 
@@ -83,7 +86,7 @@ class NavigationClusterSender(context: Context) {
         val tbt: Boolean = NavigationModeSettings.isTbt(app)
         val frame =
             if (tbt)
-                tbtOutput.maneuverWithGrayRoad(imageId, grayRoadId, distance, km, logicalProgress)
+                tbtOutput.maneuver(imageId, distance, km, logicalProgress)
             else
                 normalOutput.maneuverWithGrayRoad(
                     imageId,

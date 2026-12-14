@@ -7,6 +7,7 @@ import android.os.BadParcelableException
 import android.os.SystemClock
 import kia.app.core.AppLog
 import kia.app.core.settings.AppSettings
+import kia.app.navigation.domain.NavigationModeSettings
 
 /**
  * Приёмник событий YNK (Yandex Navigator Kia): действие [ACTION], JSON-строка в extra "payload".
@@ -33,6 +34,8 @@ class YnkHookReceiver : BroadcastReceiver() {
             val state = YnkHookState.get("RouteState")?.optString("value")
             if (!acceptsRouteData(event, state, YnkHookState.ageBase("RouteState"), now)) return
         }
+        // Диагностика по-прежнему видит Ahead во всех режимах. Разбор пары нужен лишь в TBT.
+        if (event == "Ahead" && !NavigationModeSettings.isTbt(context)) return
         if (event in FORWARD) {
             try { DirectNavIngress.acceptYnk(context.applicationContext, packet) }
             catch (e: Exception) { AppLog.navigation(context, "YNK hook: пересылка $event: ${e.javaClass.simpleName}") }
@@ -49,13 +52,13 @@ class YnkHookReceiver : BroadcastReceiver() {
         internal val FORWARD = setOf(
             "RouteActive", "Maneuver", "Maneuver.ExitNumber", "Eta.DistanceLeft", "Eta.TimeLeft",
             "Eta.ArrivalTime", "SpeedLimit", "SpeedLimit.Alarm", "Camera",
-            "RouteState", "Route.Points", "Route.GeometryAhead", "Lanes", "Destination", "Position", "RoadName",
+            "RouteState", "Route.Points", "Route.GeometryAhead", "Lanes", "Ahead", "Destination", "Position", "RoadName",
             "TrafficLights", "Alert", "TrafficLevel",
         )
 
         private val ROUTE_DATA = setOf(
             "Maneuver", "Maneuver.ExitNumber", "Eta.DistanceLeft", "Eta.TimeLeft", "Eta.ArrivalTime",
-            "RouteActive", "Route.Points", "Route.GeometryAhead", "Lanes", "Destination",
+            "RouteActive", "Route.Points", "Route.GeometryAhead", "Lanes", "Ahead", "Destination",
         )
 
         internal fun acceptsRouteData(event: String, state: String?, receivedAt: Long, now: Long): Boolean {

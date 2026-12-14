@@ -979,6 +979,7 @@ class NavigationFeature private constructor(context: Context) {
     }
 
     private val ynkText = YnkTextGuide()
+    private val ynkTbt = YnkTbtGuide()
     /** Отсчёт секунд и смена сообщений идут и тогда, когда новых событий от YNK нет. */
     private val ynkTextTick = Runnable { synchronized(this@NavigationFeature) { refreshYnkText() } }
     private val ynkLanesExpiry = Runnable {
@@ -1029,6 +1030,12 @@ class NavigationFeature private constructor(context: Context) {
             refreshYnkLanes(offlineRefresh = offline.matched)
         }
         val tick = SystemClock.elapsedRealtime()
+        if ((update.replaceLaneSign || update.replaceAhead) && NavigationModeSettings.isTbt(app) &&
+            state.active && !state.finishReached && state.source == DIRECT_SOURCE && ynkRerouteSession == null) {
+            val hadCue = ynkTbt.active(tick)
+            ynkTbt.update(update, tick)
+            if (hadCue || ynkTbt.active(tick)) refreshYnkText()
+        }
         if (update.replaceLight) {
             ynkText.updateLight(update.light, tick)
             if (session === sender.directSession && ynkRouteState == YnkRouteState.ACTIVE &&
@@ -1092,19 +1099,27 @@ class NavigationFeature private constructor(context: Context) {
 
     private fun ynkTextAllowed(): Boolean =
         state.active && !state.finishReached && state.source == DIRECT_SOURCE && AppSettings.ynkProfile(app) &&
-            NavigationModeSettings.isNormal(app)
+            (NavigationModeSettings.isNormal(app) || NavigationModeSettings.isTbt(app))
 
-    /** Светофор, событие или пробки вместо улицы; null — обычная строка. */
+    /** В TBT после предупреждений показываем полосы или близкий следующий манёвр. */
     private fun ynkGuideText(): String? {
         if (!ynkTextAllowed()) return null
         val options = ynkTextOptions()
-        return if (options.any) ynkText.text(options, SystemClock.elapsedRealtime()) else null
+        val now = SystemClock.elapsedRealtime()
+        if (options.any) ynkText.text(options, now)?.let { return it }
+        if (!NavigationModeSettings.isTbt(app) || !AppSettings.ynkTbtGuide(app) || !ynkTbt.active(now)) return null
+        return ynkTbt.text(state.maneuver, distanceMeters(state.maneuverDistance),
+            AppSettings.navMicroMaxDistanceMeters(app), now)
     }
 
     private fun refreshYnkText() {
         handler.removeCallbacks(ynkTextTick)
-        if (!ynkTextAllowed() || !ynkTextOptions().any) return
-        handler.postDelayed(ynkTextTick, YNK_TEXT_TICK_MS)
+        if (!ynkTextAllowed()) return
+        val tbt = NavigationModeSettings.isTbt(app)
+        if (ynkTextOptions().any || (tbt && AppSettings.ynkTbtGuide(app) && ynkTbt.active(SystemClock.elapsedRealtime()))) {
+            handler.postDelayed(ynkTextTick, YNK_TEXT_TICK_MS)
+        } else if (!tbt) return
+        // При очистке или истечении подсказки сразу возвращаем штатную строку.
         resendYnkText()
     }
 
@@ -1232,6 +1247,8 @@ class NavigationFeature private constructor(context: Context) {
                 if (ynkRerouteSession != null) return
                 ynkRerouteSession = session
                 ynkLanes.clear()
+                sender.tbtOutput.select(null, null)
+                ynkTbt.clear()
                 ynkText.clearRoute()
                 directText.clear()
                 directRoundabout = null
@@ -1507,12 +1524,16 @@ class NavigationFeature private constructor(context: Context) {
             }
             if (offline.matched) scheduleOfflineExpiry()
         }
+        // A refined glyph can arrive with the same distance, sign and progress as the last write.
+        if (sender.tbtOutput.select(message.maneuver, message.tbtIcon.takeIf { session.ynkProfile }) &&
+            NavigationModeSettings.isTbt(app)) clusterTx.clear()
         val roadChanged = directText.afterRoad.isNotEmpty() && message.text != null && message.text != directText.afterRoad
         val turnChanged = directText.maneuver(message.maneuver, message.distanceMeters.toFloat(), message.text)
         dashboardRoadLimit = if (turnChanged || roadChanged || isFinishManeuver(message.maneuver))
             dashboardRoadLimit.endDirectRoadContext()
         else dashboardRoadLimit.onDirectRouteUpdate(SystemClock.elapsedRealtime())
         if (turnChanged) {
+            ynkTbt.clear()
             clearPassage()
             // The previous intersection's lane arrows / gray road do not describe the new turn.
             clearLaneHintHold()
@@ -1546,6 +1567,8 @@ class NavigationFeature private constructor(context: Context) {
         handler.removeCallbacks(etaRepeat)
         handler.removeCallbacks(ynkStatusRepeat)
         ynkLanes.clear()
+        sender.tbtOutput.select(null, null)
+        ynkTbt.clear()
         ynkText.clearRoute()
         handler.removeCallbacks(ynkLanesExpiry)
         handler.removeCallbacks(ynkTextTick)

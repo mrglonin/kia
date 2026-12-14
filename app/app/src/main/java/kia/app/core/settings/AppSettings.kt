@@ -904,6 +904,14 @@ object AppSettings {
     @JvmField val NAV_YNK_LIGHT_METERS_CHOICES = intArrayOf(50, 100, 150, 200, 300)
     @JvmField val NAV_YNK_TEXT_INTERVAL_CHOICES = intArrayOf(15, 30, 60, 120, 300)
 
+    internal const val KEY_YNK_TBT_GUIDE = "nav_ynk_tbt_guide"
+
+    fun ynkTbtGuide(context: Context): Boolean = prefs(context).getBoolean(KEY_YNK_TBT_GUIDE, true)
+
+    fun setYnkTbtGuide(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_YNK_TBT_GUIDE, enabled).apply()
+    }
+
     @JvmStatic
     fun navYnkLightText(context: Context): Boolean = AppSettings.prefs(context).getBoolean(KEY_NAV_YNK_LIGHT_TEXT, false)
 

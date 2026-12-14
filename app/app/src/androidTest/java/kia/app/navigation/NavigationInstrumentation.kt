@@ -34,7 +34,8 @@ class NavigationInstrumentation : Instrumentation() {
     private var fix415 = false
     private var gray416 = false
     private var offline417 = false
-    private var checks423 = false
+    private var displayChecks = false
+    private var tbt424 = false
     private data class Write(val ms: Long, val bytes: List<Int>) {
         val cmd get() = bytes[4]
     }
@@ -48,7 +49,9 @@ class NavigationInstrumentation : Instrumentation() {
         super.onCreate(arguments)
         liveSeconds = arguments?.getString("liveSeconds")?.toIntOrNull()?.coerceIn(0, 180) ?: 0
         offline417 = liveSeconds == 0 && arguments?.getString("offline417") == "true"
-        checks423 = liveSeconds == 0 && arguments?.getString("checks423") == "true"
+        tbt424 = liveSeconds == 0 && arguments?.getString("tbt424") == "true"
+        displayChecks = liveSeconds == 0 &&
+            (arguments?.getString("checks424") == "true" || arguments?.getString("checks423") == "true")
         gray416 = liveSeconds == 0 && arguments?.getString("gray416") == "true"
         fix415 = liveSeconds == 0 && !gray416 && arguments?.getString("fix415") == "true"
         arrival = gray416 || fix415 || liveSeconds > 0 && arguments?.getString("arrival") == "true"
@@ -111,7 +114,9 @@ class NavigationInstrumentation : Instrumentation() {
                 result.putString("routesWithTurnDistanceTime", segments.count {
                     it.containsAll(listOf(0x45, 0x47, 0x49))
                 }.toString())
-            } else if (checks423) {
+            } else if (tbt424) {
+                scriptedTbt()
+            } else if (displayChecks) {
                 scriptedChecks()
             } else if (offline417) {
                 scriptedOffline()
@@ -811,6 +816,56 @@ class NavigationInstrumentation : Instrumentation() {
         }
     }
 
+    /** Same receiver and adapter writer as real guidance. Only the USB endpoint is simulated. */
+    private fun scriptedTbt() = onMain {
+        AppSettings.setNavFinishCompassAuto(targetContext, false)
+        AppSettings.setYnkTbtGuide(targetContext, true)
+        AppSettings.setNavYnkLightText(targetContext, false)
+        AppSettings.setNavYnkEventText(targetContext, false)
+        AppSettings.setNavYnkJamText(targetContext, false)
+        nav.setOutputMode(NavigationOutputMode.TBT)
+        route("active")
+        fun icon() = frames.lastOrNull { it[4] == 0x45 }?.get(5)
+        fun line() = frames.lastOrNull { it[4] == 0x4a }?.drop(6)?.dropLast(1)
+            ?.map { it.toByte() }?.toByteArray()?.toString(Charsets.UTF_16LE)
+        fun detail(sign: String, action: String, code: Int, extra: String = "") {
+            event("Maneuver", """"sign":"$sign","distance":110,"metric":"м","nextRoad":"Тест","action":"$action"$extra""")
+            expect("$action expected $code got " + icon(), icon() == code)
+        }
+        detail("take_left", "SLIGHT_LEFT", 0x47)
+        detail("take_left", "FORK_LEFT", 0x91)
+        detail("take_left", "SLIGHT_LEFT", 0x47)
+        detail("take_right", "SLIGHT_RIGHT", 0xA1, ""","highwayEntry":true""")
+        detail("exit_right", "EXIT_RIGHT", 0xA4)
+        detail("forward", "STRAIGHT", 0x5B, ""","landmarks":["INTO_TUNNEL"]""")
+        detail("in_circular_movement", "ENTER_ROUNDABOUT", 0x68, ""","roundaboutAngle":225""")
+        event("Maneuver.ExitNumber", """"value":3""")
+        expect("angle survives exit number", icon() == 0x68)
+        event("Maneuver.ExitNumber", """"value":null""")
+        detail("turn_left", "LEFT", 0x46)
+        event("Ahead", """"items":[{"kind":"maneuver","sign":"turn_left","dist":110},{"kind":"maneuver","sign":"turn_right","dist":193}]""")
+        expect("close second turn got " + line(), line() == "Затем направо 80 м")
+        event("Lanes", """"items":[{"dist":90,"distToManeuver":20,"forManeuver":"turn_left","allowed":["straight","left"],"recommended":["left"],"lanes":[[{"type":"left90","isHighlighted":true}],[{"type":"straightahead"}],[{"type":"straightahead"}]]}]""")
+        expect("lane overrides second turn got " + line(), line() == "Левая из 3 полос")
+        expect("lane keeps arrow and distance", icon() == 0x46 && lastTurnMeters() == 110)
+        event("Lanes", """"items":[]""")
+        expect("restore next", line() == "Затем направо 80 м")
+        AppSettings.setYnkTbtGuide(targetContext, false)
+        nav.onYnkTextSettingsChanged()
+        expect("disabled guide", line() != "Затем направо 80 м")
+        AppSettings.setYnkTbtGuide(targetContext, true)
+        event("Ahead", """"items":[]""")
+        detail("take_right", "FORK_RIGHT", 0x90)
+        nav.setOutputMode(NavigationOutputMode.NORMAL)
+        expect("no special icon in normal", icon() != 0x90)
+        nav.setOutputMode(NavigationOutputMode.TBT)
+        expect("mode switch restores fork", icon() == 0x90)
+        route("off")
+        route("active")
+        detail("take_right", "SLIGHT_RIGHT", 0x42)
+        route("off")
+    }
+
     private fun scriptedChecks() = onMain {
         val app = targetContext
         val test = ClusterChecks(app)
@@ -825,7 +880,14 @@ class NavigationInstrumentation : Instrumentation() {
         for (item in ClusterCheck.entries) {
             val start = frames.size
             expect("send " + item.name, test.start(item, true))
-            expect("single visual " + item.name, frames.drop(start).count(::isVisual) == 1)
+            val emitted = frames.drop(start)
+            expect("single TBT visual " + item.name,
+                emitted.singleOrNull(::isVisual)?.subList(5, 9) == listOf(item.icon, 0, 0, 0))
+            val caption = item.caption?.let { value ->
+                requireNotNull(AdapterProtocol.navText(value)).map { it.toInt() and 255 }
+            }
+            expect("only expected caption " + item.name,
+                emitted.filter { it[4] == AdapterProtocol.CMD_NAV_TEXT } == listOfNotNull(caption))
             expect("one active check", ClusterChecks.showing && !test.start(ClusterCheck.RIGHT, true))
             expect("clear " + item.name, test.stop() && !ClusterChecks.showing && frames.lastOrNull()?.let {
                 it[4] == AdapterProtocol.CMD_NAV_ON && it[5] == 0

@@ -5,15 +5,18 @@ import kia.app.protocol.adapter.AdapterProtocol
 import kia.app.protocol.adapter.AdapterTxOutcome
 import kia.app.protocol.adapter.AdapterTxOutcome.WRITTEN
 
-internal enum class CheckGroup(val title: String) {
+internal enum class CheckGroup(val title: String, val addedIn424: Boolean = false) {
+    HIGHWAY("Трасса и финиш", true), LANES("Выбор полосы", true),
+    TURNS("Повороты и развороты", true), EXITS("Кольцо и съезды", true), END("Финиш и паром", true),
     CONTROL("Проверка связи"), JUNCTION("Развязки"), LEVEL("Эстакады и тоннели"),
     CIRCLE("Кольцо"), FACILITY("Объекты на трассе"), TEXT("Подсказки текстом")
 }
 
-// Gen5W ClusterIcon.java, right-hand traffic. Only the glyph of a fixed TBT example varies.
-// These identifiers are hypotheses for QL. None are enabled in production route mapping.
+// A fixed set of TBT examples independent of live routing. Keep names stable for saved marks.
+// Sources: existing Kia glyphs and Gen5W KR ClusterIcon.java for right-hand traffic.
+// https://github.com/Chunwol/gen5w-kr/blob/main/app/src/kr/gen5w/hud/ClusterIcon.java
 internal enum class ClusterCheck(
-    val group: CheckGroup, val title: String, private val icon: Int, val caption: String? = null
+    val group: CheckGroup, val title: String, val icon: Int, val caption: String? = null
 ) {
     RIGHT(CheckGroup.CONTROL, "Поворот направо", 0x43),
     STRAIGHT(CheckGroup.CONTROL, "Движение прямо", 0x41),
@@ -43,16 +46,46 @@ internal enum class ClusterCheck(
     LANES(CheckGroup.TEXT, "Рекомендуемая полоса", 0x46, "Левая из 3 полос"),
     NEXT(CheckGroup.TEXT, "Два манёвра", 0x43, "Затем налево 80 м"),
     LIGHT(CheckGroup.TEXT, "Светофор с отсчётом", 0x41, "Светофор кр. 15 с"),
-    CAMERA(CheckGroup.TEXT, "Камера по пути", 0x41, "Камера 100 м");
+    CAMERA(CheckGroup.TEXT, "Камера по пути", 0x41, "Камера 100 м"),
+
+    // FollowRoad, ChangeHighwayLeft/Right and ArriveAtDestinationLeft/Right.
+    FOLLOW_ROAD(CheckGroup.HIGHWAY, "Продолжить по той же дороге", 0xAC),
+    HIGHWAY_L(CheckGroup.HIGHWAY, "Смена магистрали влево", 0xAE),
+    HIGHWAY_R(CheckGroup.HIGHWAY, "Смена магистрали вправо", 0xAD),
+    FINISH_L(CheckGroup.HIGHWAY, "Финиш слева", 0x72),
+    FINISH_R(CheckGroup.HIGHWAY, "Финиш справа", 0x71),
+
+    LANE_R(CheckGroup.LANES, "Крайняя правая полоса", 0x43, "Правая из 3 полос"),
+    LANE_C(CheckGroup.LANES, "Средняя полоса", 0x41, "Средняя из 3 полос"),
+    LANES_23(CheckGroup.LANES, "Две средние полосы", 0x41, "Полосы 2,3 из 4 слева"),
+
+    SLIGHT_L(CheckGroup.TURNS, "Плавно налево, 60°", 0x47),
+    SLIGHT_R(CheckGroup.TURNS, "Плавно направо, 60°", 0x42),
+    LEFT(CheckGroup.TURNS, "Поворот налево, 90°", 0x46),
+    SHARP_L(CheckGroup.TURNS, "Круто налево, 120°", 0x45),
+    SHARP_R(CheckGroup.TURNS, "Круто направо, 120°", 0x44),
+    UTURN_L(CheckGroup.TURNS, "Разворот налево", 0x48),
+    UTURN_R(CheckGroup.TURNS, "Разворот направо", 0x49),
+
+    CIRCLE_IN(CheckGroup.EXITS, "Въезд на кольцо", 0x60),
+    CIRCLE_OUT(CheckGroup.EXITS, "Выезд с кольца без номера", 0x61),
+    EXIT_L(CheckGroup.EXITS, "Обычный съезд налево", 0x95),
+    EXIT_R(CheckGroup.EXITS, "Обычный съезд направо", 0x93),
+
+    FINISH(CheckGroup.END, "Финиш без указания стороны", 0x70),
+    FERRY(CheckGroup.END, "Въезд на паром", 0xB0);
 
     val description: String get() = when (group) {
-        CheckGroup.TEXT -> "Одна стрелка " + when (this) {
+        CheckGroup.TEXT, CheckGroup.LANES -> "Одна стрелка " + when (this) {
             LANES -> "налево"
-            NEXT -> "направо"
+            NEXT, LANE_R -> "направо"
             else -> "прямо"
-        } + " и строка «$caption». Пример статичный, без отдельной пиктограммы."
+        } + " и строка «$caption». Проверьте, виден ли текст целиком."
         CheckGroup.CONTROL -> "Знакомая стрелка в режиме TBT. Начните с неё, чтобы убедиться, что приборка принимает подсказки."
-        else -> "Предполагаемый значок Gen5W. На Sportage он может выглядеть иначе или отсутствовать."
+        CheckGroup.HIGHWAY -> "Новый пример Gen5W. Проверьте форму значка и сторону. В обычном ведении эта проба не используется."
+        CheckGroup.TURNS, CheckGroup.EXITS, CheckGroup.END ->
+            "Стандартный значок TBT из Kia. Сверьте его с названием примера."
+        else -> "Значок TBT из проверки 423. На разных приборках рисунок может отличаться."
     }
 
     fun visual(): AdapterCommand = AdapterCommand.loud("nav check $name",

@@ -81,16 +81,22 @@ internal class ClusterChecksDialog(private val host: Activity, private val repor
     private fun groups() = with(screen("Проверка приборки")) {
         val results = ClusterCheck.entries.filter { ClusterChecks.result(host, it) != null }
         note("Только на стоянке. Выберите YNK в Kia и закройте маршрут. Одна проба длится 5 секунд.", 0)
-        for (pair in CheckGroup.entries.chunked(2)) {
-            options(*pair.map { group ->
-                val tests = ClusterCheck.entries.filter { it.group == group }
-                val count = tests.count { it in results }
-                option(group.title + "\n" + count + " из " + tests.size, count == tests.size) {
-                    detail(tests.firstOrNull { it !in results } ?: tests.first())
-                }
-            }.toTypedArray())
+        fun section(title: String, groups: List<CheckGroup>) {
+            body.addView(label(title, 16f, true, ink).apply { setPadding(0, dp(12), 0, 0) })
+            for (pair in groups.chunked(2)) {
+                options(*pair.map { group ->
+                    val tests = ClusterCheck.entries.filter { it.group == group }
+                    val count = tests.count { it in results }
+                    option(group.title + "\n" + count + " из " + tests.size, count == tests.size) {
+                        detail(tests.firstOrNull { it !in results } ?: tests.first())
+                    }
+                }.toTypedArray())
+            }
         }
-        note("Gen5W — гипотезы для Sportage. Полосы, второй манёвр, светофор и камера пока проверяются текстом. Пробы не изменяют обычное ведение.")
+        val (added, previous) = CheckGroup.entries.partition { it.addedIn424 }
+        section("Новое в 424", added)
+        section("Примеры из 423", previous)
+        note("Значки показываются в формате TBT. Полосы, следующий манёвр, светофор и камера — текст над стрелкой. Выбранный режим навигации сохранится.")
         if (results.isNotEmpty()) action("Отчёт о навигации · " + results.size) {
             dismiss()
             report()

@@ -13,6 +13,7 @@ data class DirectNavigationMessage(
     val text: String?,
     val value: Int,
     val active: Boolean,
+    val tbtIcon: YnkTbtIcon? = null,
 ) {
     enum class Kind {
         ROUTE_ACTIVE,

@@ -66,6 +66,7 @@ object SettingsTransfer {
             "nav_finish_compass_auto",
             AppSettings.KEY_NAV_YNK_PROFILE,
             "nav_overspeed_text",
+            AppSettings.KEY_YNK_TBT_GUIDE,
             "nav_ynk_light_text",
             "nav_ynk_event_text",
             "nav_ynk_jam_text",
