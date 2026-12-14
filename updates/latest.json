@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.68-sunroof",
-    "version_code": 422,
-    "asset_name": "Kia_CANBUS_422.apk",
-    "release_notes": "Kia 422 и YNK 1.2.18. В разделе Навигация появился мастер быстрой настройки с примерами и проверкой перед сохранением. В YNK убраны рекламные блоки с карты, из поиска и при выборе маршрута, сокращены повторные обращения к карте. Обновите Kia, затем YNK. Скачанные карты сохранятся.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.68-422/Kia_CANBUS_422.apk",
-    "sha256": "ecfdb67a44d206a50513a7366b7b521e1de800e245963836e80035440db503a4",
-    "size": 9567630
+    "version_name": "23.69-sunroof",
+    "version_code": 423,
+    "asset_name": "Kia_CANBUS_423.apk",
+    "release_notes": "Kia 423 и YNK 1.2.21. В Kia появились отдельная громкость люка и RCTA и 29 примеров для проверки приборки на стоянке. Навигатор реже обращается к настройкам карты и обрабатывает меньше повторов. Сначала обновите Kia, затем YNK.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.69-423/Kia_CANBUS_423.apk",
+    "sha256": "93e66a4f443a8e757829ae35e0f85e5caaa13494ae3fa5a6ece1d23388606476",
+    "size": 9616782
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
@@ -25,17 +25,17 @@
   },
   "ynk": {
     "name": "YNK Навигатор",
-    "version": "1.2.19",
-    "version_code": 800010219,
+    "version": "1.2.21",
+    "version_code": 800010221,
     "package": "ru.yandex.yandexnavi",
     "abi": "arm64-v8a",
     "apk_dir": "updates/yandex",
     "files": [
       {
-        "name": "YNK_v1.2.19.apk",
-        "download_url": "https://github.com/mrglonin/kia/releases/download/ynk-v1.2.19/YNK_v1.2.19.apk",
-        "sha256": "b783a6c0a82bc531b287cfaeabbc1397506d2385eade15aa988f60350a90c9d0",
-        "size": 166251463
+        "name": "YNK_v1.2.21.apk",
+        "download_url": "https://github.com/mrglonin/kia/releases/download/v23.69-423/YNK_v1.2.21.apk",
+        "sha256": "807e9e4bcf0534b5d66aa6750a01a7846a7cc0cf5c122095936fdd5594dc3f4d",
+        "size": 166255559
       }
     ]
   },
