@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.69-sunroof",
-    "version_code": 423,
-    "asset_name": "Kia_CANBUS_423.apk",
-    "release_notes": "Kia 423 и YNK 1.2.21. В Kia появились отдельная громкость люка и RCTA и 29 примеров для проверки приборки на стоянке. Навигатор реже обращается к настройкам карты и обрабатывает меньше повторов. Сначала обновите Kia, затем YNK.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.69-423/Kia_CANBUS_423.apk",
-    "sha256": "93e66a4f443a8e757829ae35e0f85e5caaa13494ae3fa5a6ece1d23388606476",
-    "size": 9616782
+    "version_name": "23.70-sunroof",
+    "version_code": 424,
+    "asset_name": "Kia_CANBUS_424.apk",
+    "release_notes": "Kia 424 и YNK 1.2.22. В TBT появились 23 дополнительных значка, рекомендуемые полосы и подсказка о следующем повороте. На стоянке можно проверить ещё 21 пример. Сначала обновите Kia, затем YNK.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.70-424/Kia_CANBUS_424.apk",
+    "sha256": "1d6ef414bcbef7fe22b5f14e98762e034511704e224a5cd5db50ced9073d4827",
+    "size": 9637262
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
@@ -25,16 +25,16 @@
   },
   "ynk": {
     "name": "YNK Навигатор",
-    "version": "1.2.21",
-    "version_code": 800010221,
+    "version": "1.2.22",
+    "version_code": 800010222,
     "package": "ru.yandex.yandexnavi",
     "abi": "arm64-v8a",
     "apk_dir": "updates/yandex",
     "files": [
       {
-        "name": "YNK_v1.2.21.apk",
-        "download_url": "https://github.com/mrglonin/kia/releases/download/v23.69-423/YNK_v1.2.21.apk",
-        "sha256": "807e9e4bcf0534b5d66aa6750a01a7846a7cc0cf5c122095936fdd5594dc3f4d",
+        "name": "YNK_v1.2.22.apk",
+        "download_url": "https://github.com/mrglonin/kia/releases/download/v23.70-424/YNK_v1.2.22.apk",
+        "sha256": "761cd967671c8ace0b9d60bee6d0b6109f7c218f7734531727dac350cc2cb6a9",
         "size": 166255559
       }
     ]
