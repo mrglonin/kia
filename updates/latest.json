@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.71-sunroof",
-    "version_code": 425,
-    "asset_name": "Kia_CANBUS_425.apk",
-    "release_notes": "Kia 425 добавляет 32 проверки обычного режима приборки. На стоянке можно сравнить серые дороги, кольца, шкалу, часы и символы полос или следующего поворота в строке над стрелкой. Все 50 проверок TBT и ваши отметки сохранены. YNK 1.2.22 обновлять не нужно.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.71-425/Kia_CANBUS_425.apk",
-    "sha256": "4c22cbd259e727bddfe80167618d1f97c332294fecb6ccde863c7135bc72fa82",
-    "size": 9653646
+    "version_name": "23.72-sunroof",
+    "version_code": 426,
+    "asset_name": "Kia_CANBUS_426.apk",
+    "release_notes": "Kia 426 исправляет обновление времени на приборке. При одновременной смене расстояния и минуты Kia передаёт новую пару значений без промежуточного старого времени. Убраны 82 ручные проверки приборки. Все подсказки TBT в поездке сохранены. Если установлен YNK 1.2.22, обновите только Kia.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.72-426/Kia_CANBUS_426.apk",
+    "sha256": "f809373810ecf399f27f8b0347fea9d00828da921bd2b29966c2aad821d3230c",
+    "size": 9608590
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
