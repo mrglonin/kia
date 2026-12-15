@@ -16,6 +16,8 @@ internal object SupportEvents {
     private val recover = Regex("^SOURCE_RX same ($sources); recover current text once$")
     private val mediaRx = Regex("^Media (RX(?: (?:source|radio search|idle))?(?: held by call)?|resend(?: held by call)?): Мультимедиа: (USB|BT|AM|TEYES|FM|OTHER) \\| ")
     private val rings = mutableMapOf<String, ArrayDeque<Pair<Long, String>>>()
+    private val media = MediaEventWindow()
+    private var usbStatus: String? = null
     private var serial = 0L
 
     // Examine a single original entry, never split raw text or interpret embedded newlines as events.
@@ -59,7 +61,7 @@ internal object SupportEvents {
         if (outcome != null) add("usb", "usb quiet rx version probe outcome=${outcome.name}")
     }
 
-    fun usbStatus(connected: Boolean, message: String?) {
+    @Synchronized fun usbStatus(connected: Boolean, message: String?) {
         val status = when {
             connected -> "connected"
             message == null -> return
@@ -75,13 +77,14 @@ internal object SupportEvents {
             message == "USB: поток чтения завершился" -> "reader stopped"
             else -> return
         }
-        add("usb", "usb $status")
+        add("usb", "usb $status", includeInMedia = status != usbStatus)
+        usbStatus = status
     }
 
     // Callers project only known states and presence flags; raw logs and payloads never enter here.
-    fun detail(domain: String, event: String) {
+    fun detail(domain: String, event: String, mediaOnly: Boolean = false) {
         if (domain !in setOf("media", "nav") || event.length !in 1..125 || event.any { it !in ' '..'~' }) return
-        add(domain, event)
+        add(domain, event, mediaOnly = mediaOnly)
     }
 
     fun tx(label: String, command: Int, outcome: AdapterTxOutcome?) {
@@ -103,13 +106,37 @@ internal object SupportEvents {
         add(domain, "$domain tx cmd=0x$code outcome=${outcome.name}$active")
     }
 
-    @Synchronized private fun add(domain: String, safeText: String) {
+    @Synchronized private fun add(domain: String, safeText: String,
+                                  includeInMedia: Boolean = domain == "media", mediaOnly: Boolean = false) {
+        val line = "${LocalTime.now().format(clock)} $safeText"
+        if (includeInMedia) media.add(line)
+        if (mediaOnly) return
         val bucket = rings.getOrPut(domain) { ArrayDeque() }
         if (bucket.size == 150) bucket.removeFirst()
-        bucket.addLast(++serial to "${LocalTime.now().format(clock)} $safeText")
+        bucket.addLast(++serial to line)
     }
 
-    @Synchronized fun snapshot(topic: String): List<String> =
-        rings.filterKeys { topic == "general" || topic == it || it == "usb" }
-            .values.flatten().sortedBy { it.first }.takeLast(150).map { it.second }
+    @Synchronized fun snapshot(topic: String, limit: Int = 150): List<String> {
+        if (topic == "media") return media.snapshot(limit)
+        return rings.filterKeys { topic == "general" || topic == it || it == "usb" }
+            .values.flatten().sortedBy { it.first }.takeLast(limit).map { it.second }
+    }
+}
+
+/** Pin startup and keep a rolling tail. Only projected events, never raw log lines. */
+internal class MediaEventWindow {
+    private val startup = mutableListOf<String>()
+    private val recent = ArrayDeque<String>()
+
+    fun add(line: String) {
+        if (startup.size < 24) {
+            startup.add("start $line")
+        } else {
+            if (recent.size == 126) recent.removeFirst()
+            recent.addLast(line)
+        }
+    }
+
+    fun snapshot(limit: Int): List<String> =
+        startup.take(limit) + recent.toList().takeLast((limit - startup.size).coerceAtLeast(0))
 }

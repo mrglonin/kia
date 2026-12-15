@@ -1,6 +1,8 @@
 package kia.app.media.cluster
 
 import kia.app.diagnostics.SupportEvents
+import kia.app.diagnostics.MediaSupportTrace
+import kia.app.diagnostics.MediaSupportTrace.Decision
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -45,11 +47,15 @@ internal class UniversalMediaTxCoordinator(context: Context) {
     private var lastUsbReady: Boolean = false
     private var latestIdle: Boolean = true
     private var latestState: MediaState = MediaState.empty()
+    private val playbackGate = UartPlaybackGate()
+    private var lastSourceElapsed = -1L
+    private var startupReplay = true
     private var realSource: RealMediaSourceStatus? = null
     private var realSourceKey: String = ""
     private var pendingFirstText: Runnable? = null
     private var pendingTrackText: Runnable? = null
     private var pendingReassertText: Runnable? = null
+    private var pendingStartupText: Runnable? = null
 
     init {
         this.app = context.applicationContext ?: context
@@ -71,12 +77,10 @@ internal class UniversalMediaTxCoordinator(context: Context) {
             return
         }
 
-        val gateway: AdapterGateway? = AdapterGateway.get(app)
-        val usbReady: Boolean = gateway!!.usbReady()
-        observeUsbState(usbReady, gateway.connectionEpoch())
-        latestState = state
-        latestIdle = false
-        if (!usbReady) return
+        val gateway = AdapterGateway.get(app)
+        val epoch = gateway.readyConnectionEpoch()
+        observeUsbState(epoch > 0, epoch)
+        if (epoch == 0L) return
         if (
             profile == AppSettings.MEDIA_PROFILE_UART_REAL && realSource != null && realSource!!.off
         ) {
@@ -92,6 +96,14 @@ internal class UniversalMediaTxCoordinator(context: Context) {
             return
         }
 
+        latestState = state
+        // Keep the paused track on screen, without sending its pending tail over a new source.
+        latestIdle = !state.playing && !isRadioState(state)
+        if (latestIdle) {
+            lastObservedPlaying = false
+            beginGeneration("")
+            return
+        }
         val kind: MediaSourceKind? = effectiveKind(profile, state)
         val radioLike: Boolean = UniversalMediaTxCoordinator.isRadioKind(kind)
         val source: String? = sourceLabel(profile, kind!!, state)
@@ -221,9 +233,14 @@ internal class UniversalMediaTxCoordinator(context: Context) {
     }
 
     @kotlin.jvm.Synchronized
-    fun onRealSource(status: RealMediaSourceStatus?): Boolean {
+    fun onRealSource(status: RealMediaSourceStatus?, epoch: Long, receivedElapsed: Long): Boolean {
         if (status == null || !AppSettings.uartRealMediaProfile(app)) return false
+        if (epoch <= 0L || epoch != AdapterGateway.get(app).readyConnectionEpoch()) return false
         ensureProfile(AppSettings.MEDIA_PROFILE_UART_REAL)
+        observeUsbState(true, epoch)
+        if (receivedElapsed < lastSourceElapsed) return false
+        lastSourceElapsed = receivedElapsed
+        playbackGate.signal(receivedElapsed)
         val nextKey: String = status.key()!!
         if (TextUtils.equals(realSourceKey, nextKey)) {
             return recoverAfterSameRealSource(status)
@@ -231,6 +248,11 @@ internal class UniversalMediaTxCoordinator(context: Context) {
 
         realSource = status
         realSourceKey = nextKey
+        MediaSupportTrace.decision(when {
+            status.off -> Decision.UART_OFF
+            status.radio() -> Decision.UART_RADIO
+            else -> Decision.UART_SOURCE
+        })
         lastModeKey = ""
         lastSourceKey = ""
         lastMediaKey = ""
@@ -248,7 +270,7 @@ internal class UniversalMediaTxCoordinator(context: Context) {
         )
 
         if (
-            latestState != null &&
+            latestState.playing &&
                 MediaTxPolicy.shouldReassertAfterRealSource(
                     status.off,
                     status.radio(),
@@ -264,23 +286,35 @@ internal class UniversalMediaTxCoordinator(context: Context) {
     }
 
     @kotlin.jvm.Synchronized
-    fun hasRealRadioSource(): Boolean {
-        return AppSettings.uartRealMediaProfile(app) &&
-            realSource != null &&
-            !realSource!!.off &&
-            realSource!!.radio()
+    fun sourceForPlayback(
+        playing: Boolean, updatedElapsed: Long, audioActive: Boolean, liveTuner: Boolean,
+    ): RealMediaSourceStatus? {
+        if (!AppSettings.uartRealMediaProfile(app)) return null
+        ensureProfile(AppSettings.MEDIA_PROFILE_UART_REAL)
+        val epoch = AdapterGateway.get(app).readyConnectionEpoch()
+        observeUsbState(epoch > 0, epoch)
+        val current = realSource ?: return null
+        if (!current.radio() && !current.off) return current
+        val now = SystemClock.elapsedRealtime()
+        MediaSupportTrace.playbackEvidence(playing, updatedElapsed > lastSourceElapsed && updatedElapsed <= now,
+            updatedElapsed > 0L, audioActive, liveTuner)
+        if (!StateStore.call().active &&
+            playbackGate.yieldedToPlayer(now, playing,
+                updatedElapsed, audioActive, liveTuner)) {
+            forgetSource()
+            cancelPending()
+            generation++
+            latestIdle = true
+            latestState = MediaState.empty()
+            MediaSupportTrace.decision(Decision.UART_RELEASE)
+        }
+        return realSource
     }
 
-    @kotlin.jvm.Synchronized
-    fun hasRealSource(): Boolean {
-        return AppSettings.uartRealMediaProfile(app) && realSource != null
-    }
-
-    @kotlin.jvm.Synchronized
-    fun realRadioFrequency(): String? {
-        return if (hasRealRadioSource())
-            UniversalMediaTxCoordinator.cleanDisplay(realSource!!.frequency)
-        else ""
+    private fun forgetSource() {
+        realSource = null
+        realSourceKey = ""
+        playbackGate.reset()
     }
 
     @kotlin.jvm.Synchronized
@@ -299,10 +333,6 @@ internal class UniversalMediaTxCoordinator(context: Context) {
         if (profile == activeProfile && MediaTxPolicy.usesSynchronizedTx(profile)) return
         resetInternal()
         activeProfile = profile
-        if (profile != AppSettings.MEDIA_PROFILE_UART_REAL) {
-            realSource = null
-            realSourceKey = ""
-        }
     }
 
     @kotlin.jvm.Synchronized
@@ -325,18 +355,12 @@ internal class UniversalMediaTxCoordinator(context: Context) {
     fun stop() {
         resetInternal()
         activeProfile = -1
-        realSource = null
-        realSourceKey = ""
     }
 
     private fun ensureProfile(profile: Int) {
         if (activeProfile == profile) return
         resetInternal()
         activeProfile = profile
-        if (profile != AppSettings.MEDIA_PROFILE_UART_REAL) {
-            realSource = null
-            realSourceKey = ""
-        }
     }
 
     private fun observeUsbState(ready: Boolean, epoch: Long) {
@@ -344,22 +368,15 @@ internal class UniversalMediaTxCoordinator(context: Context) {
             usbStateKnown = true
             lastUsbReady = ready
             lastUsbEpoch = epoch
+            MediaSupportTrace.decision(if (ready) Decision.USB_READY else Decision.USB_WAIT)
             return
         }
         if (!MediaTxPolicy.transportChanged(true, lastUsbReady, lastUsbEpoch, ready, epoch)) return
+        resetInternal()
+        usbStateKnown = true
         lastUsbReady = ready
         lastUsbEpoch = epoch
-        lastModeKey = ""
-        lastSourceKey = ""
-        lastMediaKey = ""
-        lastObservedContentKey = ""
-        lastObservedPlaying = false
-        desiredMediaKey = ""
-        offCompletedSourceKey = ""
-        recoveredRealSourceMediaKey = ""
-        settleUntilElapsed = 0L
-        cancelPending()
-        generation++
+        MediaSupportTrace.decision(if (ready) Decision.USB_CHANGED else Decision.USB_WAIT)
         appendJournal(
             "USB_STATE " +
                 (if (ready) "ready epoch=" + epoch + "; resync"
@@ -523,6 +540,22 @@ internal class UniversalMediaTxCoordinator(context: Context) {
                 }
             }
             handler.postDelayed(pendingReassertText!!, repeatDelay)
+            // Some units finish restoring their previous mode after the normal text retry.
+            // Replay the final text once per Android/USB startup, never a synthetic source.
+            if (startupReplay && profile == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID &&
+                latestState.playing && !isRadioState(latestState)) {
+                startupReplay = false
+                pendingStartupText = Runnable {
+                    synchronized(this@UniversalMediaTxCoordinator) {
+                        pendingStartupText = null
+                        if (!valid(profile, token, mediaKey) || latestIdle || !latestState.playing) return@Runnable
+                        MediaSupportTrace.decision(Decision.ANDROID_RETRY)
+                        if (!tx(gateway, textLabel(command, "startup", finalText),
+                                AdapterProtocol.textPacket(command, finalText))) lastMediaKey = ""
+                    }
+                }
+                handler.postDelayed(pendingStartupText!!, repeatDelay + STARTUP_RETRY_MS)
+            }
         }
     }
 
@@ -570,11 +603,16 @@ internal class UniversalMediaTxCoordinator(context: Context) {
     private fun cancelTextTail() {
         if (pendingTrackText != null) handler.removeCallbacks(pendingTrackText!!)
         if (pendingReassertText != null) handler.removeCallbacks(pendingReassertText!!)
+        pendingStartupText?.let { handler.removeCallbacks(it) }
+        pendingStartupText = null
         pendingTrackText = null
         pendingReassertText = null
     }
 
     private fun resetInternal() {
+        forgetSource()
+        lastSourceElapsed = -1L
+        startupReplay = true
         cancelPending()
         generation++
         lastModeKey = ""
@@ -594,7 +632,7 @@ internal class UniversalMediaTxCoordinator(context: Context) {
     }
 
     private fun tx(gateway: AdapterGateway, label: String, frame: ByteArray?): Boolean {
-        val outcome: AdapterTxOutcome? = gateway.send(AdapterCommand.quiet(label, frame))
+        val outcome = gateway.sendMediaForConnection(AdapterCommand.quiet(label, frame), lastUsbEpoch)
         StateStore.appendMediaTx(
             app,
             (UniversalMediaTxCoordinator.cleanDisplay(label) +
@@ -603,7 +641,7 @@ internal class UniversalMediaTxCoordinator(context: Context) {
                 " bytes=" +
                 AdapterProtocol.hex(frame)),
         )
-        return outcome == AdapterTxOutcome.WRITTEN || outcome == AdapterTxOutcome.QUEUED
+        return outcome == AdapterTxOutcome.WRITTEN
     }
 
     private fun appendJournal(value: String) {
@@ -637,6 +675,7 @@ internal class UniversalMediaTxCoordinator(context: Context) {
     }
 
     companion object {
+        private const val STARTUP_RETRY_MS = 4_000L
         private const val SOURCE_REASSERT_DELAY_MS: Long = 1800L
 
         private fun isRadioState(state: MediaState?): Boolean {

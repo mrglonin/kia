@@ -6,7 +6,10 @@ import java.util.ArrayList
 import java.util.Collections
 import java.util.Locale
 import kia.app.core.model.MediaState
+import kia.app.diagnostics.MediaSupportTrace
+import kia.app.diagnostics.MediaSupportTrace.Station
 import kia.app.media.cluster.MediaTxPolicy
+import kia.app.protocol.adapter.MediaSourceKind
 
 object RadioStationStore {
     private val PREFS: String = "kia_radio_stations"
@@ -16,6 +19,38 @@ object RadioStationStore {
     private val ORIGIN_MANUAL: String = "manual"
     private val ORIGIN_LEARNED: String = "learned"
     private val ORIGIN_FALLBACK: String = "fallback"
+    private val tunerFrequency = Regex(
+        """(FM|AM)?\s*(\d{2,6}(?:[.,]\d{1,2})?)\s*(MHz|МГц|kHz|кГц)?""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    data class Tuning(val band: String, val frequency: String, val name: String?)
+
+    /** Only a physical tuner may supply a frequency. RedPower can leave the last song in artist. */
+    @JvmStatic
+    fun universalTuning(kind: MediaSourceKind?, artist: String?, title: String?): Tuning? {
+        val band = when (kind) {
+            MediaSourceKind.FM_RADIO -> "FM"
+            MediaSourceKind.AM_RADIO -> "AM"
+            else -> return null
+        }
+        fun read(value: String?, name: String?): Tuning? {
+            val match = tunerFrequency.matchEntire(value?.trim().orEmpty()) ?: return null
+            val (prefix, number, unit) = match.destructured
+            val unitBand = when (unit.lowercase(Locale.ROOT)) {
+                "mhz", "мгц" -> "FM"
+                "khz", "кгц" -> "AM"
+                else -> ""
+            }
+            val actualBand = prefix.uppercase(Locale.ROOT).ifEmpty { unitBand.ifEmpty { band } }
+            if (unitBand.isNotEmpty() && unitBand != actualBand) return null
+            if (actualBand == "AM" && (number.toIntOrNull() ?: 0) !in 100..9999) return null
+            val frequency = normalizeFrequency(actualBand, number)
+            return if (frequency.isEmpty()) null else Tuning(actualBand, frequency, name)
+        }
+        // Never promote the other field to a station name when the title itself is a frequency.
+        return read(title, null) ?: read(artist, title)
+    }
 
     @JvmStatic
     fun resolve(
@@ -62,11 +97,13 @@ object RadioStationStore {
 
         val stored: StoredStation? = RadioStationStore.storedStation(context, band, normalized)
         if (stored != null && RadioStationStore.ORIGIN_MANUAL.equals(stored.origin)) {
+            MediaSupportTrace.station(Station.MANUAL)
             return stored.name
         }
         val listed = RadioDirectory.name(band, normalized)
-        if (!RadioStationStore.empty(learned) && learned == listed) return learned
         if (!RadioStationStore.empty(learned)) {
+            MediaSupportTrace.station(Station.TUNER)
+            if (learned == listed) return learned
             if (
                 stored == null ||
                     !RadioStationStore.same(stored.name, learned) ||
@@ -92,6 +129,7 @@ object RadioStationStore {
             fallback,
             RadioStationStore.ORIGIN_FALLBACK,
         )
+        MediaSupportTrace.station(if (listed.isNotEmpty()) Station.DIRECTORY else Station.FREQUENCY)
         if (listed.isNotEmpty()) return listed
         return fallback
     }

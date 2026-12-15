@@ -12,12 +12,18 @@ import java.lang.reflect.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
 import kia.app.core.StateStore
 import kia.app.core.settings.AppSettings
+import kia.app.diagnostics.SupportReport
+import kia.app.media.capture.AndroidMediaSessionClient
+import kia.app.media.capture.UniversalMediaCapture
+import kia.app.media.domain.MediaFeature
+import kia.app.media.domain.RadioStationStore
 import kia.app.navigation.capture.YnkHookReceiver
 import kia.app.navigation.capture.YnkHookState
 import kia.app.navigation.domain.NavigationFeature
 import kia.app.navigation.domain.NavigationOutputMode
 import kia.app.protocol.adapter.AdapterGateway
 import kia.app.protocol.adapter.AdapterProtocol
+import kia.app.protocol.adapter.FrameRouter
 
 /** Disposable emulator only. Run the real receiver, navigation state, encoder and USB writer. */
 class NavigationInstrumentation : Instrumentation() {
@@ -32,6 +38,7 @@ class NavigationInstrumentation : Instrumentation() {
     private var gray416 = false
     private var offline417 = false
     private var tbt424 = false
+    private var media428 = false
     private data class Write(val ms: Long, val bytes: List<Int>) {
         val cmd get() = bytes[4]
     }
@@ -44,6 +51,7 @@ class NavigationInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         liveSeconds = arguments?.getString("liveSeconds")?.toIntOrNull()?.coerceIn(0, 180) ?: 0
+        media428 = liveSeconds == 0 && arguments?.getString("media428") == "true"
         offline417 = liveSeconds == 0 && arguments?.getString("offline417") == "true"
         tbt424 = liveSeconds == 0 && arguments?.getString("tbt424") == "true"
         gray416 = liveSeconds == 0 && arguments?.getString("gray416") == "true"
@@ -60,6 +68,10 @@ class NavigationInstrumentation : Instrumentation() {
                 val app = targetContext
                 AppSettings.applyDefaults(app)
                 AppSettings.setCrashReportsEnabled(app, false)
+                if (media428) {
+                    attachPort(90L)
+                    return@onMain
+                }
                 AppSettings.setNavigationEnabled(app, true)
                 AppSettings.setNavSourceMode(app, AppSettings.NAV_SOURCE_DIRECT, true)
                 AppSettings.setNavOutputMode(app, NavigationOutputMode.NORMAL)
@@ -71,7 +83,9 @@ class NavigationInstrumentation : Instrumentation() {
                 AppSettings.setNavMicroMaxDistanceMeters(app, 150)
                 attachPort(if (liveSeconds > 0) 91L else 90L)
             }
-            if (liveSeconds > 0) {
+            if (media428) {
+                scriptedMedia()
+            } else if (liveSeconds > 0) {
                 // No injected events in this mode. Only Android broadcasts from the running Navigator.
                 val names = listOf("Heartbeat", "RouteState", "Maneuver", "Eta.DistanceLeft", "Eta.TimeLeft", "Eta.ArrivalTime")
                 SystemClock.sleep(liveSeconds * 1000L)
@@ -908,15 +922,124 @@ class NavigationInstrumentation : Instrumentation() {
     private fun turnMeters(frame: List<Int>) = (frame[9] shl 8) + frame[10]
     private fun lastTurnMeters() = frames.lastOrNull { isTurn(it) }?.let { turnMeters(it) }
 
+    /** Inject the selected Android session, keeping source arbitration, text encoding and USB live. */
+    private fun scriptedMedia() {
+        val app = targetContext
+        val uart = AppSettings.MEDIA_PROFILE_UART_REAL
+        val android = AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID
+        lateinit var capture: UniversalMediaCapture
+        val router = FrameRouter(app)
+        fun profile(value: Int) {
+            AppSettings.setMediaProfile(app, value)
+            AppSettings.setMediaSourceDelayMs(app, value, 0)
+            MediaFeature.get(app).onProfileChanged()
+        }
+        fun fm(epoch: Long) {
+            val status = AdapterProtocol.packet(0x7a, byteArrayOf(2, 101, 40))
+            router.onFrame(status, epoch, SystemClock.elapsedRealtime())
+        }
+        fun track(playing: Boolean, updated: Long) = AndroidMediaSessionClient.Snapshot(
+            "ru.yandex.music", "Исполнитель", "Поездка", 150_000L, playing, updated,
+        )
+        fun hasText(from: Int, command: Int, text: String) = frames.drop(from).any {
+            it[4] == command && it.subList(5, it.lastIndex) ==
+                text.toByteArray(Charsets.UTF_16LE).map { b -> b.toInt() and 255 }
+        }
+        val old = SystemClock.elapsedRealtime() - 60_000L
+        onMain {
+            profile(uart)
+            AppSettings.setMediaTextMode(app, AppSettings.MEDIA_TEXT_TRACK_ONLY)
+            AppSettings.setOtherMediaSourceMode(app, AppSettings.OTHER_SOURCE_ANDROID)
+            AppSettings.setMediaSourceReassertEnabled(app, false)
+            RadioStationStore.setStationName(app, "FM", "101.4", "Волна")
+            capture = UniversalMediaCapture(app)
+            fm(90L)
+            expect("UART shows saved station", hasText(0, 0x20, "Волна"))
+            capture.scanWithSession(track(false, old), false)
+            expect("paused track cannot replace FM", frames.none { it[4] == 0x23 })
+        }
+        // Let the isolated startup FM status age while a paused session remains visible.
+        SystemClock.sleep(2800)
+        onMain {
+            val playing = track(true, SystemClock.elapsedRealtime())
+            capture.scanWithSession(playing, true)
+            expect("UART recovers fresh playback without a profile switch", hasText(0, 0x23, "Поездка"))
+            val repeated = frames.size
+            capture.scanWithSession(playing, true)
+            expect("poll does not flood USB", frames.size == repeated)
+
+            // A real tuner change now outranks the old PLAYING snapshot.
+            fm(90L)
+            capture.scanWithSession(playing, true)
+            expect("fresh FM regains priority", hasText(repeated, 0x20, "Волна") &&
+                frames.drop(repeated).none { it[4] == 0x23 })
+            val reconnect = frames.size
+            attachPort(91L)
+            fm(90L)
+            capture.scanWithSession(playing, true)
+            expect("new USB restores current track", hasText(reconnect, 0x23, "Поездка"))
+            expect("old USB cannot restore FM", frames.drop(reconnect).none { it[4] == 0x20 })
+            expect("UART writes text only", frames.none { it[4] == 0x7a })
+
+            profile(android)
+            val start = frames.size
+            val powerAmp = AndroidMediaSessionClient.Snapshot(
+                "com.maxmpz.audioplayer", "", "В дороге", 80_000L, true, SystemClock.elapsedRealtime(),
+            )
+            capture.scanWithSession(powerAmp, true)
+            expect("Android sends the current title", hasText(start, 0x23, "В дороге"))
+            val reconnected = frames.size
+            attachPort(92L)
+            capture.scanWithSession(powerAmp, true)
+            expect("Android restores identical title after USB change", hasText(reconnected, 0x23, "В дороге"))
+            val tuner = frames.size
+            capture.scanWithSession(AndroidMediaSessionClient.Snapshot(
+                "com.redpower.radio", "В дороге", "FM 101.4", -1L, true, SystemClock.elapsedRealtime(),
+            ), true)
+            expect("Android resolves FM from title without learning the old track",
+                hasText(tuner, 0x20, "Волна") && !hasText(tuner, 0x20, "В дороге"))
+        }
+        // A late boot retry must not send an older song, even if Android keeps its metadata.
+        var first = 0
+        onMain {
+            AppSettings.setMediaSourceReassertEnabled(app, true)
+            attachPort(93L)
+            first = frames.size
+            capture.scanWithSession(track(true, SystemClock.elapsedRealtime()), true)
+            capture.scanWithSession(track(false, SystemClock.elapsedRealtime()), false)
+        }
+        SystemClock.sleep(6100)
+        onMain {
+            expect("pause cancels both scheduled repeats", frames.drop(first).count { it[4] == 0x23 } == 1)
+            attachPort(94L)
+            first = frames.size
+            capture.scanWithSession(track(true, SystemClock.elapsedRealtime()), true)
+        }
+        SystemClock.sleep(6200)
+        onMain {
+            expect("late boot replays text once after the regular retry",
+                frames.drop(first).count { it[4] == 0x23 } == 3)
+            expect("late boot retry does not clear the source again",
+                frames.drop(first).count { it[4] == 0x7a } == 1)
+            val events = SupportReport.build(app, "media", "12345678-1234-43ab-b678-123456789abc")
+                .getJSONArray("events").toString()
+            expect("manual media report retains startup and decisions",
+                listOf("start ", "UART_RELEASE", "ANDROID_RETRY", "station=MANUAL").all { it in events })
+            expect("no song, station or artist names in report",
+                listOf("Поездка", "Исполнитель", "В дороге", "Волна").none { it in events })
+        }
+    }
+
     private fun verifyWire() {
+        expect("headers, lengths and checksums", frames.isNotEmpty() && frames.all {
+            it.take(3) == listOf(187, 65, 161) && it[3] == it.size && (it.dropLast(1).sum() and 255) == it.last()
+        })
+        if (media428) return
         // CompassMonitor sends 0x45/0x08 outside guidance. It is independent of navigation ON.
         val packets = frames.toList()
         val visuals = packets.indices.filter { isVisual(packets[it]) }
         expect("ON precedes each navigation visual", visuals.isNotEmpty() && visuals.all {
             it > 0 && packets[it - 1][4] == 0x48 && packets[it - 1][5] == 1
-        })
-        expect("headers, lengths and checksums", frames.isNotEmpty() && frames.all {
-            it.take(3) == listOf(187, 65, 161) && it[3] == it.size && (it.dropLast(1).sum() and 255) == it.last()
         })
         expect("each ETA has an explicit type before its checksum", packets.filter { it[4] == 0x49 }.all {
             it.size == 9 && it[7] == 0x09
@@ -956,7 +1079,9 @@ class NavigationInstrumentation : Instrumentation() {
                         throw IOException("test USB disconnected")
                     }
                     if (frame == loadingFrame) loadingTimes.add(SystemClock.uptimeMillis())
-                    if (frame[4] in 0x44..0x4a) {
+                    if (media428) {
+                        if (frame[4] in 0x20..0x25 || frame[4] == 0x7a) frames.add(frame)
+                    } else if (frame[4] in 0x44..0x4a) {
                         if (fix415) writes.add(Write(SystemClock.uptimeMillis(), frame))
                         frames.add(frame)
                     }

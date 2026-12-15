@@ -187,6 +187,7 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
             title,
             remainingMs,
             stateCode == PlaybackState.STATE_PLAYING,
+            state.lastPositionUpdateTime,
         )
     }
 
@@ -203,7 +204,7 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
             controller.queueTitle?.toString(),
             appLabel(pkg),
         )
-        return if (title.isNullOrEmpty()) null else Snapshot(pkg, "", title, -1L, true)
+        return if (title.isNullOrEmpty()) null else Snapshot(pkg, "", title, -1L, true, state.lastPositionUpdateTime)
     }
 
     private fun appLabel(pkg: String): String = try {
@@ -282,6 +283,7 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
         title: String?,
         remainingMs: Long,
         playing: Boolean,
+        val updatedElapsed: Long = 0L,
     ) {
         @JvmField val packageName: String?
         @JvmField val artist: String?

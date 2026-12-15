@@ -355,24 +355,15 @@ class MediaClusterSender(context: Context) {
     }
 
     @kotlin.jvm.Synchronized
-    fun onRealSource(status: RealMediaSourceStatus?): Boolean {
-        return universalCoordinator.onRealSource(status)
+    fun onRealSource(status: RealMediaSourceStatus?, epoch: Long, receivedElapsed: Long): Boolean {
+        return universalCoordinator.onRealSource(status, epoch, receivedElapsed)
     }
 
     @kotlin.jvm.Synchronized
-    fun hasRealRadioSource(): Boolean {
-        return universalCoordinator.hasRealRadioSource()
-    }
-
-    @kotlin.jvm.Synchronized
-    fun hasRealSource(): Boolean {
-        return universalCoordinator.hasRealSource()
-    }
-
-    @kotlin.jvm.Synchronized
-    fun realRadioFrequency(): String? {
-        return universalCoordinator.realRadioFrequency()
-    }
+    internal fun sourceForPlayback(
+        playing: Boolean, updatedElapsed: Long, audioActive: Boolean, liveTuner: Boolean,
+    ): RealMediaSourceStatus? =
+        universalCoordinator.sourceForPlayback(playing, updatedElapsed, audioActive, liveTuner)
 
     @kotlin.jvm.Synchronized
     fun onIdle(state: MediaState?) {

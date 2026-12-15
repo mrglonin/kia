@@ -6,6 +6,10 @@ import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
 import kia.app.core.settings.AppSettings
+import kia.app.diagnostics.MediaSupportTrace
+import kia.app.diagnostics.MediaSupportTrace.Decision
+import kia.app.media.cluster.MediaTxPolicy
+import kia.app.protocol.adapter.AdapterGateway
 import kia.app.media.domain.MediaFeature
 import kia.app.media.domain.RadioDirectory
 import kia.app.media.domain.RadioStationStore
@@ -17,6 +21,7 @@ internal class UniversalMediaCapture(context: Context) {
     private val localPlayer: SpdMediaServiceClient
     private val handler: Handler = Handler(Looper.getMainLooper())
     private var running: Boolean = false
+    private var lastEpoch = 0L
     private var lastPlayingSession: String? = null
 
     private val poll: Runnable =
@@ -38,6 +43,7 @@ internal class UniversalMediaCapture(context: Context) {
     fun start() {
         if (running) return
         running = true
+        MediaSupportTrace.profile(AppSettings.mediaProfile(app))
         RadioDirectory.refresh(app)
         radioMedia.start()
         handler.post(poll)
@@ -54,67 +60,67 @@ internal class UniversalMediaCapture(context: Context) {
 
     fun scanNow(): Boolean {
         if (!AppSettings.universalMediaProfile(app)) return false
+        val session = androidMedia.readUniversalSnapshot()
+        val audio = app.getSystemService(AudioManager::class.java)
+        return scanWithSession(session, audio?.isMusicActive == true)
+    }
+
+    internal fun scanWithSession(session: AndroidMediaSessionClient.Snapshot?, audioActive: Boolean): Boolean {
+        if (!AppSettings.universalMediaProfile(app)) return false
+        val epoch = AdapterGateway.get(app).readyConnectionEpoch()
+        if (epoch != lastEpoch) {
+            lastPlayingSession = null
+            lastEpoch = epoch
+        }
         val mediaFeature = MediaFeature.get(app)
         val uartProfile = AppSettings.uartRealMediaProfile(app)
-        val uartHasRealSource = uartProfile && mediaFeature.hasRealSource()
-        if (uartHasRealSource && mediaFeature.hasRealRadioSource()) {
+        val radio = radioMedia.readSnapshot()?.takeIf { it.hasFrequency() && it.isCurrent() }
+        // Always inspect the current Android session, even when the unit last announced FM.
+        val real = if (uartProfile) mediaFeature.sourceForPlayback(
+            session?.playing == true && !MediaTxPolicy.isPhysicalRadioSource(null, session.packageName),
+            session?.updatedElapsed ?: 0L, audioActive, radio != null,
+        ) else null
+        if (real?.off == true) {
+            lastPlayingSession = null
+            MediaSupportTrace.decision(Decision.UART_OFF)
+            return false
+        }
+        if (real?.radio() == true) {
+            lastPlayingSession = null
+            MediaSupportTrace.decision(Decision.UART_RADIO)
             RadioDirectory.refresh(app)
-            val radio = radioMedia.readSnapshot()
-            if (
-                radio != null &&
-                    radio.hasFrequency() &&
-                    radio.isCurrent() &&
-                    UniversalMediaCapture.matchesRealRadioFrequency(
-                        radio.source(),
-                        mediaFeature.realRadioFrequency(),
-                        radio.frequencyText(),
-                    )
-            ) {
-                reportRadio(radio)
-            }
-            // The head unit's real FM/AM source remains authoritative until another 0x7A source
-            // arrives. A stale Android PLAYING session must not overwrite it on the next poll.
+            if (radio != null && matchesRealRadioFrequency(
+                    radio.source(), real.frequency, radio.frequencyText(),
+                )) reportRadio(radio)
             return true
         }
-
-        val radio = if (uartHasRealSource) null else radioMedia.readSnapshot()?.takeIf {
-            it.hasFrequency() && it.isCurrent()
-        }
-        if (radio != null && (uartProfile || radio.isSearching())) {
+        if (real == null && radio != null && (radio.isSearching() || session?.playing != true)) {
             lastPlayingSession = null
+            MediaSupportTrace.decision(Decision.TUNER)
             reportRadio(radio)
             return true
         }
-
-        val session = androidMedia.readUniversalSnapshot()
-        if (session != null && (session.isPlaying() || uartProfile)) {
-            if (session.isPlaying()) lastPlayingSession = session.packageName
+        if (session?.playing == true) {
+            lastPlayingSession = session.packageName
+            MediaSupportTrace.decision(Decision.ANDROID_PLAYING)
             reportAndroidMediaSession(session)
             return true
         }
-        if (radio != null) {
+        if (!uartProfile && reportLocalPlayer()) {
             lastPlayingSession = null
-            reportRadio(radio)
             return true
         }
-        if (!uartProfile) {
-            if (reportLocalPlayer()) {
-                lastPlayingSession = null
-                return true
-            }
-            val audio = app.getSystemService(AudioManager::class.java)
-            if (
-                session != null &&
-                MediaSessionSelectionPolicy.retainPaused(
-                    lastPlayingSession, session.packageName, audio?.isMusicActive == true,
-                )
-            ) {
-                reportAndroidMediaSession(session)
-                return true
-            }
-            lastPlayingSession = null
+        // A random paused session (often the previous player) is not a new track.
+        if (session != null && MediaSessionSelectionPolicy.retainPaused(
+                lastPlayingSession, session.packageName, audioActive,
+            )) {
+            MediaSupportTrace.decision(Decision.PAUSED_HELD)
+            reportAndroidMediaSession(session)
+            return true
         }
-        mediaFeature.reportIdle("", "universal media empty", clearMetadata = !uartProfile)
+        lastPlayingSession = null
+        MediaSupportTrace.decision(Decision.IDLE)
+        mediaFeature.reportIdle("", "universal media empty", clearMetadata = true)
         return false
     }
 

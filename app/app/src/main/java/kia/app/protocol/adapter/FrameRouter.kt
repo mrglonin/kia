@@ -40,7 +40,7 @@ class FrameRouter(context: Context) {
             AdapterProtocol.CMD_SETTINGS ->
                 AppLog.line(app, "Settings ack: " + AdapterProtocol.hex(frame))
             AdapterProtocol.CMD_SOURCE_STATUS ->
-                MediaFeature.get(app!!).handleRealMediaStatus(frame)
+                MediaFeature.get(app!!).handleRealMediaStatus(frame, usbConnectionEpoch, receivedElapsed)
             AdapterProtocol.CMD_RCTA -> RctaController.get(app!!).handleFrame(frame)
             AdapterProtocol.CMD_FIRMWARE -> {
                 FirmwareUpdateController.get(app!!).handleAck(frame)

@@ -42,19 +42,22 @@ class MediaFeature private constructor(context: Context) {
         playing: Boolean,
     ) {
         if (!AppSettings.mediaEnabled(app)) return
-        val cleanSource: String? = MediaFeature.firstNonEmpty(source, labelFromPackage(packageName))
-        val cleanArtist: String? = MediaFeature.clean(artist)
+        var cleanSource: String? = MediaFeature.firstNonEmpty(source, labelFromPackage(packageName))
+        var cleanArtist: String? = MediaFeature.clean(artist)
         var cleanTitle: String? = MediaFeature.clean(title)
-        val radioSource: Boolean =
-            if (AppSettings.universalMediaProfile(app))
-                MediaTxPolicy.isPhysicalRadioSource(cleanSource, packageName)
-            else MediaFeature.isRadioSource(cleanSource, packageName)
-        if (radioSource && !TextUtils.isEmpty(cleanArtist)) {
+        if (AppSettings.universalMediaProfile(app)) {
+            val tuning = RadioStationStore.universalTuning(
+                MediaTxPolicy.detectUniversalSource(cleanSource, packageName), cleanArtist, cleanTitle,
+            )
+            if (tuning != null) {
+                RadioDirectory.refresh(app)
+                cleanSource = tuning.band
+                cleanArtist = tuning.frequency
+                cleanTitle = RadioStationStore.resolveUniversal(app, tuning.band, tuning.frequency, tuning.name)
+            }
+        } else if (MediaFeature.isRadioSource(cleanSource, packageName) && !TextUtils.isEmpty(cleanArtist)) {
             RadioDirectory.refresh(app)
-            cleanTitle =
-                if (AppSettings.universalMediaProfile(app))
-                    RadioStationStore.resolveUniversal(app, cleanSource, cleanArtist, cleanTitle)
-                else RadioStationStore.resolve(app, cleanSource, cleanArtist, cleanTitle)
+            cleanTitle = RadioStationStore.resolve(app, cleanSource, cleanArtist, cleanTitle)
         }
         if (
             TextUtils.isEmpty(cleanSource) &&
@@ -226,11 +229,11 @@ class MediaFeature private constructor(context: Context) {
     }
 
     @kotlin.jvm.Synchronized
-    fun handleRealMediaStatus(frame: ByteArray?) {
+    fun handleRealMediaStatus(frame: ByteArray?, epoch: Long, receivedElapsed: Long) {
         if (!AppSettings.uartRealMediaProfile(app)) return
         val status: RealMediaSourceStatus? = RealMediaSourceStatus.parse(frame)
         if (status == null) return
-        val changed: Boolean = clusterSender!!.onRealSource(status)
+        val changed: Boolean = clusterSender!!.onRealSource(status, epoch, receivedElapsed)
         if (!changed) return
         AppLog.line(
             app,
@@ -256,19 +259,10 @@ class MediaFeature private constructor(context: Context) {
     }
 
     @kotlin.jvm.Synchronized
-    fun hasRealRadioSource(): Boolean {
-        return clusterSender!!.hasRealRadioSource()
-    }
-
-    @kotlin.jvm.Synchronized
-    fun hasRealSource(): Boolean {
-        return clusterSender!!.hasRealSource()
-    }
-
-    @kotlin.jvm.Synchronized
-    fun realRadioFrequency(): String? {
-        return clusterSender!!.realRadioFrequency()
-    }
+    internal fun sourceForPlayback(
+        playing: Boolean, updatedElapsed: Long, audioActive: Boolean, liveTuner: Boolean,
+    ): RealMediaSourceStatus? =
+        clusterSender!!.sourceForPlayback(playing, updatedElapsed, audioActive, liveTuner)
 
     @kotlin.jvm.Synchronized
     fun onProfileChanged() {

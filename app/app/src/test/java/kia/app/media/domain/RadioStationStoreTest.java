@@ -2,6 +2,7 @@ package kia.app.media.domain;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.ContextWrapper;
@@ -16,8 +17,60 @@ import java.util.Map;
 import java.util.Set;
 
 import kia.app.core.model.MediaState;
+import kia.app.media.cluster.MediaTxPolicy;
+import kia.app.protocol.adapter.MediaSourceKind;
 
 public class RadioStationStoreTest {
+    @Test
+    public void tunerFrequencyInTitleUsesManualNameAndDropsPreviousSong() {
+        TestContext context = new TestContext();
+        assertTrue(RadioStationStore.saveManualStation(context, "FM", "101.2", "Моя станция"));
+        MediaSourceKind radio = MediaTxPolicy.detectUniversalSource("FM радио", "com.redpower.radio");
+        for (String artist : new String[] {"", "Прошлый исполнитель", "Группа 100"}) {
+            RadioStationStore.Tuning tuning = RadioStationStore.universalTuning(
+                    radio, artist, "FM 101,2 МГц");
+            assertEquals("FM", tuning.getBand());
+            assertEquals("101.2", tuning.getFrequency());
+            assertNull(tuning.getName());
+            assertEquals("Моя станция", RadioStationStore.resolveUniversal(
+                    context, tuning.getBand(), tuning.getFrequency(), tuning.getName()));
+        }
+        assertEquals(1, RadioStationStore.entries(context).size());
+    }
+
+    @Test
+    public void titleFrequencyDoesNotLearnArtistAndKeepsAmSeparate() {
+        TestContext context = new TestContext();
+        RadioStationStore.Tuning fm = RadioStationStore.universalTuning(
+                MediaSourceKind.FM_RADIO, "Previous track", "98.5 MHz");
+        assertEquals("FM 98.5", RadioStationStore.resolveUniversal(
+                context, fm.getBand(), fm.getFrequency(), fm.getName()));
+        assertEquals("FM 98.5", RadioStationStore.entries(context).get(0).name);
+        RadioStationStore.Tuning am = RadioStationStore.universalTuning(
+                MediaSourceKind.FM_RADIO, "Old artist", "AM 1584 кГц");
+        assertEquals("AM", am.getBand());
+        assertEquals("1584", am.getFrequency());
+        assertNull(am.getName());
+        assertEquals("1584", RadioStationStore.universalTuning(
+                MediaSourceKind.AM_RADIO, null, "1584").getFrequency());
+        RadioStationStore.Tuning station = RadioStationStore.universalTuning(
+                MediaSourceKind.FM_RADIO, "100.5", "Live station");
+        assertEquals("100.5", station.getFrequency());
+        assertEquals("Live station", station.getName());
+    }
+
+    @Test
+    public void frequencyLikeSongDoesNotMakePlayerOrStreamATuner() {
+        assertNull(RadioStationStore.universalTuning(
+                MediaTxPolicy.detectUniversalSource("Яндекс Музыка", "ru.yandex.radio"), "Group", "101.2"));
+        assertNull(RadioStationStore.universalTuning(
+                MediaTxPolicy.detectUniversalSource("Poweramp", "com.maxmpz.audioplayer"), "Group", "FM 101.2"));
+        assertNull(RadioStationStore.universalTuning(
+                MediaSourceKind.FM_RADIO, "Group 100", "Track 101.2"));
+        assertNull(RadioStationStore.universalTuning(
+                MediaSourceKind.AM_RADIO, "", "AM 1584 MHz"));
+    }
+
     @Test
     public void numericStreamingMetadataDoesNotBecomeATunerFrequency() {
         MediaState stream = new MediaState("Яндекс Радио", "ru.yandex.radio", "98.5", "Track", -1, 1);

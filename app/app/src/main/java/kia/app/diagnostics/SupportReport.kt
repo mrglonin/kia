@@ -25,7 +25,7 @@ object SupportReport {
         val appVersion = "$name (${info.longVersionCode})"
         val snapshot = buildList {
             addAll(AndroidSupportSnapshot.events(context))
-            if (topic == "media" || topic == "general") addAll(MediaSupportTrace.snapshot())
+            if (topic == "media" || topic == "general") addAll(MediaSupportTrace.snapshot(extended = topic == "media"))
             if (topic == "nav" || topic == "general") {
                 addAll(DirectSupportTrace.snapshot())
                 if (AppSettings.navSourceMode(context) == AppSettings.NAV_SOURCE_DIRECT)
@@ -44,7 +44,7 @@ object SupportReport {
         val events = JSONArray()
         // Keep the manual snapshot even when a noisy adapter has filled the event history.
         val facts = snapshot.filter { it.length in 1..150 && it.none(Char::isISOControl) }.take(40)
-        for (line in SupportEvents.snapshot(topic).takeLast(150 - facts.size)) events.put(line)
+        for (line in SupportEvents.snapshot(topic, 150 - facts.size)) events.put(line)
         for (line in facts) events.put(line)
         val report = JSONObject()
             .put("schema", 1).put("id", id).put("topic", topic)
