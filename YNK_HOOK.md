@@ -1,6 +1,6 @@
 # YNK в Kia CANBUS
 
-**[Kia 23.73-sunroof (427)](https://github.com/mrglonin/kia/releases/tag/v23.73-427) · [YNK 1.2.22](https://github.com/mrglonin/kia/releases/download/v23.70-424/YNK_v1.2.22.apk)** · [Скачать Kia 427](https://github.com/mrglonin/kia/releases/download/v23.73-427/Kia_CANBUS_427.apk) · [Манифест обновлений](updates/latest.json)
+**[Kia 23.74-sunroof (428)](https://github.com/mrglonin/kia/releases/tag/v23.74-428) · [YNK 1.2.22](https://github.com/mrglonin/kia/releases/download/v23.70-424/YNK_v1.2.22.apk)** · [Скачать Kia 428](https://github.com/mrglonin/kia/releases/download/v23.74-428/Kia_CANBUS_428.apk) · [Манифест обновлений](updates/latest.json)
 
 **[Руководство пользователя YNK](docs/ynk.md)** · [Экран и карта](docs/ynk.md#экран-и-карта) · [Голос](docs/ynk.md#голос-в-канал-навигации) · [Нагрузка](docs/ynk.md#производительность) · [Приборка](docs/ynk.md#навигация-на-приборке)
 
