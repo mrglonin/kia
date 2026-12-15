@@ -25,17 +25,17 @@
   },
   "ynk": {
     "name": "YNK Навигатор",
-    "version": "1.2.22",
-    "version_code": 800010222,
+    "version": "1.2.23",
+    "version_code": 800010223,
     "package": "ru.yandex.yandexnavi",
     "abi": "arm64-v8a",
     "apk_dir": "updates/yandex",
     "files": [
       {
-        "name": "YNK_v1.2.22.apk",
-        "download_url": "https://github.com/mrglonin/kia/releases/download/v23.70-424/YNK_v1.2.22.apk",
-        "sha256": "761cd967671c8ace0b9d60bee6d0b6109f7c218f7734531727dac350cc2cb6a9",
-        "size": 166255559
+        "name": "YNK_v1.2.23.apk",
+        "download_url": "https://github.com/mrglonin/kia/releases/download/ynk-v1.2.23/YNK_v1.2.23.apk",
+        "sha256": "5b1c2c4cd24fee4ad383db340e6fda2f852380a0ad1fea1877b321d8b5d61485",
+        "size": 166259655
       }
     ]
   },
