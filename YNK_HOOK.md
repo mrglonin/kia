@@ -1,8 +1,12 @@
 # YNK в Kia CANBUS
 
-**[Kia 23.74-sunroof (428)](https://github.com/mrglonin/kia/releases/tag/v23.74-428) · [YNK 1.2.22](https://github.com/mrglonin/kia/releases/download/v23.70-424/YNK_v1.2.22.apk)** · [Скачать Kia 428](https://github.com/mrglonin/kia/releases/download/v23.74-428/Kia_CANBUS_428.apk) · [Манифест обновлений](updates/latest.json)
+**[Kia 23.74-sunroof (428)](https://github.com/mrglonin/kia/releases/tag/v23.74-428) · [YNK 1.2.23](https://github.com/mrglonin/kia/releases/download/ynk-v1.2.23/YNK_v1.2.23.apk)** · [Скачать Kia 428](https://github.com/mrglonin/kia/releases/download/v23.74-428/Kia_CANBUS_428.apk) · [Манифест обновлений](updates/latest.json)
 
 **[Руководство пользователя YNK](docs/ynk.md)** · [Экран и карта](docs/ynk.md#экран-и-карта) · [Голос](docs/ynk.md#голос-в-канал-навигации) · [Нагрузка](docs/ynk.md#производительность) · [Приборка](docs/ynk.md#навигация-на-приборке)
+
+## Лимиты без маршрута в YNK 1.2.23
+
+[Включение и разрешения](docs/ynk.md#лимиты-в-фоне). YNK продолжает работу с геопозицией, пока карта свёрнута. Без активного маршрута смотрите вместе `RouteActive=false`, меняющиеся при движении `Position` и `SpeedLimit`. При смене лимита значение передаётся сразу, повтор идёт примерно раз в 5 секунд. Если позиция отсутствует или измерение устарело на 10 секунд, передаются `SpeedLimit=0` и `SpeedLimit.Alarm=false`. Один `Heartbeat` подтверждает работу приложения, но не свежесть GPS. Повтор на USB в Kia настраивается отдельно.
 
 Ниже описано, как Kia обрабатывает данные YNK и где искать причину сбоя. Предложение региона на карте доступно с Kia 421 и YNK 1.2.17. В **YNK настройки → Офлайн-карты перекрёстков** выберите нужный регион. По умолчанию доступна карта Атырау. При позднем подключении Kia теперь может восстановить подробный участок по следующему событию YNK. [Порядок установки и обновления карт](docs/guide.md#офлайн-карты-перекрёстков).
 
