@@ -1,12 +1,12 @@
 {
   "app": {
-    "version_name": "23.73-sunroof",
-    "version_code": 427,
-    "asset_name": "Kia_CANBUS_427.apk",
-    "release_notes": "Kia 427 исправляет передачу времени на приборку. Оба режима запрашивают часы и минуты. «Прибытие» показывает, во сколько приедете, «Осталось» — сколько ещё ехать. Раньше при смене минуты мог появляться формат PM или пропадать время. Если установлен YNK 1.2.22, обновите только Kia.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.73-427/Kia_CANBUS_427.apk",
-    "sha256": "34b7aa75db12f52b7775a03f231b52d7f626a4dd4ab4acb542cfba1719609988",
-    "size": 9608590
+    "version_name": "23.74-sunroof",
+    "version_code": 428,
+    "asset_name": "Kia_CANBUS_428.apk",
+    "release_notes": "Kia 428 исправляет восстановление музыки после запуска магнитолы. Сохранённая FM-частота могла оставаться на приборке, пока водитель заново не выберет профиль. Улучшены поиск названий радиостанций и отчёт «Медиа». Обновите только Kia. YNK 1.2.22 и прошивка адаптера не менялись.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.74-428/Kia_CANBUS_428.apk",
+    "sha256": "6a5fd09500636c7958f6ecefcfb1ac7dafba52f10435c34fa4da5b37399a0bb2",
+    "size": 9620878
   },
   "navigator": {
     "name": "Yandex Navigator Kia mod",
