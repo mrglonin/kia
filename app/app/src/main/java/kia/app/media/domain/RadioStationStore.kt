@@ -20,9 +20,11 @@ object RadioStationStore {
     private val ORIGIN_LEARNED: String = "learned"
     private val ORIGIN_FALLBACK: String = "fallback"
     private val tunerFrequency = Regex(
-        """(FM|AM)?\s*(\d{2,6}(?:[.,]\d{1,2})?)\s*(MHz|МГц|kHz|кГц)?""",
+        """(?:(FM|AM)(?:[1-3](?=[\s:]))?[\s:]*)?(\d{2,6}(?:[.,]\d{1,2})?)\s*(MHz|МГц|kHz|кГц|FM|AM)?""",
         RegexOption.IGNORE_CASE,
     )
+
+    private val bandLabel = Regex("""(?:(?:FM|AM)[1-3]?([ ]+(?:radio|радио))?|radio|радио)""", RegexOption.IGNORE_CASE)
 
     data class Tuning(val band: String, val frequency: String, val name: String?)
 
@@ -38,8 +40,9 @@ object RadioStationStore {
             val match = tunerFrequency.matchEntire(value?.trim().orEmpty()) ?: return null
             val (prefix, number, unit) = match.destructured
             val unitBand = when (unit.lowercase(Locale.ROOT)) {
-                "mhz", "мгц" -> "FM"
-                "khz", "кгц" -> "AM"
+                "mhz", "мгц", "fm" -> "FM"
+                "khz", "кгц" -> if ((number.toIntOrNull() ?: 0) in 65000..108000) "FM" else "AM"
+                "am" -> "AM"
                 else -> ""
             }
             val actualBand = prefix.uppercase(Locale.ROOT).ifEmpty { unitBand.ifEmpty { band } }
@@ -49,7 +52,7 @@ object RadioStationStore {
             return if (frequency.isEmpty()) null else Tuning(actualBand, frequency, name)
         }
         // Never promote the other field to a station name when the title itself is a frequency.
-        return read(title, null) ?: read(artist, title)
+        return read(title, null) ?: read(artist, title?.takeUnless { bandLabel.matches(it.trim()) })
     }
 
     @JvmStatic
@@ -441,15 +444,16 @@ object RadioStationStore {
         val band: String = RadioStationStore.cleanBand(source)
         val text: String? = RadioStationStore.clean(value)!!.replace(',', '.')
         if (RadioStationStore.empty(text)) return ""
-        val numeric: String? = RadioStationStore.firstNumeric(text)
+        val numeric = tunerFrequency.matchEntire(text.orEmpty())?.groupValues?.get(2)
+            ?: RadioStationStore.firstNumeric(text)
         if (RadioStationStore.empty(numeric)) return ""
         try {
             if ("AM".equals(band)) {
-                val digits = numeric!!.replace(Regex("[^0-9]"), "")
+                val digits = numeric.replace(Regex("[^0-9]"), "")
                 return if (RadioStationStore.empty(digits)) "" else digits
             }
             val mhz: Double
-            if (numeric!!.contains(".")) {
+            if (numeric.contains(".")) {
                 mhz = java.lang.Double.parseDouble(numeric)
             } else {
                 val raw: Int = Integer.parseInt(numeric)
@@ -498,7 +502,7 @@ object RadioStationStore {
 
     private fun looksLikeFrequency(value: String?): Boolean {
         val out: String? = RadioStationStore.clean(value)
-        return out!!.matches(Regex("(?i)^(FM|AM)?\\s*\\d{2,5}([\\.,]\\d{1,2})?\\s*(MHz|kHz)?$"))
+        return tunerFrequency.matches(out.orEmpty())
     }
 
     private fun defaultLabel(band: String?, frequency: String?): String {

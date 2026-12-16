@@ -59,7 +59,7 @@ class NavigationFeature private constructor(context: Context) {
     private val directReconnect get() = sender.directReconnect
     private var directExitNumber: Int = 0
     private var directRoundabout: DirectNavigationMessage? = null
-    private var directOverspeed: Boolean = false
+    private val speedWarning = NavigationSpeedWarning()
     private var directCameraDistance: String? = ""
     private val directSessionCheck = object : Runnable {
         override fun run() {
@@ -554,11 +554,8 @@ class NavigationFeature private constructor(context: Context) {
             return
         }
 
-        var exceeded: Boolean = state.speedExceeded
-        val limit: Int = NavigationFeature.speedNumber(state.speedLimit)
-        if (limit > 0) {
-            exceeded = kmh > limit
-        }
+        val limit = speedNumber(state.speedLimit).takeIf { it > 0 }
+        val exceeded = speedWarning.exceeded(ynkGuidance(), kmh, limit, state.speedExceeded)
         val exceededChanged: Boolean = exceeded != state.speedExceeded
         if (exceeded) startOverspeedTextWindow() else clearOverspeedTextWindow()
 
@@ -856,16 +853,17 @@ class NavigationFeature private constructor(context: Context) {
             }
             kia.app.navigation.capture.DirectNavigationMessage.Kind.SPEED_LIMIT -> {
                 DirectSupportTrace.speedLimit(session, message.value > 0)
+                if (session.ynkProfile) speedWarning.onYnkLimit(message.value)
                 handleSpeed(
                     Intent(NavigationFeature.ACTION_SPEED)
                         .putExtra("source", NavigationFeature.DIRECT_SOURCE)
                         .putExtra("speed_limit", message.value)
-                        .putExtra("exceeded", directOverspeed)
+                        .putExtra("exceeded", speedWarning.directAlarm)
                 )
             }
             kia.app.navigation.capture.DirectNavigationMessage.Kind.OVERSPEED -> {
-                directOverspeed = message.active
-                applyNavigationExceeded(directOverspeed, NavigationFeature.DIRECT_SOURCE)
+                speedWarning.onDirectAlarm(session.ynkProfile, message.active)
+                applyNavigationExceeded(speedWarning.directAlarm, NavigationFeature.DIRECT_SOURCE)
             }
             kia.app.navigation.capture.DirectNavigationMessage.Kind.CAMERA -> {
                 handler.removeCallbacks(directCameraExpiry)
@@ -1055,6 +1053,9 @@ class NavigationFeature private constructor(context: Context) {
         if (update.replaceLight || update.events != null || update.replaceJam) refreshYnkText()
         if (update.hasPosition) {
             rememberCurrentPoint(update.lat, update.lon, now, update.accuracy, DIRECT_SOURCE)
+            if (AppSettings.mediaEnabled(app) && validCoordinate(update.lat, update.lon)) {
+                kia.app.media.domain.RadioDirectory.onYnkPosition(app, update.lat, update.lon, update.accuracy)
+            }
             // На месте курс GPS случаен: тогда стрелку ведёт датчик устройства.
             if (update.speedKmh >= YNK_HEADING_MIN_KMH && !update.heading.isNaN()) {
                 lastYandexHeading = normalizeDegrees(update.heading)
@@ -1577,7 +1578,7 @@ class NavigationFeature private constructor(context: Context) {
         directText.clear()
         directExitNumber = 0
         directRoundabout = null
-        directOverspeed = false
+        speedWarning.reset()
         directCameraDistance = ""
         handler.removeCallbacks(directCameraExpiry)
         handler.removeCallbacks(directSignalExpiry)
@@ -6683,14 +6684,13 @@ class NavigationFeature private constructor(context: Context) {
             )
         }
         val effectiveCurrent = NavigationFeature.first(current, state.currentSpeed)
-        val effectiveLimit: String? = nextSpeedLimit
-        if (!effectiveCurrent.isNullOrEmpty() && !effectiveLimit.isNullOrEmpty()) {
-            exceeded =
-                NavigationFeature.speedNumber(effectiveCurrent) >
-                    NavigationFeature.speedNumber(effectiveLimit)
-        } else if (effectiveLimit.isNullOrEmpty()) {
-            exceeded = false
-        }
+        val ynk = source == DIRECT_SOURCE && sender.directSession?.ynkProfile == true
+        exceeded = speedWarning.exceeded(
+            ynk,
+            if (effectiveCurrent.isNullOrEmpty()) null else speedNumber(effectiveCurrent),
+            if (nextSpeedLimit.isNullOrEmpty()) null else speedNumber(nextSpeedLimit),
+            fallback = exceeded && !nextSpeedLimit.isNullOrEmpty(),
+        )
         if (exceeded) startOverspeedTextWindow() else clearOverspeedTextWindow()
         val acceptedCurrent: String? =
             if (NavigationFeature.isTrustedCurrentStreetSpeedSource(source))
@@ -6921,11 +6921,12 @@ class NavigationFeature private constructor(context: Context) {
             )
                 java.lang.String.valueOf(lastGpsCurrentSpeed)
             else ""
-        val limit: Int = NavigationFeature.speedNumber(state.speedLimit)
-        val exceeded: Boolean =
-            !nextCurrent.isNullOrEmpty() &&
-                limit > 0 &&
-                NavigationFeature.speedNumber(nextCurrent) > limit
+        val exceeded = speedWarning.exceeded(
+            ynkGuidance(),
+            if (nextCurrent.isNullOrEmpty()) null else speedNumber(nextCurrent),
+            speedNumber(state.speedLimit).takeIf { it > 0 },
+            fallback = false,
+        )
         if (nextCurrent.equals(state.currentSpeed) && exceeded == state.speedExceeded) {
             return false
         }
@@ -7096,6 +7097,7 @@ class NavigationFeature private constructor(context: Context) {
 
     private fun forgetRoadSpeedLimit(reason: String?) {
         cancelRoadSpeedLimitDelivery()
+        if (ynkGuidance()) speedWarning.reset()
         speedLimitTextUntil = 0L
         clearOverspeedTextWindow()
         if (lastSentSpeedLimit != 0) {
@@ -9715,7 +9717,7 @@ class NavigationFeature private constructor(context: Context) {
         if (
             AppSettings.navOverspeedTextEnabled(app) &&
                 NavigationFeature.DIRECT_SOURCE.equals(state.source) &&
-                directOverspeed &&
+                speedWarning.directAlarm &&
                 !directCameraDistance!!.isEmpty()
         ) {
             sendNavigationText("Камера " + directCameraDistance)

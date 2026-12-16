@@ -48,10 +48,8 @@ internal class UniversalMediaTxCoordinator(context: Context) {
     private var latestIdle: Boolean = true
     private var latestState: MediaState = MediaState.empty()
     private val playbackGate = UartPlaybackGate()
-    private var lastSourceElapsed = -1L
     private var startupReplay = true
     private var realSource: RealMediaSourceStatus? = null
-    private var realSourceKey: String = ""
     private var pendingFirstText: Runnable? = null
     private var pendingTrackText: Runnable? = null
     private var pendingReassertText: Runnable? = null
@@ -96,14 +94,13 @@ internal class UniversalMediaTxCoordinator(context: Context) {
             return
         }
 
-        latestState = state
         // Keep the paused track on screen, without sending its pending tail over a new source.
-        latestIdle = !state.playing && !isRadioState(state)
-        if (latestIdle) {
-            lastObservedPlaying = false
-            beginGeneration("")
+        if (!state.playing && !isRadioState(state)) {
+            markIdle(profile, state)
             return
         }
+        latestState = state
+        latestIdle = false
         val kind: MediaSourceKind? = effectiveKind(profile, state)
         val radioLike: Boolean = UniversalMediaTxCoordinator.isRadioKind(kind)
         val source: String? = sourceLabel(profile, kind!!, state)
@@ -238,16 +235,11 @@ internal class UniversalMediaTxCoordinator(context: Context) {
         if (epoch <= 0L || epoch != AdapterGateway.get(app).readyConnectionEpoch()) return false
         ensureProfile(AppSettings.MEDIA_PROFILE_UART_REAL)
         observeUsbState(true, epoch)
-        if (receivedElapsed < lastSourceElapsed) return false
-        lastSourceElapsed = receivedElapsed
-        playbackGate.signal(receivedElapsed)
-        val nextKey: String = status.key()!!
-        if (TextUtils.equals(realSourceKey, nextKey)) {
-            return recoverAfterSameRealSource(status)
+        when (playbackGate.signal(status.key()!!, receivedElapsed)) {
+            UartPlaybackGate.Signal.IGNORE -> return false
+            UartPlaybackGate.Signal.REPEATED -> return recoverAfterSameRealSource(status)
+            UartPlaybackGate.Signal.CHANGED -> realSource = status
         }
-
-        realSource = status
-        realSourceKey = nextKey
         MediaSupportTrace.decision(when {
             status.off -> Decision.UART_OFF
             status.radio() -> Decision.UART_RADIO
@@ -293,15 +285,16 @@ internal class UniversalMediaTxCoordinator(context: Context) {
         ensureProfile(AppSettings.MEDIA_PROFILE_UART_REAL)
         val epoch = AdapterGateway.get(app).readyConnectionEpoch()
         observeUsbState(epoch > 0, epoch)
+        if (!playing || liveTuner || StateStore.call().active) playbackGate.endPlayback()
         val current = realSource ?: return null
         if (!current.radio() && !current.off) return current
         val now = SystemClock.elapsedRealtime()
-        MediaSupportTrace.playbackEvidence(playing, updatedElapsed > lastSourceElapsed && updatedElapsed <= now,
+        MediaSupportTrace.playbackEvidence(playing, playbackGate.newerPlayback(now, updatedElapsed),
             updatedElapsed > 0L, audioActive, liveTuner)
         if (!StateStore.call().active &&
             playbackGate.yieldedToPlayer(now, playing,
                 updatedElapsed, audioActive, liveTuner)) {
-            forgetSource()
+            realSource = null
             cancelPending()
             generation++
             latestIdle = true
@@ -311,17 +304,23 @@ internal class UniversalMediaTxCoordinator(context: Context) {
         return realSource
     }
 
-    private fun forgetSource() {
-        realSource = null
-        realSourceKey = ""
-        playbackGate.reset()
-    }
-
     @kotlin.jvm.Synchronized
     fun onIdle(state: MediaState?) {
-        if (!MediaTxPolicy.usesSynchronizedTx(AppSettings.mediaProfile(app))) return
-        latestState = if (state == null) MediaState.empty() else state
+        val profile = AppSettings.mediaProfile(app)
+        if (!MediaTxPolicy.usesSynchronizedTx(profile)) return
+        markIdle(profile, state ?: MediaState.empty())
+    }
+
+    private fun markIdle(profile: Int, state: MediaState) {
+        latestState = state
         latestIdle = true
+        // A system tuner can take the cluster while Android has no playing session.
+        // Re-select the mode once on resume, even for the same title. Never transmit on pause.
+        if (profile == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID) {
+            lastModeKey = ""
+            lastSourceKey = ""
+            offCompletedSourceKey = ""
+        }
         lastMediaKey = ""
         lastObservedPlaying = false
         reassertNextText = false
@@ -610,8 +609,8 @@ internal class UniversalMediaTxCoordinator(context: Context) {
     }
 
     private fun resetInternal() {
-        forgetSource()
-        lastSourceElapsed = -1L
+        realSource = null
+        playbackGate.reset()
         startupReplay = true
         cancelPending()
         generation++

@@ -26,6 +26,7 @@ object SupportReport {
         val snapshot = buildList {
             addAll(AndroidSupportSnapshot.events(context))
             if (topic == "media" || topic == "general") addAll(MediaSupportTrace.snapshot(extended = topic == "media"))
+            if (topic == "media") add(kia.app.media.domain.RadioDirectory.diagnostic())
             if (topic == "nav" || topic == "general") {
                 addAll(DirectSupportTrace.snapshot())
                 if (AppSettings.navSourceMode(context) == AppSettings.NAV_SOURCE_DIRECT)

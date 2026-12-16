@@ -149,6 +149,7 @@ class MainActivity : Activity() {
     private var artistDurationTile: View? = null
     private var mediaDebugToggle: CompoundButton? = null
     private var mediaDebugStatus: TextView? = null
+    private var refreshRadioPanel: (() -> Unit)? = null
     private var navigationStatus: TextView? = null
     private var navigationDebugStatus: TextView? = null
     private var navigationDebugToggle: CompoundButton? = null
@@ -1278,29 +1279,50 @@ class MainActivity : Activity() {
 
     private fun mediaRadioStationPanel(): LinearLayout {
         val panel: LinearLayout = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
+        RadioDirectory.refresh(this, userInitiated = true)
+        var previousStatus: String? = null
+        var previousStations: Map<String, String>? = null
+        var previousStation: Triple<String, String, String>? = null
+        fun updatePanel() {
+            val media = StateStore.media()
+            val frequency = RadioStationStore.currentFrequency(media)
+            val band = RadioStationStore.currentBand(media)
+            val title = if (frequency.isEmpty()) "" else media.title
+            val station = Triple(band, frequency, title)
+            val directory = RadioDirectory.stations()
+            val status = RadioDirectory.statusText()
+            if (previousStatus == status && previousStations === directory && previousStation == station) return
+            previousStatus = status
+            previousStations = directory
+            previousStation = station
+            panel.removeAllViews()
+            populateRadioStationPanel(panel, status, band, frequency, title)
+        }
+        refreshRadioPanel = ::updatePanel
+        updatePanel()
+        return panel
+    }
+
+    private fun populateRadioStationPanel(
+        panel: LinearLayout, status: String, band: String, frequency: String, title: String,
+    ) {
         addSettingsPanelHeader(
             panel,
             "Радиостанции",
-            "названия по частоте для Android и UART Real; ручное имя всегда важнее авто",
+            "названия по частоте для Android и штатного источника. Своё название имеет приоритет",
             MainActivity.COLOR_ACCENT_BLUE,
         )
 
-        RadioDirectory.refresh(this)
-        val entries: List<RadioStationStore.Entry?>? = RadioStationStore.entries(this)
-        val media = StateStore.media()
-        val frequency = RadioStationStore.currentFrequency(media)
-        val band: String = RadioStationStore.currentBand(media)
-        panel.addView(radioStationStats(entries!!))
+        val entries = RadioStationStore.entries(this)
+        panel.addView(radioStationStats(entries))
         val directory = text(
-            if (RadioDirectory.city.isEmpty()) "Названия FM подтянутся по городу, когда будут координаты и интернет"
-            else if (RadioDirectory.stations().isEmpty()) "Город: ${RadioDirectory.city} · названия ещё не загружены"
-            else "Город: ${RadioDirectory.city} · ${RadioDirectory.CREDIT}",
+            status,
             if (isCompact()) 12 else 14,
             MainActivity.COLOR_MUTED,
         )
         directory.setPadding(0, dp(8), 0, 0)
         panel.addView(directory)
-        panel.addView(currentRadioStationCard(band, frequency, media.title))
+        panel.addView(currentRadioStationCard(band, frequency, title))
 
         addActionGrid(
             panel,
@@ -1317,7 +1339,6 @@ class MainActivity : Activity() {
                 Runnable { this.showAddRadioStationBandDialog() },
             ),
         )
-        return panel
     }
 
     private fun radioStationStats(entries: List<RadioStationStore.Entry?>): View {
@@ -1684,6 +1705,7 @@ class MainActivity : Activity() {
         artistDurationTile = null
         mediaDebugToggle = null
         mediaDebugStatus = null
+        refreshRadioPanel = null
         navigationStatus = null
         navigationDebugStatus = null
         navigationDebugToggle = null
@@ -6391,6 +6413,7 @@ class MainActivity : Activity() {
         if (navigationDebugStatus != null) {
             navigationDebugStatus!!.setText(navigationDebugText())
         }
+        refreshRadioPanel?.invoke()
         if (mediaDebugStatus != null) {
             mediaDebugStatus!!.setText(mediaDebugText())
         }

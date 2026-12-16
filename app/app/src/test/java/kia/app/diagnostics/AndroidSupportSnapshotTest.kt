@@ -13,6 +13,9 @@ class AndroidSupportSnapshotTest {
             AndroidSupportSnapshot.packages(AppSettings.MEDIA_PROFILE_OFF, AppSettings.NAV_SOURCE_2GIS))
         assertFalse(AndroidSupportSnapshot.packages(AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID, null)
             .contains("com.teyes.music.widget"))
+        for (profile in listOf(AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID, AppSettings.MEDIA_PROFILE_UART_REAL)) {
+            assertTrue("com.nw.radio" in AndroidSupportSnapshot.packages(profile, null))
+        }
         assertTrue(AndroidSupportSnapshot.packages(null, null).isEmpty())
     }
 

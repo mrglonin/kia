@@ -13,6 +13,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kia.app.core.StateStore
 import kia.app.core.settings.AppSettings
 import kia.app.diagnostics.SupportReport
+import kia.app.entry.AppService
 import kia.app.media.capture.AndroidMediaSessionClient
 import kia.app.media.capture.UniversalMediaCapture
 import kia.app.media.domain.MediaFeature
@@ -64,6 +65,14 @@ class NavigationInstrumentation : Instrumentation() {
         val result = Bundle()
         try {
             check(Build.MODEL.contains("sdk_gphone") || Build.HARDWARE in setOf("ranchu", "goldfish"))
+            if (media428) {
+                // Android 15 replays boot broadcasts when an app leaves the stopped state.
+                // Keep the real session poller from racing the scripted player input.
+                waitForIdleSync()
+                targetContext.stopService(Intent(targetContext, AppService::class.java))
+                waitForIdleSync()
+                check(!AppService.isRunning()) { "Unexpected live session poller" }
+            }
             onMain {
                 val app = targetContext
                 AppSettings.applyDefaults(app)
@@ -798,6 +807,20 @@ class NavigationInstrumentation : Instrumentation() {
             event("SpeedLimit", """"value":60""")
             expect("limit", frames.any { it[4] == 0x44 && it[5] == 60 })
             AppSettings.setNavOverspeedTextEnabled(targetContext, true)
+            event("SpeedLimit.Alarm", """"value":false""")
+            for (kmh in listOf(61, 75)) {
+                nav.updateGpsSpeed(kmh / 3.6f)
+                event("SpeedLimit", """"value":60""")
+                expect("YNK 60 +15 at $kmh, including repeated sign", !StateStore.navigation().speedExceeded &&
+                    StateStore.navigation().speedLimit == "60")
+            }
+            nav.updateGpsSpeed(76 / 3.6f)
+            event("SpeedLimit.Alarm", """"value":true""")
+            event("SpeedLimit", """"value":60""")
+            expect("YNK reports above tolerance", StateStore.navigation().speedExceeded)
+            event("SpeedLimit", """"value":70""")
+            expect("changed sign clears previous warning", !StateStore.navigation().speedExceeded)
+            event("SpeedLimit", """"value":60""")
             event("SpeedLimit.Alarm", """"value":true""")
             fun camera(value: String, expected: String) {
                 event("Camera", """"action":"show","dist":"$value"""")
@@ -934,9 +957,9 @@ class NavigationInstrumentation : Instrumentation() {
             AppSettings.setMediaSourceDelayMs(app, value, 0)
             MediaFeature.get(app).onProfileChanged()
         }
-        fun fm(epoch: Long) {
+        fun fm(epoch: Long, receivedAt: Long = SystemClock.elapsedRealtime()) {
             val status = AdapterProtocol.packet(0x7a, byteArrayOf(2, 101, 40))
-            router.onFrame(status, epoch, SystemClock.elapsedRealtime())
+            router.onFrame(status, epoch, receivedAt)
         }
         fun track(playing: Boolean, updated: Long) = AndroidMediaSessionClient.Snapshot(
             "ru.yandex.music", "Исполнитель", "Поездка", 150_000L, playing, updated,
@@ -979,6 +1002,24 @@ class NavigationInstrumentation : Instrumentation() {
             capture.scanWithSession(playing, true)
             expect("new USB restores current track", hasText(reconnect, 0x23, "Поездка"))
             expect("old USB cannot restore FM", frames.drop(reconnect).none { it[4] == 0x20 })
+
+            // RedPower can echo the same frequency both before and after Android starts.
+            val now = SystemClock.elapsedRealtime()
+            fm(91L, now - 3_000L)
+            capture.scanWithSession(track(false, old), false)
+            fm(91L, now - 1_500L)
+            fm(91L, now)
+            val recovery = frames.size
+            val resumed = track(true, now - 1_000L)
+            capture.scanWithSession(resumed, true)
+            fm(91L)
+            capture.scanWithSession(resumed, true)
+            expect("continuous FM echoes cannot reclaim active playback",
+                hasText(recovery, 0x23, "Поездка") && frames.drop(recovery).none { it[4] == 0x20 })
+            capture.scanWithSession(track(false, now), false)
+            val returnToRadio = frames.size
+            fm(91L)
+            expect("same FM station returns after pause", hasText(returnToRadio, 0x20, "Волна"))
             expect("UART writes text only", frames.none { it[4] == 0x7a })
 
             profile(android)
@@ -992,12 +1033,38 @@ class NavigationInstrumentation : Instrumentation() {
             attachPort(92L)
             capture.scanWithSession(powerAmp, true)
             expect("Android restores identical title after USB change", hasText(reconnected, 0x23, "В дороге"))
+            val song = track(true, SystemClock.elapsedRealtime())
+            capture.scanWithSession(song, true)
+            for (pause in listOf(track(false, old), null)) {
+                val beforePause = frames.size
+                capture.scanWithSession(pause, false)
+                expect("pause and empty session do not transmit", frames.size == beforePause)
+                capture.scanWithSession(song, true)
+                capture.scanWithSession(song, true)
+                expect("Android restores mode then title once after pause or empty session",
+                    frames.drop(beforePause).map { it[4] } == listOf(0x7a, 0x23) &&
+                        hasText(beforePause, 0x23, "Поездка"))
+            }
             val tuner = frames.size
             capture.scanWithSession(AndroidMediaSessionClient.Snapshot(
                 "com.redpower.radio", "В дороге", "FM 101.4", -1L, true, SystemClock.elapsedRealtime(),
             ), true)
             expect("Android resolves FM from title without learning the old track",
                 hasText(tuner, 0x20, "Волна") && !hasText(tuner, 0x20, "В дороге"))
+            for (pkg in listOf("ru.yandex.music", "ru.yandex.radio")) {
+                val from = frames.size
+                capture.scanWithSession(AndroidMediaSessionClient.Snapshot(
+                    pkg, "Исполнитель", "После FM", -1L, true, SystemClock.elapsedRealtime(),
+                ), true)
+                expect("$pkg recovers source and text from FM", frames.drop(from).any { it[4] == 0x7a } &&
+                    hasText(from, 0x23, "После FM"))
+                val station = frames.size
+                capture.scanWithSession(AndroidMediaSessionClient.Snapshot(
+                    "com.nw.radio", "После FM", "FM1 101,4 МГц", -1L, true, SystemClock.elapsedRealtime(),
+                ), true)
+                expect("RedPower returns to saved station", hasText(station, 0x20, "Волна") &&
+                    StateStore.media().packageName == "com.nw.radio")
+            }
         }
         // A late boot retry must not send an older song, even if Android keeps its metadata.
         var first = 0

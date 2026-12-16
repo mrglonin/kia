@@ -1,8 +1,12 @@
 # YNK в Kia CANBUS
 
-**[Kia 23.74-sunroof (428)](https://github.com/mrglonin/kia/releases/tag/v23.74-428) · [YNK 1.2.23](https://github.com/mrglonin/kia/releases/download/ynk-v1.2.23/YNK_v1.2.23.apk)** · [Скачать Kia 428](https://github.com/mrglonin/kia/releases/download/v23.74-428/Kia_CANBUS_428.apk) · [Манифест обновлений](updates/latest.json)
+**[Kia 23.75-sunroof (429)](https://github.com/mrglonin/kia/releases/tag/v23.75-429) · [YNK 1.2.24](https://github.com/mrglonin/kia/releases/download/v23.75-429/YNK_v1.2.24.apk)** · [Скачать Kia 429](https://github.com/mrglonin/kia/releases/download/v23.75-429/Kia_CANBUS_429.apk) · [Манифест обновлений](updates/latest.json)
 
 **[Руководство пользователя YNK](docs/ynk.md)** · [Экран и карта](docs/ynk.md#экран-и-карта) · [Голос](docs/ynk.md#голос-в-канал-навигации) · [Нагрузка](docs/ynk.md#производительность) · [Приборка](docs/ynk.md#навигация-на-приборке)
+
+## Допуск в Kia 429 и YNK 1.2.24
+
+`SpeedLimit` хранит число на знаке. По [статусам MapKit](https://yandex.com/maps-api/docs/mapkit/com/yandex/mapkit/navigation/automotive/SpeedLimitStatus.html) YNK передаёт `SpeedLimit.Alarm=true` только для `TOLERANT_LIMIT_EXCEEDED` при известном лимите. При смене лимита отправитель повторяет флаг сразу после нового знака. Kia сбрасывает прошлый флаг при смене знака и не вычисляет превышение повторно по скорости GPS. При диагностике проверьте [обе версии](docs/ynk.md#допуск-скорости).
 
 ## Лимиты без маршрута в YNK 1.2.23
 

@@ -80,6 +80,18 @@ internal class UniversalMediaCapture(context: Context) {
             session?.playing == true && !MediaTxPolicy.isPhysicalRadioSource(null, session.packageName),
             session?.updatedElapsed ?: 0L, audioActive, radio != null,
         ) else null
+        val nwSession = session?.packageName == RedPowerTuner.PACKAGE
+        val nwNotice = MediaNotificationListener.redPowerTuner()?.current(
+            otherPlayer = session?.playing == true && !nwSession || real?.off == true,
+            tunerPaused = nwSession && session.playing == false,
+            blocked = AppSettings.isMediaSessionPackageBlocked(app, RedPowerTuner.PACKAGE),
+        )
+        val nwTuning = if (nwSession && session.playing == true) {
+            RadioStationStore.universalTuning(
+                MediaTxPolicy.detectUniversalSource(null, session.packageName), session.artist, session.title,
+            ) ?: nwNotice
+        } else nwNotice
+        MediaSupportTrace.redPower(nwSession, nwNotice != null, real?.radio() == true)
         if (real?.off == true) {
             lastPlayingSession = null
             MediaSupportTrace.decision(Decision.UART_OFF)
@@ -92,12 +104,22 @@ internal class UniversalMediaCapture(context: Context) {
             if (radio != null && matchesRealRadioFrequency(
                     radio.source(), real.frequency, radio.frequencyText(),
                 )) reportRadio(radio)
+            else if (nwTuning != null && nwTuning.band == real.source &&
+                matchesRealRadioFrequency(nwTuning.band, real.frequency, nwTuning.frequency)) {
+                reportRedPower(nwTuning)
+            }
             return true
         }
         if (real == null && radio != null && (radio.isSearching() || session?.playing != true)) {
             lastPlayingSession = null
             MediaSupportTrace.decision(Decision.TUNER)
             reportRadio(radio)
+            return true
+        }
+        if (real == null && nwTuning != null) {
+            lastPlayingSession = null
+            MediaSupportTrace.decision(Decision.TUNER)
+            reportRedPower(nwTuning)
             return true
         }
         if (session?.playing == true) {
@@ -122,6 +144,10 @@ internal class UniversalMediaCapture(context: Context) {
         MediaSupportTrace.decision(Decision.IDLE)
         mediaFeature.reportIdle("", "universal media empty", clearMetadata = true)
         return false
+    }
+
+    private fun reportRedPower(tuning: RadioStationStore.Tuning) {
+        MediaFeature.get(app).report(tuning.band, RedPowerTuner.PACKAGE, tuning.frequency, tuning.name, -1L, true)
     }
 
     private fun reportLocalPlayer(): Boolean {

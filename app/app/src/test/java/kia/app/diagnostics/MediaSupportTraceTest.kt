@@ -58,7 +58,7 @@ class MediaSupportTraceTest {
 
     @Test fun playerCodesAndTitleComparisonCannotLeakUserText() {
         for ((pkg, code) in listOf("ru.yandex.radio" to "yandex_radio", "ru.yandex.music" to "yandex_music",
-            "com.redpower.radio" to "redpower_radio", "private.player" to "other")) {
+            "com.nw.radio" to "redpower_radio", "com.redpower.radio" to "redpower_radio", "private.player" to "other")) {
             MediaSupportTrace.sessions(MediaSupportTrace.SessionRead.READ, 1, pkg, true, false)
             MediaSupportTrace.titles(pkg, true, "PRIVATE", "differs", "same")
             val facts = MediaSupportTrace.snapshot(extended = true)

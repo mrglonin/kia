@@ -48,6 +48,9 @@ internal object MediaSupportTrace {
             mediaOnly = true)
     }
 
+    fun redPower(session: Boolean, notice: Boolean, uart: Boolean) =
+        observe("nw", "media nw session=$session notice=$notice uart_fm=$uart", mediaOnly = true)
+
     enum class Station { MANUAL, TUNER, DIRECTORY, FREQUENCY }
     fun station(value: Station) =
         observe("station", "media station=${value.name}", mediaOnly = true)
@@ -57,6 +60,7 @@ internal object MediaSupportTrace {
         "com.teyes.music.widget" -> "teyes_widget"
         "com.spd.media" -> "teyes_media"
         "com.spd.radio" -> "teyes_radio"
+        "com.nw.radio", "com.redpower.radio" -> "redpower_radio"
         "com.spd.home" -> "teyes_home"
         "com.spd.bluetooth", "com.android.bluetooth" -> "bluetooth"
         null, "" -> "none"
@@ -73,7 +77,6 @@ internal object MediaSupportTrace {
         val code = when (picked) {
             "ru.yandex.radio" -> "yandex_radio"
             "com.maxmpz.audioplayer" -> "poweramp"
-            "com.redpower.radio" -> "redpower_radio"
             else -> player(picked)
         }
         observe("playback", "media player=$code playing=$playing", mediaOnly = true)

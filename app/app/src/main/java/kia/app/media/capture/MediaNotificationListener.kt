@@ -13,6 +13,7 @@ import kia.app.navigation.domain.NavigationFeature
 class MediaNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
+        tuner.clear()
         connected = this
         MediaNotificationListener.scanActive(this)
     }
@@ -28,11 +29,16 @@ class MediaNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        if (sbn?.packageName == RedPowerTuner.PACKAGE) {
+            readTuner(sbn)
+            return
+        }
         if (MediaNotificationListener.handleCallNotification(this, sbn)) return
         MediaNotificationListener.handleNavigationNotification(this, sbn)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        if (sbn?.packageName == RedPowerTuner.PACKAGE) tuner.clear(sbn.key)
         if (sbn != null && CallNotificationParser.isCallLikePackage(sbn.getPackageName())) {
             CallFeature.get(this).reportEnded("notification removed " + sbn.getPackageName())
         }
@@ -47,7 +53,26 @@ class MediaNotificationListener : NotificationListenerService() {
         }
     }
 
+    private val tuner = RedPowerTuner()
+
+    private fun readTuner(sbn: StatusBarNotification) {
+        if (!AppSettings.universalMediaProfile(this)) return
+        try {
+            val extras = sbn.notification.extras
+            tuner.posted(sbn.key, sbn.isOngoing, listOf(
+                extras.getCharSequence(Notification.EXTRA_TITLE),
+                extras.getCharSequence(Notification.EXTRA_TEXT),
+                extras.getCharSequence(Notification.EXTRA_SUB_TEXT),
+                extras.getCharSequence(Notification.EXTRA_INFO_TEXT),
+            ))
+        } catch (_: RuntimeException) {
+            tuner.clear(sbn.key)
+        }
+    }
+
     companion object {
+        internal fun redPowerTuner(): RedPowerTuner? = connected?.tuner
+
         @Volatile private var connected: MediaNotificationListener? = null
 
         /** Заголовок уведомления плеера или пустая строка. */
@@ -69,16 +94,20 @@ class MediaNotificationListener : NotificationListenerService() {
         @JvmStatic
         fun scanActive(listener: MediaNotificationListener?) {
             if (listener == null) return
-            MediaNotificationListener.scanActiveDgis(listener)
+            MediaNotificationListener.scanActiveDgis(listener, scanTuner = true)
         }
 
-        private fun scanActiveDgis(listener: MediaNotificationListener): Boolean {
+        private fun scanActiveDgis(listener: MediaNotificationListener, scanTuner: Boolean = false): Boolean {
             try {
                 val active: kotlin.Array<StatusBarNotification?>? =
                     listener.getActiveNotifications()
                 if (active == null) return false
                 var found: Boolean = false
                 for (sbn: StatusBarNotification? in active) {
+                    if (sbn?.packageName == RedPowerTuner.PACKAGE) {
+                        if (listener === connected && scanTuner) listener.readTuner(sbn)
+                        continue
+                    }
                     found = found or MediaNotificationListener.handleCallNotification(listener, sbn)
                     found =
                         found or

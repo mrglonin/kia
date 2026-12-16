@@ -22,6 +22,18 @@ import kia.app.protocol.adapter.MediaSourceKind;
 
 public class RadioStationStoreTest {
     @Test
+    public void tunerBandLabelsNeverOverrideDirectoryAndPlayerIsNotAnAmBand() {
+        for (String label : new String[] {"FM", "FM1", "FM радио", "Radio", "Радио"}) {
+            assertNull(RadioStationStore.universalTuning(MediaSourceKind.FM_RADIO, "101.0", label).getName());
+        }
+        assertEquals("Radio City", RadioStationStore.universalTuning(
+                MediaSourceKind.FM_RADIO, "101.0", "Radio City").getName());
+        assertTrue(new MediaState("Poweramp", "com.maxmpz.audioplayer", "", "Track", -1L, 0L)
+                .summary().contains("OTHER"));
+        assertTrue(new MediaState("AM", "com.nw.radio", "770", "", -1L, 0L).summary().contains("AM |"));
+    }
+
+    @Test
     public void tunerFrequencyInTitleUsesManualNameAndDropsPreviousSong() {
         TestContext context = new TestContext();
         assertTrue(RadioStationStore.saveManualStation(context, "FM", "101.2", "Моя станция"));
@@ -36,6 +48,22 @@ public class RadioStationStoreTest {
                     context, tuning.getBand(), tuning.getFrequency(), tuning.getName()));
         }
         assertEquals(1, RadioStationStore.entries(context).size());
+    }
+
+    @Test
+    public void physicalRadioResolvesPresetAndKhzToSameDirectoryKey() {
+        TestContext context = new TestContext();
+        assertTrue(RadioStationStore.saveManualStation(context, "FM", "101.2", "Моя станция"));
+        for (String value : new String[] {"FM1 101,20 МГц", "FM2:101.2", "101200 kHz", "101.2 FM"}) {
+            RadioStationStore.Tuning tuning = RadioStationStore.universalTuning(
+                    MediaSourceKind.FM_RADIO, "Старый исполнитель", value);
+            assertEquals("FM", tuning.getBand());
+            assertEquals("101.2", tuning.getFrequency());
+            assertNull(tuning.getName());
+            assertEquals("Моя станция", RadioStationStore.resolveUniversal(context, "FM", value, null));
+        }
+        assertEquals("FM 98.5", RadioStationStore.resolveUniversal(context, "FM", "98.5", "FM1 98.5 МГц"));
+        assertNull(RadioStationStore.universalTuning(MediaSourceKind.FM_RADIO, "", "AM 101200 kHz"));
     }
 
     @Test

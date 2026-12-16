@@ -14,8 +14,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import kia.app.core.AppLog
+import kia.app.core.settings.AppSettings
+import kia.app.media.domain.RadioCitySelection.Source
+import org.json.JSONException
 import org.json.JSONObject
 
 /**
@@ -30,22 +34,57 @@ internal object RadioDirectory {
         "&rvprop=content&rvslots=main&redirects=1&titles="
     private const val PREFS = "kia_radio_directory"
     private const val CHECK_MS = 30_000L
-    private const val RETRY_MS = 2 * 60_000L
+    private val retriesMs = longArrayOf(15_000L, 60_000L, 120_000L)
     private const val KEEP_MS = 14 * 24 * 60 * 60_000L
     private const val MAX_BYTES = 2 * 1024 * 1024
 
-    private class Snapshot(val city: String, val page: String, val names: Map<String, String>)
+    private class HttpError(val code: Int) : IOException("HTTP $code")
 
-    private val worker = Executors.newSingleThreadExecutor { Thread(it, "KiaRadioDirectory").apply { isDaemon = true } }
-    private val busy = AtomicBoolean()
-    @Volatile private var snapshot = Snapshot("", "", emptyMap())
-    @Volatile private var checkedAt = 0L
-    private var loaded = false
-    private var triedAt = 0L
-    private var triedPage = ""
+    private enum class Status(val text: String) {
+        IDLE("Определяем город для FM…"),
+        NO_PERMISSION("Нет геопозиции. Запустите YNK или разрешите Kia доступ к местоположению"),
+        WAIT_LOCATION("Ждём актуальную геопозицию от YNK или Android"),
+        OUTSIDE("В радиусе 70 км нет города из справочника FM"),
+        LOADING("Загружаем названия FM…"),
+        NETWORK_ERROR("Не удалось связаться с Радиопедией"),
+        PAGE_ERROR("Радиопедия не вернула список станций"),
+        ERROR("Не удалось открыть справочник FM"),
+        READY(""),
+    }
+
+    private data class Snapshot(
+        val city: String = "", val page: String = "", val names: Map<String, String> = emptyMap(),
+        val status: Status = Status.IDLE, val source: Source = Source.NONE, val http: Int? = null,
+    )
+
+    private val worker = Executors.newSingleThreadScheduledExecutor {
+        Thread(it, "KiaRadioDirectory").apply { isDaemon = true }
+    }
+    @Volatile private var snapshot = Snapshot()
+    private var checkedAt = -CHECK_MS
+    private var ynkAt = -CHECK_MS
     private var cities: List<RadioCity> = emptyList()
+    private val selection = RadioCitySelection()
+    private var retry: ScheduledFuture<*>? = null
+    private var failures = 0
+    private var nextAttempt = 0L
 
     val city: String get() = snapshot.city
+
+    fun statusText(): String {
+        val state = snapshot
+        return listOfNotNull(
+            state.city.takeIf { it.isNotEmpty() },
+            state.status.text.takeIf { it.isNotEmpty() },
+            if (state.names.isNotEmpty()) "FM: ${state.names.size} · $CREDIT" else null,
+        ).joinToString(" · ")
+    }
+
+    fun diagnostic(): String {
+        val state = snapshot
+        return "media directory=${state.status} source=${state.source} stations=${state.names.size}" +
+            (state.http?.let { " http=$it" } ?: "")
+    }
 
     /** Станции города: частота «101.4» → название. */
     fun stations(): Map<String, String> = snapshot.names
@@ -53,51 +92,108 @@ internal object RadioDirectory {
     fun name(band: String?, frequency: String?): String =
         if (band == "FM") snapshot.names[frequency].orEmpty() else ""
 
-    /** Можно звать часто: город проверяется раз в 30 с, сеть нужна при смене города и раз в две недели. */
-    fun refresh(context: Context) {
+    @Synchronized
+    fun refresh(context: Context, userInitiated: Boolean = false) {
         val now = SystemClock.elapsedRealtime()
-        if (checkedAt != 0L && now - checkedAt < CHECK_MS || !busy.compareAndSet(false, true)) return
+        if (now - checkedAt < (if (userInitiated) 2_000L else CHECK_MS)) return
         checkedAt = now
         val app = context.applicationContext ?: context
+        worker.execute { update(app, userInitiated) }
+    }
+
+    /** Первая позиция YNK не должна теряться, даже если проверка Android уже идёт или недавно завершилась. */
+    @Synchronized
+    fun onYnkPosition(context: Context, latitude: Double, longitude: Double, accuracy: Float) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - ynkAt < CHECK_MS || !RadioCitySelection.valid(latitude, longitude, accuracy)) return
+        ynkAt = now
+        val app = context.applicationContext ?: context
         worker.execute {
-            try { update(app) }
-            catch (e: Exception) { AppLog.line(app, "Radio directory: ${e.javaClass.simpleName}") }
-            finally { busy.set(false) }
+            update(app, false) {
+                selection.accept(cities, latitude, longitude, accuracy, Source.YNK, now, SystemClock.elapsedRealtime())
+            }
         }
     }
 
-    private fun update(app: Context) {
-        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!loaded) {
-            cities = RadioDirectoryParser.cities(app.assets.open("radio_cities.tsv").bufferedReader().use { it.readText() })
-            publish(app, Snapshot(prefs.getString("city", "").orEmpty(), prefs.getString("page", "").orEmpty(),
-                decode(prefs.getString("names", ""))))
-            loaded = true
+    private fun update(app: Context, userInitiated: Boolean, useYnk: (() -> Boolean)? = null) {
+        try {
+            val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (cities.isEmpty()) {
+                cities = RadioDirectoryParser.cities(app.assets.open("radio_cities.tsv").bufferedReader().use { it.readText() })
+                selection.restore(cities, prefs.getString("page", "").orEmpty())
+            }
+            if (useYnk?.invoke() != true) {
+                location(app)?.let {
+                    selection.accept(cities, it.latitude, it.longitude, it.accuracy, Source.ANDROID,
+                        it.elapsedRealtimeNanos / 1_000_000L, SystemClock.elapsedRealtime())
+                }
+            }
+            val target = selection.city
+            if (target == null) {
+                val status = when {
+                    selection.source != Source.NONE -> Status.OUTSIDE
+                    !permitted(app) -> Status.NO_PERMISSION
+                    else -> Status.WAIT_LOCATION
+                }
+                if (snapshot.page.isNotEmpty()) resetRetry()
+                publish(app, Snapshot(status = status, source = selection.source))
+                if (status == Status.WAIT_LOCATION && retry == null && failures < retriesMs.size) scheduleRetry(app)
+                return
+            }
+            val saved = prefs.getString("page", "") == target.page
+            if (target.page != snapshot.page) {
+                resetRetry()
+                val names = if (saved) decode(prefs.getString("names", "")) else emptyMap()
+                publish(app, Snapshot(target.name, target.page, names, Status.LOADING, selection.source))
+            }
+            val age = System.currentTimeMillis() - prefs.getLong("at", 0L)
+            if (saved && snapshot.names.isNotEmpty() && age in 0..KEEP_MS) {
+                snapshot = snapshot.copy(status = Status.READY, source = selection.source, http = null)
+                return
+            }
+            if (!userInitiated && SystemClock.elapsedRealtime() < nextAttempt) {
+                if (snapshot.source != selection.source) snapshot = snapshot.copy(source = selection.source)
+                return
+            }
+            snapshot = snapshot.copy(status = Status.LOADING, source = selection.source, http = null)
+            val names = RadioDirectoryParser.stations(download(target.page))
+            if (names.isEmpty()) throw JSONException("Empty station table")
+            prefs.edit().putString("city", target.name).putString("page", target.page)
+                .putString("names", JSONObject(names).toString()).putLong("at", System.currentTimeMillis()).apply()
+            resetRetry()
+            publish(app, snapshot.copy(names = names, status = Status.READY))
+            AppLog.line(app, diagnostic())
+        } catch (e: Exception) {
+            snapshot = snapshot.copy(status = when (e) {
+                is JSONException -> Status.PAGE_ERROR
+                is IOException -> Status.NETWORK_ERROR
+                else -> Status.ERROR
+            }, http = (e as? HttpError)?.code)
+            AppLog.line(app, "${diagnostic()} error=${e.javaClass.simpleName}")
+            scheduleRetry(app)
         }
-        val here = location(app)
-        // Без координат остаётся последний известный город: машина чаще всего там же.
-        val target = if (here == null) cities.firstOrNull { it.page == snapshot.page }
-        else RadioDirectoryParser.nearest(cities, here.latitude, here.longitude, snapshot.page)
-        if (target == null) {
-            if (here != null && snapshot.page.isNotEmpty()) publish(app, Snapshot("", "", emptyMap()))
+    }
+
+    private fun resetRetry() {
+        retry?.cancel(false)
+        retry = null
+        failures = 0
+        nextAttempt = 0L
+    }
+
+    /** После старта ГУ сеть и GPS появляются позже радио. Повторы ограничены даже при долгом отсутствии связи. */
+    private fun scheduleRetry(app: Context) {
+        retry?.cancel(false)
+        retry = null
+        val delay = retriesMs.getOrNull(failures++) ?: run {
+            nextAttempt = SystemClock.elapsedRealtime() + 5 * 60_000L
             return
         }
-        val saved = prefs.getString("page", "") == target.page
-        if (target.page != snapshot.page) {
-            publish(app, Snapshot(target.name, target.page, if (saved) decode(prefs.getString("names", "")) else emptyMap()))
-        }
-        val age = System.currentTimeMillis() - prefs.getLong("at", 0L)
-        if (saved && snapshot.names.isNotEmpty() && age in 0..KEEP_MS) return
-        val now = SystemClock.elapsedRealtime()
-        if (triedPage == target.page && now - triedAt < RETRY_MS) return
-        triedPage = target.page
-        triedAt = now
-        val names = RadioDirectoryParser.stations(download(target.page))
-        if (names.isEmpty()) throw IOException("Empty station table")
-        prefs.edit().putString("city", target.name).putString("page", target.page)
-            .putString("names", JSONObject(names).toString()).putLong("at", System.currentTimeMillis()).apply()
-        publish(app, Snapshot(target.name, target.page, names))
-        AppLog.line(app, "Radio directory: stations=${names.size}")
+        nextAttempt = SystemClock.elapsedRealtime() + delay
+        retry = worker.schedule({
+            retry = null
+            if (AppSettings.mediaEnabled(app)) update(app, false)
+        }, delay, TimeUnit.MILLISECONDS)
     }
 
     private fun publish(app: Context, next: Snapshot) {
@@ -109,17 +205,30 @@ internal object RadioDirectory {
 
     private fun decode(json: String?): Map<String, String> {
         if (json.isNullOrEmpty()) return emptyMap()
-        val value = JSONObject(json)
-        return value.keys().asSequence().associateWith { value.getString(it) }
+        return try {
+            val value = JSONObject(json)
+            value.keys().asSequence().associateWith { value.getString(it) }
+        } catch (_: JSONException) { emptyMap() }
     }
 
+    private fun permitted(app: Context) =
+        app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            app.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
     private fun location(app: Context): Location? {
-        if (app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
-            app.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
+        if (!permitted(app)) return null
         val manager = app.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
         return manager.allProviders.mapNotNull {
-            try { manager.getLastKnownLocation(it) } catch (_: SecurityException) { null }
-        }.filter { it.latitude != 0.0 || it.longitude != 0.0 }.maxByOrNull { it.elapsedRealtimeNanos }
+            try {
+                manager.getLastKnownLocation(it)
+            } catch (_: SecurityException) {
+                // Android can revoke access after the permission check.
+                null
+            } catch (_: IllegalArgumentException) {
+                // A provider can disappear during a scan.
+                null
+            }
+        }.filter { RadioCitySelection.valid(it.latitude, it.longitude, it.accuracy) }.maxByOrNull { it.elapsedRealtimeNanos }
     }
 
     private fun download(page: String): String {
@@ -128,7 +237,8 @@ internal object RadioDirectory {
             connection.connectTimeout = 8000
             connection.readTimeout = 15000
             connection.setRequestProperty("User-Agent", "KiaRadioDirectory")
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) throw IOException("HTTP ${connection.responseCode}")
+            val code = connection.responseCode
+            if (code != HttpURLConnection.HTTP_OK) throw HttpError(code)
             val body = connection.inputStream.use { input ->
                 val out = ByteArrayOutputStream()
                 val buffer = ByteArray(8192)

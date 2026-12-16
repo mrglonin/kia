@@ -20,6 +20,8 @@ internal object AndroidSupportSnapshot {
         if (media != null && media != AppSettings.MEDIA_PROFILE_OFF) {
             add("ru.yandex.music")
             add("ru.yandex.radio")
+            if (media == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID || media == AppSettings.MEDIA_PROFILE_UART_REAL)
+                add("com.nw.radio")
             if (media == AppSettings.MEDIA_PROFILE_TEYES) {
                 add("com.teyes.music.widget")
                 add("com.spd.media")

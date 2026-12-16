@@ -86,7 +86,7 @@ class MediaState(
                 value.contains("avrcp")
         )
             return "BT"
-        if (value.contains("am")) return "AM"
+        if (MediaSourceKind.from(source, packageName) == MediaSourceKind.AM_RADIO) return "AM"
         if (sourceValue.contains("teyes online") || sourceValue.equals("teyes")) return "TEYES"
         if (value.contains("fm") || value.contains("radio") || value.contains("радио")) return "FM"
         return "OTHER"
