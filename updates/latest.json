@@ -74,6 +74,18 @@
           }
         ]
       }
+    },
+    {
+      "adapter": "2c495081eecba3b061efcb3d93181d48f386609d5f59279bfdae8c0d0335acdb",
+      "app": {
+        "version_name": "23.76-sunroof",
+        "version_code": 430,
+        "asset_name": "Kia_CANBUS_430.apk",
+        "release_notes": "Тест RedPower 850. После установки выберите «Настройки → Медиа → RedPower 850». Проверьте названия FM, штатный плеер, Bluetooth, звонки и возврат к музыке Android. Для плееров Android разрешите Kia доступ к уведомлениям.",
+        "download_url": "https://github.com/mrglonin/kia/releases/download/kia-test-430/Kia_CANBUS_430.apk",
+        "sha256": "02e768e5e0bea8802e1c2f0b2fd1944d33dea99b09ffd7af06d67c62287343be",
+        "size": 9715157
+      }
     }
   ]
 }
