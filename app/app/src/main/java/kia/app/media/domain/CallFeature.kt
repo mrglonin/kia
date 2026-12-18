@@ -40,6 +40,7 @@ class CallFeature private constructor(context: Context) {
 
     @kotlin.jvm.Synchronized
     fun reportActive(name: String?, phone: String?, source: String?) {
+        if (AppSettings.mediaProfile(app) == AppSettings.MEDIA_PROFILE_REDPOWER) return
         if (!AppSettings.callEnabled(app)) return
         handler.removeCallbacks(endHold)
         pendingEndReason = ""
@@ -62,6 +63,7 @@ class CallFeature private constructor(context: Context) {
 
     @kotlin.jvm.Synchronized
     fun reportEnded(reason: String?) {
+        if (AppSettings.mediaProfile(app) == AppSettings.MEDIA_PROFILE_REDPOWER) return
         if (!AppSettings.callEnabled(app)) {
             stop()
             return
@@ -75,6 +77,7 @@ class CallFeature private constructor(context: Context) {
 
     @kotlin.jvm.Synchronized
     private fun finishPendingEnd() {
+        if (AppSettings.mediaProfile(app) == AppSettings.MEDIA_PROFILE_REDPOWER) return
         val previous: CallState? = StateStore.call()
         if (previous == null || !previous.active) return
         val reason: String? = pendingEndReason
@@ -96,6 +99,7 @@ class CallFeature private constructor(context: Context) {
 
     @kotlin.jvm.Synchronized
     fun tick() {
+        if (AppSettings.mediaProfile(app) == AppSettings.MEDIA_PROFILE_REDPOWER) return
         if (!AppSettings.callEnabled(app)) {
             stop()
             return
@@ -125,7 +129,8 @@ class CallFeature private constructor(context: Context) {
         handler.removeCallbacks(endHold)
         pendingEndReason = ""
         StateStore.setCall(app, CallState.empty())
-        if (wasActive && AppSettings.universalMediaProfile(app)) {
+        if (wasActive && AppSettings.universalMediaProfile(app) &&
+            AppSettings.mediaProfile(app) != AppSettings.MEDIA_PROFILE_REDPOWER) {
             MediaFeature.get(app).resendCurrent("call feature disabled")
         }
         AppLog.line(app, "Call RX disabled")

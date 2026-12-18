@@ -55,13 +55,17 @@ internal object RadioDirectory {
     private data class Snapshot(
         val city: String = "", val page: String = "", val names: Map<String, String> = emptyMap(),
         val status: Status = Status.IDLE, val source: Source = Source.NONE, val http: Int? = null,
-    )
+        val fallback: RadioDirectoryFallback? = null,
+    ) {
+        val stations get() = fallback?.stations(names) ?: names
+    }
 
     private val worker = Executors.newSingleThreadScheduledExecutor {
         Thread(it, "KiaRadioDirectory").apply { isDaemon = true }
     }
     @Volatile private var snapshot = Snapshot()
     private var checkedAt = -CHECK_MS
+    private var lastRedPower = false
     private var ynkAt = -CHECK_MS
     private var cities: List<RadioCity> = emptyList()
     private val selection = RadioCitySelection()
@@ -73,29 +77,38 @@ internal object RadioDirectory {
 
     fun statusText(): String {
         val state = snapshot
+        val stations = state.stations
         return listOfNotNull(
             state.city.takeIf { it.isNotEmpty() },
+            if (state.names.isEmpty() && stations.isNotEmpty()) "Встроенный список" else null,
             state.status.text.takeIf { it.isNotEmpty() },
-            if (state.names.isNotEmpty()) "FM: ${state.names.size} · $CREDIT" else null,
+            if (stations.isNotEmpty()) "FM: ${stations.size} · $CREDIT" else null,
         ).joinToString(" · ")
     }
 
     fun diagnostic(): String {
         val state = snapshot
-        return "media directory=${state.status} source=${state.source} stations=${state.names.size}" +
+        val stations = state.stations
+        return "media directory=${state.status} source=${state.source} stations=${stations.size}" +
+            (if (state.names.isEmpty() && stations.isNotEmpty()) " bundled=true" else "") +
             (state.http?.let { " http=$it" } ?: "")
     }
 
     /** Станции города: частота «101.4» → название. */
-    fun stations(): Map<String, String> = snapshot.names
+    fun stations(): Map<String, String> = snapshot.stations
 
     fun name(band: String?, frequency: String?): String =
-        if (band == "FM") snapshot.names[frequency].orEmpty() else ""
+        if (band == "FM") snapshot.stations[frequency].orEmpty() else ""
+
+    private fun redPower(context: Context) =
+        AppSettings.mediaProfile(context) == AppSettings.MEDIA_PROFILE_REDPOWER
 
     @Synchronized
     fun refresh(context: Context, userInitiated: Boolean = false) {
         val now = SystemClock.elapsedRealtime()
-        if (now - checkedAt < (if (userInitiated) 2_000L else CHECK_MS)) return
+        val isRedPower = redPower(context)
+        if (isRedPower == lastRedPower && now - checkedAt < (if (userInitiated) 2_000L else CHECK_MS)) return
+        lastRedPower = isRedPower
         checkedAt = now
         val app = context.applicationContext ?: context
         worker.execute { update(app, userInitiated) }
@@ -141,11 +154,24 @@ internal object RadioDirectory {
                 return
             }
             val saved = prefs.getString("page", "") == target.page
-            if (target.page != snapshot.page) {
+            val changed = target.page != snapshot.page
+            var next = snapshot
+            if (changed) {
                 resetRetry()
                 val names = if (saved) decode(prefs.getString("names", "")) else emptyMap()
-                publish(app, Snapshot(target.name, target.page, names, Status.LOADING, selection.source))
+                next = Snapshot(target.name, target.page, names, Status.LOADING, selection.source)
             }
+            // Показываем резерв до первого сетевого запроса. Он не попадает в кэш
+            // и не блокирует обновление из Радиопедии, когда сеть появится.
+            if (next.names.isEmpty() && next.fallback == null && redPower(app)) {
+                val fallback = try {
+                    app.assets.open("radio_stations.tsv").bufferedReader().useLines { rows ->
+                        RadioDirectoryFallback(rows, target.name) { redPower(app) }
+                    }
+                } catch (_: IOException) { null }
+                next = next.copy(fallback = fallback)
+            }
+            if (next !== snapshot) publish(app, next)
             val age = System.currentTimeMillis() - prefs.getLong("at", 0L)
             if (saved && snapshot.names.isNotEmpty() && age in 0..KEEP_MS) {
                 snapshot = snapshot.copy(status = Status.READY, source = selection.source, http = null)
@@ -161,7 +187,7 @@ internal object RadioDirectory {
             prefs.edit().putString("city", target.name).putString("page", target.page)
                 .putString("names", JSONObject(names).toString()).putLong("at", System.currentTimeMillis()).apply()
             resetRetry()
-            publish(app, snapshot.copy(names = names, status = Status.READY))
+            publish(app, snapshot.copy(names = names, status = Status.READY, fallback = null))
             AppLog.line(app, diagnostic())
         } catch (e: Exception) {
             snapshot = snapshot.copy(status = when (e) {
@@ -197,10 +223,10 @@ internal object RadioDirectory {
     }
 
     private fun publish(app: Context, next: Snapshot) {
-        val old = snapshot
+        val oldStations = snapshot.stations
         snapshot = next
-        if (old.names == next.names) return
-        Handler(Looper.getMainLooper()).post { MediaFeature.get(app).onRadioDirectoryChanged(old.names) }
+        if (oldStations == next.stations) return
+        Handler(Looper.getMainLooper()).post { MediaFeature.get(app).onRadioDirectoryChanged(oldStations) }
     }
 
     private fun decode(json: String?): Map<String, String> {

@@ -32,6 +32,11 @@
         <package android:name="com.spd.media" />
         <package android:name="com.spd.radio" />
         <package android:name="com.nw.radio" />
+        <package android:name="com.nwd.kernel" />
+        <package android:name="com.bt.bc03" />
+        <package android:name="com.nwd.android.phone" />
+        <package android:name="com.nwd.radio" />
+        <package android:name="com.nwd.android.music.ui" />
         <package android:name="com.spd.home" />
         <package android:name="com.spd.bluetooth" />
         <package android:name="com.spd.carinfo" />

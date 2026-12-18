@@ -47,7 +47,7 @@ class MediaFeature private constructor(context: Context) {
         var cleanTitle: String? = MediaFeature.clean(title)
         if (AppSettings.universalMediaProfile(app)) {
             val tuning = RadioStationStore.universalTuning(
-                MediaTxPolicy.detectUniversalSource(cleanSource, packageName), cleanArtist, cleanTitle,
+                MediaTxPolicy.detectSource(AppSettings.mediaProfile(app), cleanSource, packageName), cleanArtist, cleanTitle,
             )
             if (tuning != null) {
                 RadioDirectory.refresh(app)

@@ -34,6 +34,9 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
         return readSnapshot(null, false, false, true)
     }
 
+    fun readRedPowerSnapshot(watch: (List<MediaController>) -> Unit): Snapshot? =
+        readSnapshot(null, false, false, true, watch)
+
     fun readPackageSnapshot(packageName: String?): AndroidMediaSessionClient.Snapshot? {
         return readSnapshot(packageName, false, true, false)
     }
@@ -43,12 +46,15 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
         applyIgnore: Boolean,
         allowStopped: Boolean,
         applyUniversalSelection: Boolean,
+        watch: ((List<MediaController>) -> Unit)? = null,
     ): AndroidMediaSessionClient.Snapshot? {
+        val automatic = watch != null
         val manager: MediaSessionManager? =
             app.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager?
         // Package-specific Bluetooth lookups must not overwrite the general app-session observation.
         val trace = packageName == null
         if (manager == null) {
+            watch?.invoke(emptyList())
             if (trace) MediaSupportTrace.sessions(MediaSupportTrace.SessionRead.NO_SERVICE)
             return null
         }
@@ -56,14 +62,17 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
         try {
             controllers = manager.getActiveSessions(listenerComponent)
         } catch (e: SecurityException) {
+            watch?.invoke(emptyList())
             if (trace) MediaSupportTrace.sessions(MediaSupportTrace.SessionRead.DENIED)
             reportError("notification listener permission missing")
             return null
         } catch (e: Exception) {
+            watch?.invoke(emptyList())
             if (trace) MediaSupportTrace.sessions(MediaSupportTrace.SessionRead.FAILED)
             reportError("read sessions failed " + e.javaClass.getSimpleName())
             return null
         }
+        watch?.invoke(controllers.orEmpty().filterNotNull().filter { it.packageName !in NWD_PACKAGES })
         if (controllers.isNullOrEmpty()) {
             if (trace) MediaSupportTrace.sessions(MediaSupportTrace.SessionRead.READ, yandexSeen = false)
             return null
@@ -88,6 +97,7 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
                     !TextUtils.equals(packageName, controller.getPackageName())
             )
                 continue
+            if (automatic && controller.packageName in NWD_PACKAGES) continue
             val isYandex = trace && controller.packageName in YANDEX_PACKAGES
             if (isYandex) yandexSeen = true
             val snapshot: AndroidMediaSessionClient.Snapshot? =
@@ -117,8 +127,8 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
             val selectedIndex: Int =
                 MediaSessionSelectionPolicy.selectIndex(
                     AndroidMediaSessionClient.selectionCandidates(universalCandidates),
-                    AppSettings.mediaPreferredSessionPackage(app),
-                    AppSettings.mediaBlockedSessionPackages(app),
+                    if (automatic) null else AppSettings.mediaPreferredSessionPackage(app),
+                    if (automatic) null else AppSettings.mediaBlockedSessionPackages(app),
                 )
             val selected: AndroidMediaSessionClient.Snapshot? =
                 if (selectedIndex >= 0 && selectedIndex < universalCandidates!!.size)
@@ -305,6 +315,10 @@ internal class AndroidMediaSessionClient private constructor(context: Context) {
     }
 
     companion object {
+        private val NWD_PACKAGES = setOf(
+            RedPowerProtocol.RADIO, RedPowerProtocol.PLAYER, RedPowerProtocol.PHONE,
+            RedPowerProtocol.Endpoint.BT.pkg, RedPowerTuner.PACKAGE,
+        )
         private const val TITLE_TRACE_MS = 5_000L
         private val YANDEX_PACKAGES = setOf("ru.yandex.music", "ru.yandex.radio")
         private var instance: AndroidMediaSessionClient? = null

@@ -7,7 +7,7 @@ import kia.app.protocol.adapter.MediaSourceKind
 object MediaTxPolicy {
     @JvmStatic
     fun usesSynchronizedTx(profile: Int): Boolean {
-        return profile == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID ||
+        return AppSettings.usesAndroidMediaSource(profile) ||
             profile == AppSettings.MEDIA_PROFILE_UART_REAL
     }
 
@@ -30,6 +30,19 @@ object MediaTxPolicy {
     fun detectUniversalSource(source: String?, packageName: String?): MediaSourceKind? {
         if (MediaSourceKind.isStreamingRadio(source, packageName)) return MediaSourceKind.CLOUD_MUSIC
         return MediaSourceKind.from(source, packageName)
+    }
+
+    // With RedPower the MCU already identified the physical input. In particular
+    // an internet radio package is not the tuner, and NWD Phone also hosts A2DP.
+    fun detectSource(profile: Int, source: String?, packageName: String?): MediaSourceKind? {
+        if (profile != AppSettings.MEDIA_PROFILE_REDPOWER) return detectUniversalSource(source, packageName)
+        return when (source) {
+            "FM" -> MediaSourceKind.FM_RADIO
+            "AM" -> MediaSourceKind.AM_RADIO
+            "USB" -> MediaSourceKind.USB_MUSIC
+            "Bluetooth" -> MediaSourceKind.BLUETOOTH_AUDIO
+            else -> MediaSourceKind.CLOUD_MUSIC
+        }
     }
 
     @JvmStatic

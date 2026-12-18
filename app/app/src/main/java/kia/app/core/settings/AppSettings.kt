@@ -107,6 +107,7 @@ object AppSettings {
     const val MEDIA_PROFILE_UNIVERSAL_ANDROID: Int = 1
     const val MEDIA_PROFILE_UART_REAL: Int = 2
     const val MEDIA_PROFILE_OFF: Int = 3
+    const val MEDIA_PROFILE_REDPOWER: Int = 4
     const val MEDIA_TEXT_ARTIST_THEN_TRACK: Int = 0
     const val MEDIA_TEXT_TRACK_ONLY: Int = 1
     const val CALL_SOURCE_ANDROID_AUTO: Int = 0
@@ -604,9 +605,13 @@ object AppSettings {
     @JvmStatic
     fun universalMediaProfile(context: Context): Boolean {
         val profile: Int = AppSettings.mediaProfile(context)
-        return profile == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID ||
-            profile == AppSettings.MEDIA_PROFILE_UART_REAL
+        return usesAndroidMediaSource(profile) || profile == MEDIA_PROFILE_UART_REAL
     }
+
+    // Both profiles supply their own source and text. UART Real only supplies text.
+    @JvmStatic
+    fun usesAndroidMediaSource(profile: Int): Boolean =
+        profile == MEDIA_PROFILE_UNIVERSAL_ANDROID || profile == MEDIA_PROFILE_REDPOWER
 
     @JvmStatic
     fun uartRealMediaProfile(context: Context): Boolean {
@@ -1616,12 +1621,15 @@ object AppSettings {
         return AppSettings.mediaSourceDelayMs(context, AppSettings.mediaProfile(context))
     }
 
+    private fun mediaSourceDelayKey(profile: Int) = when (profile) {
+        MEDIA_PROFILE_UART_REAL -> KEY_MEDIA_UART_SOURCE_DELAY_MS
+        else -> KEY_MEDIA_ANDROID_SOURCE_DELAY_MS
+    }
+
     @JvmStatic
     fun mediaSourceDelayMs(context: Context, profile: Int): Int {
-        val key: String =
-            if (profile == AppSettings.MEDIA_PROFILE_UART_REAL)
-                AppSettings.KEY_MEDIA_UART_SOURCE_DELAY_MS
-            else AppSettings.KEY_MEDIA_ANDROID_SOURCE_DELAY_MS
+        if (profile == MEDIA_PROFILE_REDPOWER) return 0
+        val key = mediaSourceDelayKey(profile)
         val fallback: Int =
             if (profile == AppSettings.MEDIA_PROFILE_UART_REAL)
                 AppSettings.MEDIA_UART_SOURCE_DELAY_DEFAULT_MS
@@ -1635,10 +1643,8 @@ object AppSettings {
 
     @JvmStatic
     fun setMediaSourceDelayMs(context: Context, profile: Int, value: Int) {
-        val key: String =
-            if (profile == AppSettings.MEDIA_PROFILE_UART_REAL)
-                AppSettings.KEY_MEDIA_UART_SOURCE_DELAY_MS
-            else AppSettings.KEY_MEDIA_ANDROID_SOURCE_DELAY_MS
+        if (profile == MEDIA_PROFILE_REDPOWER) return
+        val key = mediaSourceDelayKey(profile)
         AppSettings.prefs(context)
             .edit()
             .putInt(
@@ -1654,6 +1660,7 @@ object AppSettings {
 
     @JvmStatic
     fun mediaArtistDelayMs(context: Context): Int {
+        if (mediaProfile(context) == MEDIA_PROFILE_REDPOWER) return MEDIA_ARTIST_DELAY_DEFAULT_MS
         return AppSettings.clamp(
             AppSettings.prefs(context)
                 .getInt(
@@ -1667,6 +1674,7 @@ object AppSettings {
 
     @JvmStatic
     fun setMediaArtistDelayMs(context: Context, value: Int) {
+        if (mediaProfile(context) == MEDIA_PROFILE_REDPOWER) return
         AppSettings.prefs(context)
             .edit()
             .putInt(
@@ -1682,6 +1690,7 @@ object AppSettings {
 
     @JvmStatic
     fun mediaSourceReassertEnabled(context: Context): Boolean {
+        if (mediaProfile(context) == MEDIA_PROFILE_REDPOWER) return false
         return AppSettings.prefs(context).getBoolean(AppSettings.KEY_MEDIA_SOURCE_REASSERT, true)
     }
 
@@ -1795,6 +1804,7 @@ object AppSettings {
     @JvmStatic
     fun mediaProfileLabel(profile: Int): String {
         when (AppSettings.normalizeMediaProfile(profile)) {
+            AppSettings.MEDIA_PROFILE_REDPOWER -> return "RedPower 850"
             AppSettings.MEDIA_PROFILE_OFF -> return "Выкл"
             AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID -> return "Universal Android"
             AppSettings.MEDIA_PROFILE_UART_REAL -> return "UART real + Android"
@@ -2084,6 +2094,7 @@ object AppSettings {
         if (
             value == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID ||
                 value == AppSettings.MEDIA_PROFILE_UART_REAL ||
+                value == AppSettings.MEDIA_PROFILE_REDPOWER ||
                 value == AppSettings.MEDIA_PROFILE_OFF
         ) {
             return value

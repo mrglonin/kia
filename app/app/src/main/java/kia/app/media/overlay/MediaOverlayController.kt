@@ -358,6 +358,7 @@ class MediaOverlayController private constructor(context: Context) {
 
     private fun profileModeText(): String? {
         val profile: Int = AppSettings.mediaProfile(app)
+        if (profile == AppSettings.MEDIA_PROFILE_REDPOWER) return "RedPower 850"
         if (profile == AppSettings.MEDIA_PROFILE_TEYES) return "TEYES / CC4 Pro"
         if (profile == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID) return "Universal Android"
         if (profile == AppSettings.MEDIA_PROFILE_UART_REAL) return "UART real + Android"
@@ -366,6 +367,7 @@ class MediaOverlayController private constructor(context: Context) {
 
     private fun captureText(): String? {
         val profile: Int = AppSettings.mediaProfile(app)
+        if (profile == AppSettings.MEDIA_PROFILE_REDPOWER) return "NWD · тюнер, плеер, BT + MediaSession"
         if (profile == AppSettings.MEDIA_PROFILE_TEYES) return "TEYES widget + SPD media/radio/bt"
         if (profile == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID)
             return "MediaSession + радио + штатный плеер SPD"

@@ -25,6 +25,7 @@ internal object MediaSupportTrace {
         val code = when (profile) {
             AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID -> "android"
             AppSettings.MEDIA_PROFILE_UART_REAL -> "uart"
+            AppSettings.MEDIA_PROFILE_REDPOWER -> "redpower850"
             AppSettings.MEDIA_PROFILE_TEYES -> "teyes"
             else -> "off"
         }
@@ -51,6 +52,13 @@ internal object MediaSupportTrace {
     fun redPower(session: Boolean, notice: Boolean, uart: Boolean) =
         observe("nw", "media nw session=$session notice=$notice uart_fm=$uart", mediaOnly = true)
 
+    enum class Nwd { RADIO, MUSIC, BLUETOOTH, ANDROID, UNKNOWN, OTHER }
+    fun nwdBt(service: NwdService, call: Int?, id3: Boolean) =
+        observe("nwdBt", "media bc03 service=$service call=${call ?: "unknown"} id3=$id3", mediaOnly = true)
+    enum class NwdService { IDLE, WAITING, UNAVAILABLE, INCOMPATIBLE, FAILED, CONNECTED }
+    fun nwd(source: Nwd, service: NwdService, signal: Boolean, named: Boolean) =
+        observe("nwd", "media nwd source=$source service=$service signal=$signal named=$named", mediaOnly = true)
+
     enum class Station { MANUAL, TUNER, DIRECTORY, FREQUENCY }
     fun station(value: Station) =
         observe("station", "media station=${value.name}", mediaOnly = true)
@@ -60,7 +68,9 @@ internal object MediaSupportTrace {
         "com.teyes.music.widget" -> "teyes_widget"
         "com.spd.media" -> "teyes_media"
         "com.spd.radio" -> "teyes_radio"
-        "com.nw.radio", "com.redpower.radio" -> "redpower_radio"
+        "com.nw.radio", "com.nwd.radio", "com.redpower.radio" -> "redpower_radio"
+        "com.nwd.android.music.ui" -> "redpower_music"
+        "com.nwd.android.phone" -> "redpower_bt"
         "com.spd.home" -> "teyes_home"
         "com.spd.bluetooth", "com.android.bluetooth" -> "bluetooth"
         null, "" -> "none"

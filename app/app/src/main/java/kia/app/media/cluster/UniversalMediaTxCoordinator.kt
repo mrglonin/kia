@@ -20,7 +20,7 @@ import kia.app.protocol.adapter.AdapterTxOutcome
 import kia.app.protocol.adapter.MediaSourceKind
 
 /**
- * Ordered media transport used only by Universal Android and UART Real.
+ * Ordered media transport used by Universal Android, RedPower and UART Real.
  *
  * The legacy TEYES path intentionally remains in [MediaClusterSender]. This coordinator separates
  * source transitions from metadata changes, so a new song cannot reset the source.
@@ -40,6 +40,7 @@ internal class UniversalMediaTxCoordinator(context: Context) {
     private var offCompletedSourceKey: String? = ""
     private var recoveredRealSourceMediaKey: String? = ""
     private var settleUntilElapsed: Long = 0
+    private var callClearedEpoch = 0L
     private var lastUsbEpoch: Long = -1L
     private var lastObservedPlaying: Boolean = false
     private var reassertNextText: Boolean = false
@@ -95,7 +96,7 @@ internal class UniversalMediaTxCoordinator(context: Context) {
         }
 
         // Keep the paused track on screen, without sending its pending tail over a new source.
-        if (!state.playing && !isRadioState(state)) {
+        if (!state.playing && (profile == AppSettings.MEDIA_PROFILE_REDPOWER || !isRadioState(state))) {
             markIdle(profile, state)
             return
         }
@@ -173,7 +174,7 @@ internal class UniversalMediaTxCoordinator(context: Context) {
         }
 
         if (sourceChanged) {
-            if (profile == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID) {
+            if (AppSettings.usesAndroidMediaSource(profile)) {
                 if (
                     !sendAndroidSourceTransition(
                         gateway,
@@ -191,7 +192,7 @@ internal class UniversalMediaTxCoordinator(context: Context) {
             lastSourceKey = sourceKey
             // Frequency and text travel separately. Finishing the current mode's settle delay
             // is enough for a retune within FM/AM, even if the user advances a few stations.
-            if (!radioLike || modeChanged || profile != AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID) {
+            if (!radioLike || modeChanged || !AppSettings.usesAndroidMediaSource(profile)) {
                 settleUntilElapsed =
                     SystemClock.elapsedRealtime() + AppSettings.mediaSourceDelayMs(app, profile)
             }
@@ -316,7 +317,7 @@ internal class UniversalMediaTxCoordinator(context: Context) {
         latestIdle = true
         // A system tuner can take the cluster while Android has no playing session.
         // Re-select the mode once on resume, even for the same title. Never transmit on pause.
-        if (profile == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID) {
+        if (AppSettings.usesAndroidMediaSource(profile)) {
             lastModeKey = ""
             lastSourceKey = ""
             offCompletedSourceKey = ""
@@ -339,6 +340,12 @@ internal class UniversalMediaTxCoordinator(context: Context) {
         cancelPending()
         desiredMediaKey = ""
         pendingMediaKey = ""
+    }
+
+    @Synchronized
+    fun redPowerCallEnded(clearedEpoch: Long) {
+        onIdle(MediaState.empty())
+        callClearedEpoch = clearedEpoch
     }
 
     @kotlin.jvm.Synchronized
@@ -391,7 +398,10 @@ internal class UniversalMediaTxCoordinator(context: Context) {
         artist: String,
         title: String,
     ): Boolean {
-        if (MediaTxPolicy.shouldSendMediaOff(modeChanged, sourceKey, offCompletedSourceKey)) {
+        val alreadyCleared = activeProfile == AppSettings.MEDIA_PROFILE_REDPOWER &&
+            callClearedEpoch > 0 && callClearedEpoch == lastUsbEpoch
+        callClearedEpoch = 0
+        if (!alreadyCleared && MediaTxPolicy.shouldSendMediaOff(modeChanged, sourceKey, offCompletedSourceKey)) {
             if (!tx(gateway, "media source off", AdapterProtocol.mediaOffStatus())) {
                 return false
             }
@@ -609,6 +619,7 @@ internal class UniversalMediaTxCoordinator(context: Context) {
     }
 
     private fun resetInternal() {
+        callClearedEpoch = 0L
         realSource = null
         playbackGate.reset()
         startupReplay = true
@@ -657,8 +668,7 @@ internal class UniversalMediaTxCoordinator(context: Context) {
         ) {
             return realSource!!.kind
         }
-        val detected: MediaSourceKind? =
-            MediaTxPolicy.detectUniversalSource(state.source, state.packageName)
+        val detected = MediaTxPolicy.detectSource(profile, state.source, state.packageName)
         return MediaTxPolicy.resolveOtherSource(detected, AppSettings.otherMediaSourceMode(app))
     }
 

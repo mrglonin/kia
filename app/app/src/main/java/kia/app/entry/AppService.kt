@@ -514,7 +514,9 @@ class AppService : Service() {
     }
 
     private fun syncBluetoothCallReceiver() {
-        if (AppSettings.callEnabled(this)) {
+        if (AppSettings.mediaProfile(this) == AppSettings.MEDIA_PROFILE_REDPOWER) {
+            unregisterBluetoothCallReceiver()
+        } else if (AppSettings.callEnabled(this)) {
             registerBluetoothCallReceiver()
         } else {
             unregisterBluetoothCallReceiver()

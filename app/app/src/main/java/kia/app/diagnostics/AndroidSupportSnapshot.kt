@@ -22,6 +22,13 @@ internal object AndroidSupportSnapshot {
             add("ru.yandex.radio")
             if (media == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID || media == AppSettings.MEDIA_PROFILE_UART_REAL)
                 add("com.nw.radio")
+            if (media == AppSettings.MEDIA_PROFILE_REDPOWER) {
+                add("com.nwd.kernel")
+                add("com.bt.bc03")
+                add("com.nwd.android.phone")
+                add("com.nwd.radio")
+                add("com.nwd.android.music.ui")
+            }
             if (media == AppSettings.MEDIA_PROFILE_TEYES) {
                 add("com.teyes.music.widget")
                 add("com.spd.media")
