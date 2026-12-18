@@ -192,8 +192,8 @@ class MainActivity : Activity() {
     private val navTextModeChecks: kotlin.Array<TextView?> = arrayOfNulls<TextView>(3)
     private val navRouteModeViews: kotlin.Array<View?> = arrayOfNulls<View>(3)
     private val navRouteModeChecks: kotlin.Array<TextView?> = arrayOfNulls<TextView>(3)
-    private val mediaWizardProfileViews: kotlin.Array<View?> = arrayOfNulls<View>(4)
-    private val mediaWizardProfileChecks: kotlin.Array<TextView?> = arrayOfNulls<TextView>(4)
+    private val mediaWizardProfileViews: kotlin.Array<View?> = arrayOfNulls<View>(5)
+    private val mediaWizardProfileChecks: kotlin.Array<TextView?> = arrayOfNulls<TextView>(5)
     private var activeScrollView: ScrollView? = null
     private var rctaPreview: BlindSpotOverlayView? = null
     private var rctaDemoOverlay: BlindSpotOverlayView? = null
@@ -438,7 +438,8 @@ class MainActivity : Activity() {
         if (isFinishing() || isDestroyed() || AppSettings.mediaProfileConfigured(this)) return
         val dialog = KiaAlertBuilder(this, PopupPurpose.PRIVATE).create()
         dialog.setCanceledOnTouchOutside(false)
-        dialog.setView(mediaProfileWizardView(dialog), 0, 0, 0, 0)
+        val choices = ScrollView(this).apply { addView(mediaProfileWizardView(dialog)) }
+        dialog.setView(choices, 0, 0, 0, 0)
         dialog.setOnCancelListener({ d -> AppSettings.setMediaProfileConfigured(this, true) })
         dialog.show()
         val window: Window? = dialog.getWindow()
@@ -598,6 +599,16 @@ class MainActivity : Activity() {
                 )
             )
         }
+
+        panel.addView(
+            mediaProfileWizardChoice(
+                dialog,
+                AppSettings.MEDIA_PROFILE_REDPOWER,
+                "RedPower 850",
+                "Радио, плеер NWD, Bluetooth и музыка Android",
+                MainActivity.COLOR_ACCENT_BLUE,
+            )
+        )
 
         val actions: LinearLayout = row()
         val permissions: TextView = wizardActionButton("Проверить разрешения", false)
@@ -3918,10 +3929,10 @@ class MainActivity : Activity() {
             root.addView(mediaTimingPanel(profile))
         }
         if (MediaSettingsVisibilityPolicy.showsUniversalControls(profile)) {
-            root.addView(mediaSessionPriorityPanel())
+            if (profile != AppSettings.MEDIA_PROFILE_REDPOWER) root.addView(mediaSessionPriorityPanel())
             root.addView(mediaRadioStationPanel())
         }
-        if (AppSettings.teyesMediaProfile(this)) {
+        if (AppSettings.teyesMediaProfile(this) || profile == AppSettings.MEDIA_PROFILE_REDPOWER) {
             root.addView(mediaCallPanel())
         }
         if (AppSettings.expertMode(this)) {
@@ -3961,6 +3972,11 @@ class MainActivity : Activity() {
                 AppSettings.MEDIA_PROFILE_UART_REAL,
                 "Штатный источник + Android",
                 "магнитола ведёт режим, Kia меняет только текст",
+            ),
+            mediaProfileAction(
+                AppSettings.MEDIA_PROFILE_REDPOWER,
+                "RedPower 850",
+                "радио, плеер NWD, BT-звонки, BT-музыка и Android",
             ),
             mediaProfileAction(AppSettings.MEDIA_PROFILE_OFF, "Выкл", "Kia не отправляет медиа"),
         )
@@ -4017,8 +4033,10 @@ class MainActivity : Activity() {
 
     private fun mediaTimingPanel(profile: Int): LinearLayout {
         val panel: LinearLayout = settingsPanel(MainActivity.COLOR_ACCENT_BLUE)
-        val profileName: String =
-            if (profile == AppSettings.MEDIA_PROFILE_UART_REAL) "UART Real" else "Android"
+        val profileName = when (profile) {
+            AppSettings.MEDIA_PROFILE_UART_REAL -> "UART Real"
+            else -> "Android"
+        }
         addSettingsPanelHeader(
             panel,
             "Синхронизация отправки трека",
@@ -4083,6 +4101,7 @@ class MainActivity : Activity() {
     }
 
     private fun otherMediaSourceTitle(profile: Int): String {
+        if (profile == AppSettings.MEDIA_PROFILE_REDPOWER) return "Значок музыки Android на приборке"
         if (profile == AppSettings.MEDIA_PROFILE_UART_REAL) return "Обычные Android-плееры"
         return "Обычная музыка"
     }
@@ -4090,6 +4109,9 @@ class MainActivity : Activity() {
     private fun otherMediaSourceHint(profile: Int): String {
         if (profile == AppSettings.MEDIA_PROFILE_UART_REAL) {
             return "как показать трек, не меняя штатный режим магнитолы"
+        }
+        if (profile == AppSettings.MEDIA_PROFILE_REDPOWER) {
+            return "плеер выбирается автоматически. Здесь меняется только значок на приборке"
         }
         if (profile == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID) {
             return "каким штатным источником показать музыку без точного source"
@@ -4785,7 +4807,9 @@ class MainActivity : Activity() {
             addSettingsPanelSwitchHeader(
                 panel,
                 "BT звонок",
-                "только TEYES CC4 Pro; отслеживание и передача состояния на приборку",
+                if (AppSettings.mediaProfile(this) == AppSettings.MEDIA_PROFILE_REDPOWER)
+                    "Звонки RedPower. После завершения вернётся текущая музыка или радио"
+                else "Звонки TEYES CC4 Pro на приборке",
                 AppSettings.callEnabled(this),
                 CompoundButton.OnCheckedChangeListener { button: CompoundButton?, enabled: Boolean
                     ->
@@ -4806,7 +4830,7 @@ class MainActivity : Activity() {
             callSourceAction(
                 AppSettings.CALL_SOURCE_CARPLAY,
                 "CarPlay",
-                "подтверждённый рабочий режим",
+                "значок CarPlay",
             ),
             callSourceAction(AppSettings.CALL_SOURCE_BLUETOOTH, "BT Audio", "режим по умолчанию"),
         )
@@ -6897,6 +6921,7 @@ class MainActivity : Activity() {
 
     private fun mediaCaptureModeText(): String {
         val profile: Int = AppSettings.mediaProfile(this)
+        if (profile == AppSettings.MEDIA_PROFILE_REDPOWER) return "nwd_mcu+radio+music+bc03+media_session"
         if (profile == AppSettings.MEDIA_PROFILE_TEYES) return "teyes_widget+spd"
         if (profile == AppSettings.MEDIA_PROFILE_UART_REAL)
             return "media_session+uart_real_text_only"
@@ -6905,9 +6930,10 @@ class MainActivity : Activity() {
     }
 
     private fun mediaTextCommandDebug(media: MediaState?): String {
-        if (AppSettings.mediaProfile(this) == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID) {
+        val profile = AppSettings.mediaProfile(this)
+        if (AppSettings.usesAndroidMediaSource(profile)) {
             if (media == null || media.source.isEmpty()) return "-"
-            val detected = MediaTxPolicy.detectUniversalSource(media.source, media.packageName)
+            val detected = MediaTxPolicy.detectSource(profile, media.source, media.packageName)
             val kind = MediaTxPolicy.resolveOtherSource(detected, AppSettings.otherMediaSourceMode(this))
             return String.format(
                 Locale.US, "0x%02X %s", UniversalMediaTxCoordinator.textCommand(kind), kind?.defaultLabel(),

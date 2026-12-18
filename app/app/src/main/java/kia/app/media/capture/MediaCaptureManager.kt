@@ -7,6 +7,7 @@ class MediaCaptureManager(context: Context) {
     private val app: Context
     private val teyesWidgetCapture: TeyesWidgetCapture
     private val universalMediaCapture: UniversalMediaCapture
+    private var redPower: RedPowerCapture? = null
     private var activeProfile: Int = AppSettings.MEDIA_PROFILE_OFF
 
     init {
@@ -34,6 +35,8 @@ class MediaCaptureManager(context: Context) {
     private fun startActiveCapture() {
         if (activeProfile == AppSettings.MEDIA_PROFILE_TEYES) {
             teyesWidgetCapture.start()
+        } else if (activeProfile == AppSettings.MEDIA_PROFILE_REDPOWER) {
+            if (redPower == null) redPower = RedPowerCapture(app).also { it.start() }
         } else if (
             activeProfile == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID ||
                 activeProfile == AppSettings.MEDIA_PROFILE_UART_REAL
@@ -45,6 +48,9 @@ class MediaCaptureManager(context: Context) {
     private fun stopActiveCapture() {
         if (activeProfile == AppSettings.MEDIA_PROFILE_TEYES) {
             teyesWidgetCapture.stop()
+        } else if (activeProfile == AppSettings.MEDIA_PROFILE_REDPOWER) {
+            redPower?.stop()
+            redPower = null
         } else if (
             activeProfile == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID ||
                 activeProfile == AppSettings.MEDIA_PROFILE_UART_REAL
@@ -61,6 +67,8 @@ class MediaCaptureManager(context: Context) {
             if (AppSettings.teyesMediaProfile(context)) {
                 return TeyesWidgetCapture(context).scanNow()
             }
+            // NWD reads belong to the running service and cannot be performed synchronously.
+            if (AppSettings.mediaProfile(context) == AppSettings.MEDIA_PROFILE_REDPOWER) return false
             if (AppSettings.universalMediaProfile(context)) {
                 return UniversalMediaCapture(context).scanNow()
             }

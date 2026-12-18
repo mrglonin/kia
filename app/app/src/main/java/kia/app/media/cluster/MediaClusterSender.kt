@@ -295,6 +295,42 @@ class MediaClusterSender(context: Context) {
         rememberSource(sourceKey)
     }
 
+    // This path never records a name or the encoded call payload in a journal.
+    private var redPowerCallEpoch = 0L
+    private var redPowerCallMode = -1
+    private var redPowerLine = ""
+
+    @Synchronized
+    internal fun redPowerCall(line: String?) {
+        val gateway = AdapterGateway.get(app)
+        val epoch = gateway.readyConnectionEpoch()
+        fun write(frame: ByteArray?) = epoch > 0 &&
+            gateway.sendMediaForConnection(AdapterCommand.quiet("NWD HFP", frame), epoch) == AdapterTxOutcome.WRITTEN
+        val selected = AppSettings.mediaProfile(app) == AppSettings.MEDIA_PROFILE_REDPOWER
+        if (line == null || !selected) {
+            val cleared = selected && redPowerCallEpoch == epoch && epoch > 0 && write(AdapterProtocol.mediaOffStatus())
+            redPowerCallEpoch = 0
+            redPowerCallMode = -1
+            redPowerLine = ""
+            if (selected) universalCoordinator.redPowerCallEnded(if (cleared) epoch else 0L)
+            return
+        }
+        universalCoordinator.suspendForCall()
+        val mode = AppSettings.callSourceMode(app)
+        if (epoch == 0L) return
+        if (redPowerCallEpoch != epoch || redPowerCallMode != mode) {
+            if (!write(AdapterProtocol.mediaOffStatus())) return
+            val status = callSourceStatus(mode)
+            if (status != null && !write(status)) return
+            redPowerCallEpoch = epoch
+            redPowerCallMode = mode
+            redPowerLine = ""
+        }
+        if (line != redPowerLine && write(AdapterProtocol.textPacket(callTextCommand(mode), line))) {
+            redPowerLine = line
+        }
+    }
+
     @kotlin.jvm.Synchronized
     fun sendCall(call: CallState?) {
         if (call == null || !call.active) return
@@ -509,7 +545,7 @@ class MediaClusterSender(context: Context) {
     }
 
     companion object {
-        private const val TRACK_SWAP_DELAY_MS: Long = 2500L
+        private const val TRACK_SWAP_DELAY_MS: Long = AppSettings.MEDIA_ARTIST_DELAY_DEFAULT_MS.toLong()
         private var instance: MediaClusterSender? = null
 
         @JvmStatic

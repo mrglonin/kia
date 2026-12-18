@@ -39,7 +39,8 @@ class MediaNotificationListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         if (sbn?.packageName == RedPowerTuner.PACKAGE) tuner.clear(sbn.key)
-        if (sbn != null && CallNotificationParser.isCallLikePackage(sbn.getPackageName())) {
+        if (AppSettings.mediaProfile(this) != AppSettings.MEDIA_PROFILE_REDPOWER &&
+            sbn != null && CallNotificationParser.isCallLikePackage(sbn.getPackageName())) {
             CallFeature.get(this).reportEnded("notification removed " + sbn.getPackageName())
         }
         if (
@@ -124,13 +125,14 @@ class MediaNotificationListener : NotificationListenerService() {
             listener: MediaNotificationListener?,
             sbn: StatusBarNotification?,
         ): Boolean {
+            if (listener == null || AppSettings.mediaProfile(listener) == AppSettings.MEDIA_PROFILE_REDPOWER) return false
             val parsed: CallNotificationParser.Parsed? = CallNotificationParser.parse(sbn)
             if (parsed == null) return false
             AppLog.line(
                 listener,
                 ("Call notification: " + parsed.source + " | " + parsed.name + " | " + parsed.phone),
             )
-            CallFeature.get(listener!!).reportActive(parsed.name, parsed.phone, parsed.source)
+            CallFeature.get(listener).reportActive(parsed.name, parsed.phone, parsed.source)
             return true
         }
 

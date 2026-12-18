@@ -6,7 +6,7 @@ import kia.app.core.settings.AppSettings
 object MediaSettingsVisibilityPolicy {
     @JvmStatic
     fun showsUniversalControls(profile: Int): Boolean {
-        return profile == AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID ||
+        return AppSettings.usesAndroidMediaSource(profile) ||
             profile == AppSettings.MEDIA_PROFILE_UART_REAL
     }
 
@@ -16,11 +16,11 @@ object MediaSettingsVisibilityPolicy {
 
     @JvmStatic
     fun showsTimingControls(profile: Int): Boolean {
-        return MediaSettingsVisibilityPolicy.showsUniversalControls(profile)
+        return profile != AppSettings.MEDIA_PROFILE_REDPOWER && showsUniversalControls(profile)
     }
 
     @JvmStatic
     fun showsSourceReassertControl(profile: Int, expertMode: Boolean): Boolean {
-        return MediaSettingsVisibilityPolicy.showsUniversalControls(profile) && expertMode
+        return profile != AppSettings.MEDIA_PROFILE_REDPOWER && showsUniversalControls(profile) && expertMode
     }
 }

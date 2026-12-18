@@ -12,7 +12,12 @@ import java.lang.reflect.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
 import kia.app.core.StateStore
 import kia.app.core.settings.AppSettings
+import kia.app.diagnostics.MediaSupportTrace.Nwd
 import kia.app.diagnostics.SupportReport
+import kia.app.media.capture.RedPowerBluetooth
+import kia.app.media.capture.RedPowerCalls
+import kia.app.media.capture.RedPowerCapture
+import kia.app.media.capture.RedPowerProtocol
 import kia.app.entry.AppService
 import kia.app.media.capture.AndroidMediaSessionClient
 import kia.app.media.capture.UniversalMediaCapture
@@ -40,6 +45,8 @@ class NavigationInstrumentation : Instrumentation() {
     private var offline417 = false
     private var tbt424 = false
     private var media428 = false
+    private var redPowerSeconds = 0
+    @Volatile private var redPowerDemo: RedPowerLiveDemo? = null
     private data class Write(val ms: Long, val bytes: List<Int>) {
         val cmd get() = bytes[4]
     }
@@ -52,7 +59,8 @@ class NavigationInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         liveSeconds = arguments?.getString("liveSeconds")?.toIntOrNull()?.coerceIn(0, 180) ?: 0
-        media428 = liveSeconds == 0 && arguments?.getString("media428") == "true"
+        redPowerSeconds = arguments?.getString("redPowerSeconds")?.toIntOrNull()?.coerceIn(0, 180) ?: 0
+        media428 = redPowerSeconds > 0 || (liveSeconds == 0 && arguments?.getString("media428") == "true")
         offline417 = liveSeconds == 0 && arguments?.getString("offline417") == "true"
         tbt424 = liveSeconds == 0 && arguments?.getString("tbt424") == "true"
         gray416 = liveSeconds == 0 && arguments?.getString("gray416") == "true"
@@ -92,7 +100,25 @@ class NavigationInstrumentation : Instrumentation() {
                 AppSettings.setNavMicroMaxDistanceMeters(app, 150)
                 attachPort(if (liveSeconds > 0) 91L else 90L)
             }
-            if (media428) {
+            if (redPowerSeconds > 0) {
+                try {
+                    onMain {
+                        redPowerDemo = RedPowerLiveDemo(targetContext)
+                        redPowerDemo!!.start()
+                    }
+                    SystemClock.sleep(redPowerSeconds * 1000L)
+                } finally {
+                    onMain {
+                        val demo = redPowerDemo
+                        redPowerDemo = null
+                        try {
+                            demo?.stop()
+                        } finally {
+                            AdapterGateway.get(targetContext).stop()
+                        }
+                    }
+                }
+            } else if (media428) {
                 scriptedMedia()
             } else if (liveSeconds > 0) {
                 // No injected events in this mode. Only Android broadcasts from the running Navigator.
@@ -1095,6 +1121,71 @@ class NavigationInstrumentation : Instrumentation() {
             expect("no song, station or artist names in report",
                 listOf("Поездка", "Исполнитель", "В дороге", "Волна").none { it in events })
         }
+
+        lateinit var calls: RedPowerCalls
+        val music = RedPowerCapture.Sample(Nwd.MUSIC, track = RedPowerProtocol.Track("Трасса", "Дуэт", true))
+        val radio = RedPowerCapture.Sample(Nwd.RADIO, RedPowerProtocol.tuning(1, 10140, "RDS", null))
+        val bt = RedPowerCapture.Sample(Nwd.BLUETOOTH, track = RedPowerProtocol.Track("Вечер", "Трио", true))
+        val phone = RedPowerBluetooth.State(2, "Тестовый контакт", null)
+        val redPower = AppSettings.MEDIA_PROFILE_REDPOWER
+        onMain {
+            AppSettings.setMediaArtistDelayMs(app, 10)
+            AppSettings.setMediaSourceDelayMs(app, android, 770)
+            profile(redPower)
+            AppSettings.setMediaTextMode(app, AppSettings.MEDIA_TEXT_ARTIST_THEN_TRACK)
+            AppSettings.setCallEnabled(app, true)
+            AppSettings.setCallSourceMode(app, AppSettings.CALL_SOURCE_BLUETOOTH)
+            calls = RedPowerCalls(app)
+            expect("RedPower ignores Android timings", AppSettings.mediaSourceDelayMs(app) == 0 &&
+                AppSettings.mediaArtistDelayMs(app) == 2500 && !AppSettings.mediaSourceReassertEnabled(app))
+            first = frames.size
+            radio.report(app, track(true, old), null)
+            expect("NWD wins over stale Android playback", hasText(first, 0x20, "Волна") &&
+                frames.drop(first).none { it[4] == 0x23 })
+            music.report(app, null, null)
+            expect("NWD immediately sends USB artist", hasText(first, 0x22, "Дуэт"))
+            calls.update(phone)
+            expect("incoming call replaces music", hasText(first, 0x21, "Входящий · Тестовый контакт"))
+            calls.update(phone.copy(call = 3))
+            expect("timer starts when answered", hasText(first, 0x21, "Тестовый контакт 0:00"))
+            first = frames.size
+            bt.report(app, null, null)
+        }
+        SystemClock.sleep(2700)
+        onMain {
+            expect("only the active call timer during the interrupted track",
+                frames.size == first + 2 && hasText(first, 0x21, "Тестовый контакт 0:01") &&
+                hasText(first, 0x21, "Тестовый контакт 0:02"))
+            calls.update(phone.copy(call = 0))
+            bt.report(app, null, null)
+            expect("one reset then current BT source and artist", frames.drop(first).count { it[4] == 0x7a } == 2 &&
+                frames.drop(first).any { it[4] == 0x7a && it[8] == 0x0b } && hasText(first, 0x21, "Трио"))
+            first = frames.size
+            bt.report(app, null, null)
+            expect("a repeated sample does not restart artist timer", frames.size == first)
+        }
+        SystemClock.sleep(2700)
+        onMain {
+            expect("Bluetooth title after artist", hasText(first, 0x21, "Вечер") && frames.size == first + 1)
+            first = frames.size
+            val stream = AndroidMediaSessionClient.Snapshot("test.radio.internet", "", "Поток", -1L, true, old)
+            RedPowerCapture.Sample(Nwd.ANDROID).report(app, stream, null)
+            expect("Internet radio without artist is immediate Android text", hasText(first, 0x23, "Поток"))
+            calls.update(phone.copy(call = 1))
+            expect("outgoing call", hasText(first, 0x21, "Исходящий · Тестовый контакт"))
+            calls.clear()
+            expect("call ownership released", !StateStore.call().active)
+            val report = SupportReport.build(app, "media", "12345678-1234-43ab-b678-123456789abc").toString()
+            expect("NWD caller excluded from diagnostics", !report.contains("Тестовый контакт"))
+            music.report(app, null, null)
+            AppSettings.setMediaProfile(app, android)
+            MediaFeature.get(app).onProfileChanged()
+            expect("Android timings preserved", AppSettings.mediaSourceDelayMs(app) == 770 &&
+                AppSettings.mediaArtistDelayMs(app) == 10 && AppSettings.mediaSourceReassertEnabled(app))
+            first = frames.size
+        }
+        SystemClock.sleep(2700)
+        expect("switching profiles discards NWD title", !hasText(first, 0x22, "Трасса"))
     }
 
     private fun verifyWire() {
@@ -1147,7 +1238,10 @@ class NavigationInstrumentation : Instrumentation() {
                     }
                     if (frame == loadingFrame) loadingTimes.add(SystemClock.uptimeMillis())
                     if (media428) {
-                        if (frame[4] in 0x20..0x25 || frame[4] == 0x7a) frames.add(frame)
+                        if (frame[4] in 0x20..0x25 || frame[4] == 0x7a) {
+                            frames.add(frame)
+                            redPowerDemo?.onWrite(frame)
+                        }
                     } else if (frame[4] in 0x44..0x4a) {
                         if (fix415) writes.add(Write(SystemClock.uptimeMillis(), frame))
                         frames.add(frame)

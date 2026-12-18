@@ -74,7 +74,7 @@ class MediaState(
     }
 
     private fun sourceCode(): String {
-        if (MediaSourceKind.isStreamingRadio(source, packageName)) return "OTHER"
+        if (source == "Android" || MediaSourceKind.isStreamingRadio(source, packageName)) return "OTHER"
         val value: String? = (source + " " + packageName).lowercase(Locale.ROOT)
         val sourceValue = source.lowercase(Locale.ROOT)
         if (value!!.contains("usb") || value.contains("local_music") || value.contains("spd.media"))
