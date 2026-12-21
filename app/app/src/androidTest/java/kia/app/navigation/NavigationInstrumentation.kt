@@ -3,8 +3,10 @@ package kia.app.navigation
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import android.os.Binder
 import android.os.Build
 import android.os.Bundle
+import android.os.Parcel
 import android.os.SystemClock
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import java.io.IOException
@@ -972,7 +974,35 @@ class NavigationInstrumentation : Instrumentation() {
     private fun lastTurnMeters() = frames.lastOrNull { isTurn(it) }?.let { turnMeters(it) }
 
     /** Inject the selected Android session, keeping source arbitration, text encoding and USB live. */
+    private fun checkRedPowerReader() {
+        fun read(playing: Int, title: (Parcel) -> Unit): RedPowerProtocol.Track? {
+            val service = object : Binder() {
+                override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+                    data.enforceInterface(RedPowerProtocol.Endpoint.MUSIC.descriptor)
+                    requireNotNull(reply).writeNoException()
+                    when (code) {
+                        3 -> reply.writeInt(playing)
+                        4 -> title(reply)
+                        else -> error("Unexpected player query $code")
+                    }
+                    return true
+                }
+            }
+            return RedPowerProtocol.track(service, null)
+        }
+        expect("NWD reads UTF-16 track", read(1) { it.writeString("Трасса 🎵") } ==
+            RedPowerProtocol.Track("Трасса 🎵", "", true))
+        expect("NWD allows an empty playlist", read(0) { it.writeString(null) } == null)
+        expect("NWD rejects a non-boolean playback state",
+            runCatching { read(2) { it.writeString("Track") } }.isFailure)
+        expect("NWD rejects a missing title field", runCatching { read(1) {} }.isFailure)
+        expect("NWD rejects trailing fields", runCatching {
+            read(1) { it.writeString("Track"); it.writeInt(42) }
+        }.isFailure)
+    }
+
     private fun scriptedMedia() {
+        checkRedPowerReader()
         val app = targetContext
         val uart = AppSettings.MEDIA_PROFILE_UART_REAL
         val android = AppSettings.MEDIA_PROFILE_UNIVERSAL_ANDROID

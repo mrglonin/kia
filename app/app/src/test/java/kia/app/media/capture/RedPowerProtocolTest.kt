@@ -1,12 +1,40 @@
 package kia.app.media.capture
 
 import kia.app.diagnostics.MediaSupportTrace.Nwd
+import kia.app.media.capture.RedPowerProtocol.Endpoint
 import kia.app.media.domain.RadioStationStore.Tuning
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RedPowerProtocolTest {
+    @Test fun playerVersionCanChangeIndependentlyOfTheFirmware() {
+        for (version in listOf(1210L, 1219L, 1220L)) {
+            assertTrue("player version $version", Endpoint.MUSIC.acceptsVersion(version))
+        }
+    }
+
+    @Test fun tunerAndBluetoothStillRequireTheirExactFirmwareVersions() {
+        for (version in listOf(110L, 111L, 112L, 138L, 139L, 140L, 1219L)) {
+            assertEquals("tuner version $version", version == 111L, Endpoint.TUNER.acceptsVersion(version))
+            assertEquals("Bluetooth version $version", version == 139L, Endpoint.BT.acceptsVersion(version))
+        }
+    }
+
+    @Test fun playerRequiresExactPackageServiceAndBinderDescriptor() {
+        val pkg = "com.nwd.android.music.ui"
+        val service = "$pkg.MediaPlaybackService"
+        val descriptor = "com.nwd.music.aidl.MusicFeature"
+        val music = Endpoint.MUSIC
+        assertTrue(music.matchesService(pkg, service, descriptor))
+        assertFalse(music.matchesService("$pkg.other", service, descriptor))
+        assertFalse(music.matchesService(pkg, "${service}2", descriptor))
+        assertFalse(music.matchesService(pkg, service, "${descriptor}2"))
+        assertFalse(music.matchesService(pkg, service, null))
+    }
+
     @Test fun mapsBothSignedAndUnsignedMcuSources() {
         assertEquals(Nwd.RADIO, RedPowerProtocol.source(4))
         for (id in listOf(-128, 128)) assertEquals(Nwd.MUSIC, RedPowerProtocol.source(id))

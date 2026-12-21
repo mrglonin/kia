@@ -32,8 +32,7 @@ internal class RedPowerLink(
         }
         if (now < retryAt) return null
         try {
-            // These transaction numbers are version-specific. Never probe unrelated methods.
-            if (app.packageManager.getPackageInfo(endpoint.pkg, 0).longVersionCode != endpoint.version) {
+            if (!endpoint.acceptsVersion(app.packageManager.getPackageInfo(endpoint.pkg, 0).longVersionCode)) {
                 fail(NwdService.INCOMPATIBLE)
                 return null
             }
@@ -74,7 +73,7 @@ internal class RedPowerLink(
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             if (connection !== this) return
             try {
-                if (binder.interfaceDescriptor != endpoint.descriptor) {
+                if (!endpoint.matchesService(name.packageName, name.className, binder.interfaceDescriptor)) {
                     fail(NwdService.INCOMPATIBLE)
                 } else {
                     service = binder

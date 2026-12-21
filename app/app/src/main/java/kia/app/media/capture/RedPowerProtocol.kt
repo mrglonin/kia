@@ -18,10 +18,17 @@ internal object RedPowerProtocol {
     const val SOURCE = "mcu_current_true_source"
     const val FALLBACK_SOURCE = "mcu_current_source"
 
-    enum class Endpoint(val pkg: String, val service: String, val descriptor: String, val version: Long) {
+    enum class Endpoint(val pkg: String, val service: String, val descriptor: String, private val pinnedVersion: Long?) {
         TUNER(KERNEL, "$KERNEL.service.KernelService", "com.nwd.kernel.aidl.IKernelFeature", 111),
         BT("com.bt.bc03", "com.bt.bc03.BTService", "com.bt.BTFeature", 139),
-        MUSIC(PLAYER, "$PLAYER.MediaPlaybackService", "com.nwd.music.aidl.MusicFeature", 1210),
+        // Crystal RP 1210 and 1219 share MusicFeature. Validate the service and its
+        // read replies before subscribing, independently of app updates.
+        MUSIC(PLAYER, "$PLAYER.MediaPlaybackService", "com.nwd.music.aidl.MusicFeature", null);
+
+        fun acceptsVersion(installed: Long): Boolean = pinnedVersion == null || installed == pinnedVersion
+
+        fun matchesService(packageName: String, className: String, interfaceName: String?): Boolean =
+            packageName == pkg && className == service && interfaceName == descriptor
     }
 
     fun source(value: Int?): Nwd = when (value) {
@@ -97,8 +104,22 @@ internal object RedPowerProtocol {
     data class Track(val title: String, val artist: String, val playing: Boolean, val fileLabel: Boolean = false)
 
     fun track(service: IBinder, metadata: Track?): Track? {
-        val playing = service.query(Endpoint.MUSIC, 3) { it.readInt() != 0 }
-        val title = service.query(Endpoint.MUSIC, 4) { text(it.readString()) }
+        val playing = service.query(Endpoint.MUSIC, 3) {
+            check(it.dataAvail() == Int.SIZE_BYTES)
+            val value = it.readInt()
+            check(value == 0 || value == 1)
+            value == 1
+        }
+        val title = service.query(Endpoint.MUSIC, 4) {
+            // A nullable AIDL string has a UTF-16 length prefix (-1 for null).
+            check(it.dataAvail() >= Int.SIZE_BYTES)
+            val start = it.dataPosition()
+            val length = it.readInt()
+            it.setDataPosition(start)
+            val value = it.readString()
+            check(length == (value?.length ?: -1) && it.dataAvail() == 0)
+            text(value)
+        }
         if (title.isEmpty()) return metadata?.takeIf { it.fileLabel && it.playing == playing }
         // Never join a late artist callback to a new title.
         return Track(title, metadata?.takeIf { it.title == title }?.artist.orEmpty(), playing)

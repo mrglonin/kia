@@ -74,7 +74,7 @@ internal class RedPowerLiveDemo(private val app: Context) {
         }
         MediaFeature.get(app).onProfileChanged()
         RadioDirectory.onYnkPosition(app, 47.1167, 51.8833, 10f)
-        heading.text = "Kia 430   •   Тест USB"
+        heading.text = "Kia ${app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode}   •   Тест USB"
         wm.addView(card, WindowManager.LayoutParams(
             dp(370), dp(180), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,

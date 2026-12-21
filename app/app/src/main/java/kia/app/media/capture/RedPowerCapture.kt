@@ -160,8 +160,8 @@ internal class RedPowerCapture(private val app: Context) {
             if (service != null) {
                 if (source == Nwd.RADIO) radio = RedPowerProtocol.frequency(service)
                 if (source == Nwd.MUSIC) {
-                    subscribe(service)
                     music = RedPowerProtocol.track(service, metadata)
+                    subscribe(service)
                 }
             }
         } catch (_: Exception) {
