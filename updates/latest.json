@@ -1,11 +1,11 @@
 {
   "app": {
-    "version_name": "23.76-sunroof",
-    "version_code": 430,
-    "asset_name": "Kia_CANBUS_430.apk",
-    "release_notes": "Kia 430 добавляет профиль RedPower 850. Штатное радио, названия FM без сети для 150 городов, автоматический выбор плеера, музыка и звонки по Bluetooth. На RedPower выберите «Настройки → Медиа → RedPower 850». Для плееров Android разрешите Kia доступ к уведомлениям. Обновлять YNK не требуется.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.76-430/Kia_CANBUS_430.apk",
-    "sha256": "02e768e5e0bea8802e1c2f0b2fd1944d33dea99b09ffd7af06d67c62287343be",
+    "version_name": "23.77-sunroof",
+    "version_code": 431,
+    "asset_name": "Kia_CANBUS_431.apk",
+    "release_notes": "RedPower 850. Исправлена передача исполнителя и названия трека после обновления штатного плеера Crystal RP до 1.0.0.09. Достаточно обновить Kia. Выбранный профиль сохраняется, откатывать плеер и обновлять YNK не нужно.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.77-431/Kia_CANBUS_431.apk",
+    "sha256": "80c6f3ba8d82f9bbb1c856db46e227932007d68132e2efa24155edd477a72a06",
     "size": 9715157
   },
   "navigator": {
