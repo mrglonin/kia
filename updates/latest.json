@@ -1,11 +1,11 @@
 {
   "app": {
-    "version_name": "23.77-sunroof",
-    "version_code": 431,
-    "asset_name": "Kia_CANBUS_431.apk",
-    "release_notes": "RedPower 850. Исправлена передача исполнителя и названия трека после обновления штатного плеера Crystal RP до 1.0.0.09. Достаточно обновить Kia. Выбранный профиль сохраняется, откатывать плеер и обновлять YNK не нужно.",
-    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.77-431/Kia_CANBUS_431.apk",
-    "sha256": "80c6f3ba8d82f9bbb1c856db46e227932007d68132e2efa24155edd477a72a06",
+    "version_name": "23.78-sunroof",
+    "version_code": 432,
+    "asset_name": "Kia_CANBUS_432.apk",
+    "release_notes": "После отмены маршрута, выбора варианта или перестроения Kia снова отправляет компас, даже на остановке. Если у магнитолы нет свежего курса, Kia может взять направление движения от YNK. Для исправления достаточно обновить Kia.",
+    "download_url": "https://github.com/mrglonin/kia/releases/download/v23.78-432/Kia_CANBUS_432.apk",
+    "sha256": "0b747a17dfaee9943cfce7289dba6c0130fd872f07ded38b2a8dfe8c8a23fa0d",
     "size": 9715157
   },
   "navigator": {
