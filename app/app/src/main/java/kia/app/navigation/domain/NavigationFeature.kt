@@ -222,6 +222,8 @@ class NavigationFeature private constructor(context: Context) {
     private var lastYandexHeading: Float = Float.NaN
     private var lastYandexHeadingAt: Long = 0
     private var lastYandexHeadingLogAt: Long = 0
+    private var ynkCourseAtElapsed = 0L
+    private var ynkCourse = Float.NaN
     private var lastDeviceHeading: Float = Float.NaN
     private var lastDeviceHeadingAccuracy: Float = Float.NaN
     private var lastDeviceHeadingAt: Long = 0
@@ -481,6 +483,22 @@ class NavigationFeature private constructor(context: Context) {
     @kotlin.jvm.Synchronized
     fun active(): Boolean {
         return state.active
+    }
+
+    private var compassResumeListener: Runnable? = null
+
+    @Synchronized
+    fun setCompassResumeListener(listener: Runnable?) {
+        compassResumeListener = listener
+    }
+
+    /** Only a measured course, never the direction to the destination or the rotation of the map. */
+    @Synchronized
+    fun compassFallbackHeading(afterElapsed: Long): Float {
+        if (ynkCourseAtElapsed <= afterElapsed ||
+            SystemClock.elapsedRealtime() - ynkCourseAtElapsed !in 0L..YANDEX_HEADING_FRESH_MS ||
+            !AppSettings.ynkProfile(app)) return Float.NaN
+        return ynkCourse
     }
 
     /**
@@ -1057,9 +1075,13 @@ class NavigationFeature private constructor(context: Context) {
                 kia.app.media.domain.RadioDirectory.onYnkPosition(app, update.lat, update.lon, update.accuracy)
             }
             // На месте курс GPS случаен: тогда стрелку ведёт датчик устройства.
-            if (update.speedKmh >= YNK_HEADING_MIN_KMH && !update.heading.isNaN()) {
+            if (update.speedKmh >= YNK_HEADING_MIN_KMH && update.heading.isFinite()) {
                 lastYandexHeading = normalizeDegrees(update.heading)
                 lastYandexHeadingAt = now
+                if (validCoordinate(update.lat, update.lon) && update.heading in 0f..360f) {
+                    ynkCourse = lastYandexHeading
+                    ynkCourseAtElapsed = tick
+                }
             }
             onGpsUpdated(now)
             if (session === sender.directSession && state.active && !state.finishReached) {
@@ -1604,8 +1626,10 @@ class NavigationFeature private constructor(context: Context) {
             DirectReconnectRoute.Action.WAIT -> return false
             DirectReconnectRoute.Action.SEND_STOP -> {
                 sender.directSession = requireNotNull(current)
-                if (sender.sendActive(false) == AdapterTxOutcome.WRITTEN) directReconnect.cancel()
-                else sender.directSession = previous
+                if (sender.sendActive(false) == AdapterTxOutcome.WRITTEN) {
+                    directReconnect.cancel()
+                    compassResumeListener?.run()
+                } else sender.directSession = previous
                 return false
             }
             DirectReconnectRoute.Action.REBIND -> {
@@ -2658,6 +2682,7 @@ class NavigationFeature private constructor(context: Context) {
         // The preview writer sends ON immediately before 45/09.
         val startingPreview = active && !wasActive && ynkPreviewActive()
         if (!startingPreview) sender.sendActive(active)
+        if (!active && wasActive) compassResumeListener?.run()
         if (!active && reassertRoadSpeedLimit) {
             AppLog.navigation(
                 app,
@@ -3427,6 +3452,7 @@ class NavigationFeature private constructor(context: Context) {
         publishNavigationState()
         if (endedDirect != null) AdapterGateway.get(app).clearDirectNavigation(endedDirect)
         else sender.sendActive(false)
+        compassResumeListener?.run()
         if (preserveRoadContext) {
             AppLog.navigation(
                 app,

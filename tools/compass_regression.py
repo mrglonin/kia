@@ -54,7 +54,7 @@ package android.hardware; public class SensorEvent { public Sensor sensor; publi
 package android.hardware; public interface SensorEventListener { void onSensorChanged(SensorEvent e); void onAccuracyChanged(Sensor s,int a); }''',
     'android/hardware/SensorManager.java': r'''
 package android.hardware; public class SensorManager {
- public static final int SENSOR_STATUS_UNRELIABLE=0, SENSOR_STATUS_ACCURACY_LOW=1, SENSOR_STATUS_ACCURACY_MEDIUM=2, SENSOR_STATUS_ACCURACY_HIGH=3, SENSOR_DELAY_GAME=1, AXIS_Y=2, AXIS_X=1, AXIS_MINUS_X=129, AXIS_MINUS_Y=130;
+ public static final int SENSOR_STATUS_UNRELIABLE=0, SENSOR_STATUS_ACCURACY_LOW=1, SENSOR_STATUS_ACCURACY_MEDIUM=2, SENSOR_STATUS_ACCURACY_HIGH=3, SENSOR_DELAY_UI=2, AXIS_Y=2, AXIS_X=1, AXIS_MINUS_X=129, AXIS_MINUS_Y=130;
  public boolean available, failRotation; public final java.util.List<Integer> attempts=new java.util.ArrayList<>();
  public Sensor getDefaultSensor(int type){return available?new Sensor(type):null;} public boolean registerListener(SensorEventListener l,Sensor s,int delay,android.os.Handler h){attempts.add(s.type);return !(failRotation&&s.type==11);} public void unregisterListener(SensorEventListener l){}
  public static void getRotationMatrixFromVector(float[] out,float[] values){java.util.Arrays.fill(out,0);out[0]=out[4]=out[8]=1;}
@@ -77,7 +77,34 @@ package android.location; public class LocationManager {
     'android/os/Bundle.java': r'''
 package android.os; public class Bundle {}''',
     'android/os/Handler.java': r'''
-package android.os; public class Handler { public Handler(Looper l){} public void removeCallbacks(Runnable r){} public boolean post(Runnable r){return true;} public boolean postDelayed(Runnable r,long ms){return true;} }''',
+package android.os;
+import java.util.Comparator;
+import java.util.PriorityQueue;
+
+/** One virtual main queue. Execute callbacks on their actual deadlines, FIFO on ties. */
+public class Handler {
+    private record Message(Handler owner, Runnable task, long due, long sequence) {}
+    private static final PriorityQueue<Message> queue = new PriorityQueue<>(
+        Comparator.comparingLong(Message::due).thenComparingLong(Message::sequence));
+    private static long sequence;
+    public Handler(Looper l) {}
+    public boolean hasCallbacks(Runnable task) { return queue.stream().anyMatch(m -> m.owner == this && m.task == task); }
+    public void removeCallbacks(Runnable task) { queue.removeIf(m -> m.owner == this && m.task == task); }
+    public boolean post(Runnable task) { return postDelayed(task, 0); }
+    public boolean postDelayed(Runnable task, long delay) {
+        return queue.add(new Message(this, task, SystemClock.now + delay, sequence++));
+    }
+    public static void reset() { queue.clear(); sequence = 0; }
+    public static void advance(long delay) {
+        long end = SystemClock.now + delay;
+        while (!queue.isEmpty() && queue.peek().due <= end) {
+            Message next = queue.remove();
+            SystemClock.now = Math.max(SystemClock.now, next.due);
+            next.task.run();
+        }
+        SystemClock.now = end;
+    }
+}''',
     'android/os/Looper.java': r'''
 package android.os; public class Looper { public static Looper getMainLooper(){return new Looper();} }''',
     'android/os/PowerManager.java': r'''
@@ -97,20 +124,16 @@ package kia.app.core.model; public class NavigationState { public String cluster
     'kia/app/core/settings/AppSettings.java': r'''
 package kia.app.core.settings;
 public class AppSettings {
-    public static boolean kiaNaviFormat;
     public static boolean navigationEnabled(android.content.Context c) { return true; }
     public static boolean compassForceEnabled(android.content.Context c) { return false; }
-    public static boolean compassKiaNaviFormat(android.content.Context c) { return kiaNaviFormat; }
 }''',
     'kia/app/navigation/cluster/NavigationClusterSender.java': r'''
 package kia.app.navigation.cluster;
 public class NavigationClusterSender {
     public static final java.util.List<Integer> sent = new java.util.ArrayList<>();
-    public static final java.util.List<Boolean> formats = new java.util.ArrayList<>();
     public NavigationClusterSender(android.content.Context c) {}
-    public kia.app.protocol.adapter.AdapterTxOutcome sendCompassStep(int step, boolean kiaNaviFormat) {
+    public kia.app.protocol.adapter.AdapterTxOutcome sendCompassStep(int step) {
         sent.add(step);
-        formats.add(kiaNaviFormat);
         return kia.app.protocol.adapter.AdapterTxOutcome.WRITTEN;
     }
 }''',
@@ -123,7 +146,8 @@ import android.location.LocationManager;
 import android.hardware.SensorManager;
 import android.os.SystemClock;
 import kia.app.core.StateStore;
-import kia.app.core.settings.AppSettings;
+import android.os.Handler;
+import kia.app.protocol.adapter.AdapterGateway;
 import kia.app.navigation.cluster.NavigationClusterSender;
 import kia.app.navigation.domain.NavigationFeature;
 import java.lang.reflect.*;
@@ -131,6 +155,7 @@ import java.lang.reflect.*;
 /** Actual production Monitor is invoked; boundary fixtures supply deterministic time/data. */
 public final class CompassFixRegression {
     static int passed, failed;
+    static final int EAST = 12, WEST = 36; // 48 units per revolution
     static final String[] PROVIDERS = {"gps", "fused", "network", "passive"};
     interface Checked { void run() throws Exception; }
     static Object get(Object o, String n) throws Exception {
@@ -162,9 +187,9 @@ public final class CompassFixRegression {
         Fixture() {
             SystemClock.now=100000;
             StateStore.state.clusterTx="";
-            AppSettings.kiaNaviFormat=false;
+            Handler.reset();
+            AdapterGateway.INSTANCE.ready=true;
             NavigationClusterSender.sent.clear();
-            NavigationClusterSender.formats.clear();
             NavigationFeature.instance=new NavigationFeature();
             c.services.put(Context.LOCATION_SERVICE,lm);
             c.services.put(Context.SENSOR_SERVICE,sm);
@@ -175,7 +200,25 @@ public final class CompassFixRegression {
         int target() throws Exception { return (int)get(m,"targetStep"); }
         long gpsAt() throws Exception { return (long)get(m,"lastGpsBearingAt"); }
         Location latest() throws Exception { return (Location)get(m,"lastLocation"); }
-        void tick() throws Exception { ((Runnable)get(m,"watchdog")).run(); }
+        void beginShortRoute() {
+            start();
+            Handler.advance(3001);
+            accept(fix("gps", 0, 1003001, 90, true));
+            expectSteps(EAST);
+            NavigationFeature.instance.routeActive = true;
+            Handler.advance(100);
+        }
+        void cancelRoute() {
+            NavigationFeature feature = NavigationFeature.instance;
+            check(feature.routeActive, "fixture must cancel an active route");
+            feature.routeActive = false;
+            check(feature.resume != null, "monitor did not register a route release callback");
+            feature.resume.run();
+        }
+        void expectSteps(Integer... steps) {
+            check(NavigationClusterSender.sent.equals(java.util.List.of(steps)),
+                "expected " + java.util.List.of(steps) + ", got " + NavigationClusterSender.sent);
+        }
     }
     public static void main(String[] args) throws Exception {
         test("callback before start is ignored", () -> {
@@ -184,10 +227,10 @@ public final class CompassFixRegression {
         });
         test("normal cached start preserves grace then sends current course", () -> {
             Fixture f=new Fixture();f.lm.fixes.put("gps",fix("gps",100,1000000,90,true));f.start();
-            check(f.target()==9,"cached90 not accepted");
+            check(f.target()==EAST,"cached90 not accepted");
             check(NavigationClusterSender.sent.isEmpty(),"sent before startup grace");
-            SystemClock.now+=3001;f.tick();
-            check(NavigationClusterSender.sent.size()==1 && NavigationClusterSender.sent.get(0)==9,"course not sent after grace");
+            Handler.advance(3001);
+            check(NavigationClusterSender.sent.size()==1 && NavigationClusterSender.sent.get(0)==EAST,"course not sent after grace");
         });
         test("moving north at inclusive speed threshold remains valid", () -> {
             Fixture f=new Fixture();f.start();Location north=fix("gps",0,1000000,0,true);north.speed=1.4f;f.accept(north);
@@ -204,20 +247,20 @@ public final class CompassFixRegression {
         test("10-second-old live fix cannot replace current heading or location", () -> {
             Fixture f=new Fixture();f.start();Location current=fix("gps",100,1000000,90,true);f.accept(current);long original=f.gpsAt();
             SystemClock.now+=100;f.accept(fix("passive",10000,990000,270,true));
-            check(f.target()==9,"stale fix turned target");check(f.gpsAt()==original,"stale fix refreshed GPS priority");
+            check(f.target()==EAST,"stale fix turned target");check(f.gpsAt()==original,"stale fix refreshed GPS priority");
             check(f.latest().elapsed==current.elapsed && NavigationFeature.instance.lastGps==current,"stale fix replaced latest location");
             check(NavigationFeature.instance.gpsUpdates==1,"stale fix forwarded to navigation");
         });
         test("fresh but out-of-order bearing cannot regress accepted course", () -> {
             Fixture f=new Fixture();f.start();Location current=fix("gps",100,1000000,90,true);f.accept(current);
             f.accept(fix("fused",2000,999000,180,true));
-            check(f.target()==9 && f.latest().elapsed==current.elapsed,"older fresh fix regressed state");
+            check(f.target()==EAST && f.latest().elapsed==current.elapsed,"older fresh fix regressed state");
         });
         test("identical timestamp with changed bearing is rejected", () -> {
             Fixture f=new Fixture();f.start();Location current=fix("gps",100,1000000,90,true);f.accept(current);long original=f.gpsAt();
             Location duplicate=new Location(current);duplicate.provider="passive";duplicate.bearing=270;
             SystemClock.now+=100;f.accept(duplicate);
-            check(f.target()==9 && f.gpsAt()==original && NavigationFeature.instance.gpsUpdates==1,"duplicate changed state or priority");
+            check(f.target()==EAST && f.gpsAt()==original && NavigationFeature.instance.gpsUpdates==1,"duplicate changed state or priority");
         });
         test("same fix replayed after three seconds cannot refresh GPS priority", () -> {
             Fixture f=new Fixture();f.start();Location l=fix("gps",100,1000000,90,true);f.accept(l);long original=f.gpsAt();
@@ -226,10 +269,10 @@ public final class CompassFixRegression {
         });
         test("priority time is actual fix time, not callback receipt time", () -> {
             Fixture f=new Fixture();f.start();Location l=fix("gps",2000,1000000,90,true);f.accept(l);
-            check(f.target()==9 && f.gpsAt()==l.elapsed/1_000_000L,"priority anchor is not fix time");
+            check(f.target()==EAST && f.gpsAt()==l.elapsed/1_000_000L,"priority anchor is not fix time");
         });
         test("2500ms inclusive freshness boundary is accepted", () -> {
-            Fixture f=new Fixture();f.start();f.accept(fix("gps",2500,1000000,90,true));check(f.target()==9,"inclusive boundary rejected");
+            Fixture f=new Fixture();f.start();f.accept(fix("gps",2500,1000000,90,true));check(f.target()==EAST,"inclusive boundary rejected");
         });
         test("2500ms plus one nanosecond is rejected", () -> {
             Fixture f=new Fixture();f.start();Location l=fix("gps",2500,1000000,90,true);l.elapsed--;f.accept(l);
@@ -246,7 +289,7 @@ public final class CompassFixRegression {
         test("newer speed-only live location does not hide slightly older moving bearing", () -> {
             Fixture f=new Fixture();f.start();Location speed=fix("fused",50,1000050,0,false);speed.speed=8;f.accept(speed);
             Location bearing=fix("gps",100,1000000,90,true);f.accept(bearing);
-            check(f.target()==9,"moving course lost behind newer speed-only fix");
+            check(f.target()==EAST,"moving course lost behind newer speed-only fix");
             check(f.latest().elapsed==speed.elapsed && NavigationFeature.instance.lastGps==speed,"bearing fallback regressed latest location/speed");
             check(NavigationFeature.instance.lastSpeedLocation.getSpeed()==8,"older bearing sample overwrote newer navigation speed");
             check(f.gpsAt()==bearing.elapsed/1_000_000L,"bearing priority not based on selected fix");
@@ -254,7 +297,7 @@ public final class CompassFixRegression {
         test("newer location without motion data does not hide usable moving bearing", () -> {
             Fixture f=new Fixture();f.start();Location location=fix("network",50,1000050,0,false);location.hasSpeed=false;f.accept(location);
             f.accept(fix("gps",100,1000000,90,true));
-            check(f.target()==9 && f.latest().elapsed==location.elapsed,"location-only sample hid course or latest location regressed");
+            check(f.target()==EAST && f.latest().elapsed==location.elapsed,"location-only sample hid course or latest location regressed");
         });
         test("newer stationary live speed blocks an older moving course", () -> {
             Fixture f=new Fixture();f.start();Location stationary=fix("fused",50,1000050,0,false);stationary.speed=0;f.accept(stationary);
@@ -265,47 +308,47 @@ public final class CompassFixRegression {
         test("a stop holds previous direction and newer movement can resume", () -> {
             Fixture f=new Fixture();f.start();f.accept(fix("gps",200,1000000,90,true));
             Location stationary=fix("fused",100,1000100,0,false);stationary.speed=0;f.accept(stationary);
-            f.accept(fix("passive",150,1000050,180,true));check(f.target()==9,"older course replaced heading after a stop");
-            f.accept(fix("gps",0,1000200,270,true));check(f.target()==27,"newer movement failed to resume");
+            f.accept(fix("passive",150,1000050,180,true));check(f.target()==EAST,"older course replaced heading after a stop");
+            f.accept(fix("gps",0,1000200,270,true));check(f.target()==WEST,"newer movement failed to resume");
         });
         test("cached newer speed-only provider preserves GPS bearing and latest speed", () -> {
             Fixture f=new Fixture();Location gps=fix("gps",100,1000000,90,true), speed=fix("fused",50,1000050,0,false);speed.speed=8;
             f.lm.fixes.put("gps",gps);f.lm.fixes.put("fused",speed);f.start();
-            check(f.target()==9,"GPS course hidden");check(f.latest().elapsed==speed.elapsed && NavigationFeature.instance.lastGps==speed,"latest speed/location lost");
+            check(f.target()==EAST,"GPS course hidden");check(f.latest().elapsed==speed.elapsed && NavigationFeature.instance.lastGps==speed,"latest speed/location lost");
             check(NavigationFeature.instance.lastSpeedLocation.getSpeed()==8 && NavigationFeature.instance.lastBearingLocation.getBearing()==90,"cache failed to separate latest speed and usable bearing");
         });
         test("stale cached provider with newer wall time cannot hide fresh GPS", () -> {
             Fixture f=new Fixture();Location gps=fix("gps",100,1000000,90,true);
             f.lm.fixes.put("gps",gps);f.lm.fixes.put("fused",fix("fused",10000,1001000,180,true));f.start();
-            check(f.target()==9 && f.latest().elapsed==gps.elapsed,"stale winner prevented fallback");
+            check(f.target()==EAST && f.latest().elapsed==gps.elapsed,"stale winner prevented fallback");
         });
         test("cached provider missing monotonic time cannot hide fresh GPS", () -> {
             Fixture f=new Fixture();Location gps=fix("gps",100,1000000,90,true), invalid=fix("fused",0,1001000,180,true);invalid.elapsed=0;
             f.lm.fixes.put("gps",gps);f.lm.fixes.put("fused",invalid);f.start();
-            check(f.target()==9 && f.latest().elapsed==gps.elapsed,"invalid winner prevented fallback");
+            check(f.target()==EAST && f.latest().elapsed==gps.elapsed,"invalid winner prevented fallback");
         });
         test("future cached provider cannot hide fresh GPS", () -> {
             Fixture f=new Fixture();Location gps=fix("gps",100,1000000,90,true);
             f.lm.fixes.put("gps",gps);f.lm.fixes.put("fused",fix("fused",-1,1001000,180,true));f.start();
-            check(f.target()==9 && f.latest().elapsed==gps.elapsed,"future winner prevented fallback");
+            check(f.target()==EAST && f.latest().elapsed==gps.elapsed,"future winner prevented fallback");
         });
         test("cache ranking follows monotonic recency despite backward wall clock", () -> {
             Fixture f=new Fixture();f.lm.fixes.put("gps",fix("gps",500,2000000,90,true));
             Location newer=fix("fused",100,1000000,270,true);f.lm.fixes.put("fused",newer);f.start();
-            check(f.target()==27 && f.latest().elapsed==newer.elapsed,"wall-clock inversion selected older course");
+            check(f.target()==WEST && f.latest().elapsed==newer.elapsed,"wall-clock inversion selected older course");
         });
         test("freshest usable bearing may come from any of four cached providers", () -> {
             for(int chosen=0;chosen<PROVIDERS.length;chosen++) {
                 Fixture f=new Fixture();
                 for(int i=0;i<PROVIDERS.length;i++)f.lm.fixes.put(PROVIDERS[i],fix(PROVIDERS[i],i==chosen?50:500+i,1000000+i*100, i==chosen?270:90,true));
-                f.start();check(f.target()==27 && f.latest().provider.equals(PROVIDERS[chosen]),"provider order won over timestamp: "+PROVIDERS[chosen]);
+                f.start();check(f.target()==WEST && f.latest().provider.equals(PROVIDERS[chosen]),"provider order won over timestamp: "+PROVIDERS[chosen]);
             }
         });
         test("speed-only versus bearing selection is invariant across all 12 provider pairs", () -> {
             for(int a=0;a<PROVIDERS.length;a++)for(int b=0;b<PROVIDERS.length;b++)if(a!=b) {
                 Fixture f=new Fixture();f.lm.fixes.put(PROVIDERS[a],fix(PROVIDERS[a],100,1000000,90,true));
                 f.lm.fixes.put(PROVIDERS[b],fix(PROVIDERS[b],50,1000050,0,false));f.start();
-                check(f.target()==9 && f.latest().provider.equals(PROVIDERS[b]),"provider pair lost heading or location: "+a+","+b);
+                check(f.target()==EAST && f.latest().provider.equals(PROVIDERS[b]),"provider pair lost heading or location: "+a+","+b);
             }
         });
         test("newest cached stationary speed blocks older moving course in every provider order", () -> {
@@ -318,13 +361,13 @@ public final class CompassFixRegression {
         test("reregister cannot replay identical cached sample or refresh bearing time", () -> {
             Fixture f=new Fixture();Location gps=fix("gps",100,1000000,90,true);f.lm.fixes.put("gps",gps);f.start();long original=f.gpsAt();int updates=NavigationFeature.instance.gpsUpdates;
             SystemClock.now+=100;f.m.onProviderEnabled("gps");
-            check(f.target()==9 && f.gpsAt()==original && NavigationFeature.instance.gpsUpdates==updates,"cache replay refreshed data");
+            check(f.target()==EAST && f.gpsAt()==original && NavigationFeature.instance.gpsUpdates==updates,"cache replay refreshed data");
         });
         test("stop ignores callbacks and restart accepts new fresh heading", () -> {
             Fixture f=new Fixture();f.start();f.accept(fix("gps",100,1000000,90,true));f.m.stop();int updates=NavigationFeature.instance.gpsUpdates;
-            f.accept(fix("gps",0,1000100,270,true));f.tick();
+            f.accept(fix("gps",0,1000100,270,true));Handler.advance(1000);
             check(f.target()==-1 && f.latest()==null && NavigationFeature.instance.gpsUpdates==updates,"stopped monitor accepted callback");
-            f.start();f.accept(fix("gps",0,1000200,270,true));check(f.target()==27,"restart failed to reset acceptance state");
+            f.start();f.accept(fix("gps",0,1000200,270,true));check(f.target()==WEST,"restart failed to reset acceptance state");
         });
         test("moving north after west is not treated as absent bearing", () -> {
             Fixture f=new Fixture();f.start();f.accept(fix("gps",100,1000000,270,true));f.accept(fix("gps",0,1000100,0,true));
@@ -333,7 +376,7 @@ public final class CompassFixRegression {
         test("same-timestamp position-only sample can gain bearing without rewinding navigation", () -> {
             Fixture f=new Fixture();f.start();Location position=fix("network",100,1000000,0,false);position.hasSpeed=false;f.accept(position);
             Location enriched=new Location(position);enriched.provider="gps";enriched.hasSpeed=true;enriched.speed=10;enriched.hasBearing=true;enriched.bearing=90;f.accept(enriched);
-            check(f.target()==9,"same-time usable course rejected after position-only sample");
+            check(f.target()==EAST,"same-time usable course rejected after position-only sample");
             check(NavigationFeature.instance.lastGps.elapsed==position.elapsed,"same-time enrichment rewound navigation timestamp");
             check(f.gpsAt()==enriched.elapsed/1_000_000L,"same-time course used wrong priority anchor");
         });
@@ -344,7 +387,7 @@ public final class CompassFixRegression {
                 Location position=fix("fused",0,1000000+cycle*500,0,false);position.hasSpeed=false;f.accept(position);
                 Location richer=new Location(position);richer.provider="gps";richer.hasSpeed=true;richer.speed=10;richer.hasBearing=true;richer.bearing=90;f.accept(richer);
                 check(NavigationFeature.instance.lastSpeedLocation!=null && NavigationFeature.instance.lastSpeedLocation.getSpeed()==10,"cycle "+cycle+" lost speed behind same-time position-only callback");
-                check(NavigationFeature.instance.lastGps.elapsed==position.elapsed && f.target()==9,"enrichment changed timestamp or lost course");
+                check(NavigationFeature.instance.lastGps.elapsed==position.elapsed && f.target()==EAST,"enrichment changed timestamp or lost course");
                 int updates=NavigationFeature.instance.gpsUpdates, motionUpdates=NavigationFeature.instance.motionUpdates;long priority=f.gpsAt();SystemClock.now+=100;f.accept(new Location(richer));
                 check(NavigationFeature.instance.gpsUpdates==updates && NavigationFeature.instance.motionUpdates==motionUpdates && f.gpsAt()==priority,"identical enriched replay refreshed navigation or GPS priority");
             }
@@ -355,7 +398,7 @@ public final class CompassFixRegression {
                 SystemClock.now=100000+cycle*500;
                 Location position=fix("fused",0,1000050+cycle*500,0,false);position.hasSpeed=false;position.latitude=11+cycle;f.accept(position);
                 Location moving=fix("gps",50,1000000+cycle*500,90,true);moving.latitude=-10;f.accept(moving);
-                check(f.target()==9,"offset course missing");
+                check(f.target()==EAST,"offset course missing");
                 check(f.latest().elapsed==position.elapsed && f.latest().latitude==position.latitude && NavigationFeature.instance.lastGps.elapsed==position.elapsed,"motion sample rewound latest position");
                 Location speed=NavigationFeature.instance.lastSpeedLocation, bearing=NavigationFeature.instance.lastBearingLocation;
                 check(speed!=null && speed.elapsed==moving.elapsed && speed.getSpeed()==10 && bearing!=null && bearing.elapsed==moving.elapsed && bearing.getBearing()==90,"cycle "+cycle+" lost offset speed/bearing behind newer position-only sample");
@@ -379,7 +422,7 @@ public final class CompassFixRegression {
             Location position=fix("network",900,1000100,0,false);position.hasSpeed=false;f.accept(position);
             f.accept(fix("gps",1100,999900,90,true));check(f.target()==-1,"position-only sample erased known stop");
             check(NavigationFeature.instance.lastGps==position,"delayed course regressed navigation location");
-            f.accept(fix("gps",800,1000200,270,true));check(f.target()==27,"newer movement did not clear stop for eligible course");
+            f.accept(fix("gps",800,1000200,270,true));check(f.target()==WEST,"newer movement did not clear stop for eligible course");
             for(int a=0;a<PROVIDERS.length;a++)for(int b=0;b<PROVIDERS.length;b++)for(int c=0;c<PROVIDERS.length;c++)if(a!=b&&a!=c&&b!=c) {
                 Fixture cached=new Fixture();Location stop=fix(PROVIDERS[a],1000,1000000,0,false);stop.speed=0;
                 Location pos=fix(PROVIDERS[b],900,1000100,0,false);pos.hasSpeed=false;
@@ -389,64 +432,188 @@ public final class CompassFixRegression {
                 check(NavigationFeature.instance.lastSpeedLocation!=null && NavigationFeature.instance.lastSpeedLocation.getSpeed()==0,"cache lost stopped navigation speed behind position-only winner");
             }
         });
-        test("compass sends a new format immediately using the actual last heading", () -> {
+        test("actual heading is rounded to 22.5 degree sectors", () -> {
             Fixture f = new Fixture();
             f.start();
-            SystemClock.now += 3001;
+            Handler.advance(3001);
             f.accept(fix("gps", 0, 1003001, 12, true));
-            check(NavigationClusterSender.sent.equals(java.util.List.of(0)), "legacy rounding changed");
-            AppSettings.kiaNaviFormat = true;
-            f.tick();
-            check(NavigationClusterSender.sent.equals(java.util.List.of(0, 3)), "converted an already-rounded legacy step");
-            check(NavigationClusterSender.formats.equals(java.util.List.of(false, true)), "wrong TX format");
-            AppSettings.kiaNaviFormat = false;
-            f.tick();
-            check(NavigationClusterSender.sent.equals(java.util.List.of(0, 3, 0)), "legacy fallback did not send");
-            check(NavigationClusterSender.formats.equals(java.util.List.of(false, true, false)), "wrong fallback format");
+            f.expectSteps(3);
         });
-        test("selected compass format does not replay a persisted direction from the other scale", () -> {
+        test("a persisted legacy step cannot overwrite a fresh course", () -> {
             Fixture f = new Fixture();
             StateStore.state.clusterTx = "compass step=27 bytes=old outcome=WRITTEN";
-            AppSettings.kiaNaviFormat = true;
             f.start();
-            SystemClock.now += 3001;
-            f.tick();
-            check(NavigationClusterSender.sent.isEmpty(), "startup replayed a frame from the other format");
+            Handler.advance(3001);
+            f.expectSteps();
             f.accept(fix("gps", 0, 1003001, 270, true));
-            check(NavigationClusterSender.sent.equals(java.util.List.of(36)), "new west step did not use 48-unit scale");
-            check(NavigationClusterSender.formats.equals(java.util.List.of(true)), "first compass frame used wrong format");
+            f.expectSteps(WEST);
         });
-        test("switch while navigating defers compass TX until the route releases the cluster", () -> {
+        test("a delivered 48-unit heading survives a stationary route cancellation", () -> {
             Fixture f = new Fixture();
-            f.start();
-            SystemClock.now += 3001;
-            f.accept(fix("gps", 0, 1003001, 0, true));
+            StateStore.state.clusterTx = "compass step=36 format=kia-navi bytes=x outcome=WRITTEN";
             NavigationFeature.instance.routeActive = true;
-            AppSettings.kiaNaviFormat = true;
-            f.tick();
-            check(NavigationClusterSender.formats.equals(java.util.List.of(false)), "compass replaced active guidance");
-            NavigationFeature.instance.routeActive = false;
-            f.tick();
-            check(NavigationClusterSender.sent.equals(java.util.List.of(0, 0)), "compass did not reassert the same step");
-            check(NavigationClusterSender.formats.equals(java.util.List.of(false, true)), "deferred frame used old format");
+            f.start();
+            Handler.advance(3001);
+            f.expectSteps();
+            f.cancelRoute();
+            Handler.advance(200);
+            f.expectSteps(WEST);
         });
-        test("existing circular blend and shortest-path transitions in both formats remain valid", () -> {
+        test("a short trip between watchdog ticks reasserts the same heading within the retry window", () -> {
+            Fixture f = new Fixture();
+            f.beginShortRoute();
+            f.cancelRoute();
+            Handler.advance(199);
+            f.expectSteps(EAST);
+            Handler.advance(1);
+            f.expectSteps(EAST, EAST);
+            Handler.advance(1000);
+            f.expectSteps(EAST, EAST);
+        });
+        test("a GPS update and a watchdog tick during release both wait for the delayed return", () -> {
+            Fixture f = new Fixture();
+            f.beginShortRoute();
+            Handler.advance(850); // Route release 49 ms before the next watchdog callback.
+            f.cancelRoute();
+            f.accept(fix("gps", 0, 1003951, 270, true));
+            Handler.advance(199);
+            f.expectSteps(EAST);
+            Handler.advance(1);
+            f.expectSteps(EAST, WEST);
+        });
+        test("the first compass frame after guidance uses the latest course without stale animation", () -> {
+            Fixture f = new Fixture();
+            f.beginShortRoute();
+            f.accept(fix("gps", 0, 1003101, 270, true));
+            Handler.advance(1100);
+            f.expectSteps(EAST);
+            f.cancelRoute();
+            Handler.advance(200);
+            f.expectSteps(EAST, WEST);
+            Handler.advance(1000);
+            f.expectSteps(EAST, WEST);
+        });
+        test("a navigator heading can restore the compass without Android GPS", () -> {
+            Fixture f = new Fixture();
+            NavigationFeature.instance.routeActive = true;
+            f.start();
+            Handler.advance(3001);
+            NavigationFeature.instance.fallback = 135f;
+            f.cancelRoute();
+            Handler.advance(200);
+            f.expectSteps(18);
+        });
+        test("a navigator course measured during guidance survives a stop without a new sample", () -> {
+            Fixture f = new Fixture();
+            NavigationFeature.instance.routeActive = true;
+            NavigationFeature.instance.fallback = 225f;
+            f.start();
+            Handler.advance(3001);
+            NavigationFeature.instance.fallback = Float.NaN;
+            Handler.advance(5000);
+            f.expectSteps();
+            f.cancelRoute();
+            Handler.advance(200);
+            f.expectSteps(30);
+        });
+        test("newer navigator course is used when local GPS goes silent during a route", () -> {
+            Fixture f = new Fixture();
+            f.beginShortRoute();
+            NavigationFeature.instance.fallback = 180f;
+            Handler.advance(3000);
+            f.cancelRoute();
+            Handler.advance(200);
+            f.expectSteps(EAST, 24);
+        });
+        test("a fresh local GPS course has priority over the navigator", () -> {
+            Fixture f = new Fixture();
+            f.beginShortRoute();
+            NavigationFeature.instance.fallback = 180f;
+            f.cancelRoute();
+            Handler.advance(200);
+            f.expectSteps(EAST, EAST);
+        });
+        test("missing Android GPS and unknown fallback never invent north", () -> {
+            Fixture f = new Fixture();
+            NavigationFeature.instance.routeActive = true;
+            f.start();
+            Handler.advance(3001);
+            f.cancelRoute();
+            Handler.advance(1200);
+            f.expectSteps();
+        });
+        test("a release during startup preserves the navigation grace period", () -> {
+            Fixture f = new Fixture();
+            NavigationFeature.instance.routeActive = true;
+            f.start();
+            f.accept(fix("gps", 0, 1000000, 90, true));
+            f.cancelRoute();
+            Handler.advance(2999);
+            f.expectSteps();
+            Handler.advance(1);
+            f.expectSteps(EAST);
+        });
+        test("a new route supersedes the delayed compass return", () -> {
+            Fixture f = new Fixture();
+            f.beginShortRoute();
+            f.cancelRoute();
+            Handler.advance(100);
+            NavigationFeature.instance.routeActive = true;
+            Handler.advance(1100);
+            f.expectSteps(EAST);
+        });
+        test("finish hold suppresses a pending return until the cluster is free", () -> {
+            Fixture f = new Fixture();
+            f.beginShortRoute();
+            f.cancelRoute();
+            NavigationFeature.instance.finishHold = true;
+            Handler.advance(1200);
+            f.expectSteps(EAST);
+            NavigationFeature.instance.finishHold = false;
+            Handler.advance(1000);
+            f.expectSteps(EAST, EAST);
+        });
+        test("stopping the monitor unregisters the pending return", () -> {
+            Fixture f = new Fixture();
+            f.beginShortRoute();
+            f.cancelRoute();
+            f.m.stop();
+            check(NavigationFeature.instance.resume == null, "route listener leaked after stop");
+            Handler.advance(1200);
+            f.expectSteps(EAST);
+        });
+        test("offline release defers the same course until the next connected watchdog tick", () -> {
+            Fixture f = new Fixture();
+            f.beginShortRoute();
+            AdapterGateway.INSTANCE.ready = false;
+            f.cancelRoute();
+            Handler.advance(1200);
+            f.expectSteps(EAST);
+            AdapterGateway.INSTANCE.ready = true;
+            Handler.advance(1000);
+            f.expectSteps(EAST, EAST);
+            Handler.advance(1000);
+            f.expectSteps(EAST, EAST);
+        });
+        test("circular blend and all 16-sector transitions follow the shortest path", () -> {
             Fixture f=new Fixture();
             for(int deg=-1080;deg<=1080;deg++) {
                 float out=(float)call(f.m,"normalize",new Class<?>[]{float.class},(float)deg);
                 check(out>=0 && out<360 && Math.abs((((deg%360)+360)%360)-out)<0.0001,"normalize "+deg);
             }
             check((float)call(f.m,"blendDegrees",new Class<?>[]{float.class,float.class,float.class},350f,10f,0.5f)==0,"circular blend");
-            for (boolean kiaNaviFormat : new boolean[]{false, true}) {
-                int fullCircle = kiaNaviFormat ? 48 : 36;
-                for (int a = 0; a < fullCircle; a += 3) {
-                    for (int b = 0; b < fullCircle; b += 3) {
-                        int current = a;
-                        for (int i = 0; i < fullCircle / 6 && current != b; i++) {
-                            current = CompassTxPolicy.nextStep(current, b, kiaNaviFormat);
-                        }
-                        check(current == b, "transition " + a + " -> " + b + " on " + fullCircle);
+            for (int a = 0; a < 48; a += 3) {
+                for (int b = 0; b < 48; b += 3) {
+                    int current = a;
+                    int distance = Math.abs(a - b);
+                    int steps = Math.min(distance, 48 - distance) / 3;
+                    for (int i = 0; i < steps; i++) {
+                        int next = CompassTxPolicy.nextStep(current, b);
+                        int delta = Math.abs(next - current);
+                        check(delta == 3 || delta == 45, "skipped a sector " + current + " -> " + next);
+                        current = next;
                     }
+                    check(current == b && CompassTxPolicy.nextStep(b, b) == b, "transition " + a + " -> " + b);
                 }
             }
         });
@@ -474,13 +641,17 @@ public class NavigationFeature {
  }
  public void updateDeviceHeading(float h,float a,String name){lastHeading=h;}
  public boolean finishDirectionHeadingNeeded(){return false;}
- public boolean routeActive;
+ public boolean routeActive, finishHold;
+ public Runnable resume;
+ public float fallback = Float.NaN;
+ public void setCompassResumeListener(Runnable listener){resume=listener;}
+ public float compassFallbackHeading(long afterElapsed){return fallback;}
  public boolean activeForCompassSuppression(){return routeActive;}
- public boolean finishCompassSuppressed(){return false;}
+ public boolean finishCompassSuppressed(){return finishHold;}
 }
 ''',
     'kia/app/protocol/adapter/AdapterGateway.java': r'''
-package kia.app.protocol.adapter; public class AdapterGateway { public static final AdapterGateway INSTANCE=new AdapterGateway(); public static AdapterGateway get(android.content.Context c){return INSTANCE;} public long connectionEpoch(){return 1;} public boolean usbReady(){return true;} }''',
+package kia.app.protocol.adapter; public class AdapterGateway { public static final AdapterGateway INSTANCE=new AdapterGateway(); public static AdapterGateway get(android.content.Context c){return INSTANCE;} public long connectionEpoch(){return 1;} public boolean ready=true; public boolean usbReady(){return ready;} }''',
     'kia/app/protocol/adapter/AdapterTxOutcome.java': r'''
 package kia.app.protocol.adapter; public enum AdapterTxOutcome { WRITTEN, BLOCKED }''',
 }
@@ -586,7 +757,7 @@ def main():
         "limitations": [
             "No device, network, ADB, APK build, installation or physical compass validation.",
             "Android orientation, geomagnetic model, application services and USB transport are fixtures.",
-            "Dormant sensor branches and persisted-step restoration are outside this GPS regression scope.",
+            "NavigationFeature supplies a simulated route release and fallback heading. Actual navigator broadcasts and sensor hardware are outside this regression scope.",
         ],
     }
     (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")

@@ -89,6 +89,23 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
             }
         }
 
+    // A short trip can start and end between two watchdog ticks. The previous compass frame
+    // no longer occupies the display, even if neither the heading nor the USB port changed.
+    private val resumeAfterRoute = Runnable {
+        if (!running || !compassDirectionNeeded()) return@Runnable
+        handler.removeCallbacks(animate)
+        animationRunning = false
+        lastCompassSendAllowed = false
+        lastTransmittedStep = -1
+        lastAttemptedStep = -1
+        refreshCompassTxContext(SystemClock.elapsedRealtime())
+    }
+
+    private val routeReleased = Runnable {
+        handler.removeCallbacks(resumeAfterRoute)
+        handler.postDelayed(resumeAfterRoute, ROUTE_RELEASE_MS)
+    }
+
     private val watchdog: Runnable =
         object : Runnable {
             override fun run() {
@@ -134,23 +151,23 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
                 releaseWakeLock()
             }
             updateHeadingSensorRegistration()
-            armWatchdog()
             return
         }
         locationManager = app!!.getSystemService(Context.LOCATION_SERVICE) as LocationManager?
         sensorManager = app.getSystemService(Context.SENSOR_SERVICE) as SensorManager?
         if (locationManager == null && sensorManager == null) {
             AppLog.line(app, "Compass: location and sensor services unavailable")
-            return
         }
         if (!hasLocationPermission()) {
-            AppLog.line(app, "Compass: location permission not granted; sensor-only mode")
+            AppLog.line(app, "Compass: location permission not granted")
         }
         running = true
         startedAt = SystemClock.elapsedRealtime()
         val gateway: AdapterGateway? = AdapterGateway.get(app)
         lastUsbEpoch = gateway!!.connectionEpoch()
         lastCompassSendAllowed = false
+        NavigationFeature.get(app).setCompassResumeListener(routeReleased)
+        restoreDisplayedStepFromStore()
         if (locationNeeded()) acquireWakeLock()
         registerLocation(true)
         updateHeadingSensorRegistration()
@@ -160,6 +177,8 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
 
     fun stop() {
         if (!running && !registered) return
+        NavigationFeature.get(app!!).setCompassResumeListener(null)
+        handler.removeCallbacks(resumeAfterRoute)
         unregisterLocation()
         running = false
         displayedStep = -1
@@ -703,7 +722,17 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
 
     private fun refreshCompassTxContext(now: Long) {
         val gateway: AdapterGateway? = AdapterGateway.get(app!!)
+        // While the route owns the display a head unit without a compass sensor may only
+        // receive a measured course from the navigator. Keep it through a stop, in memory.
         val sendAllowed: Boolean = canSendCompass()
+        val lastLocalCourse = maxOf(lastGpsBearingAt, lastSensorHeadingAt)
+        if (targetStep < 0 || now - lastLocalCourse > GPS_BEARING_PRIORITY_MS) {
+            val heading = NavigationFeature.get(app).compassFallbackHeading(lastLocalCourse)
+            if (heading.isFinite()) {
+                targetStep = CompassTxPolicy.headingStep(heading)
+                if (sendAllowed && lastCompassSendAllowed) startAnimationIfNeeded()
+            }
+        }
         val usbReady: Boolean = gateway!!.usbReady()
         val usbEpoch: Long = gateway.connectionEpoch()
         val reassert: Boolean =
@@ -733,7 +762,7 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
         if (!reassert && !keepAlive && !retry) return
         if (reassert) lastTransmittedStep = -1
         restoreDisplayedStepFromStore()
-        if (displayedStep < 0 && targetStep >= 0) displayedStep = targetStep
+        if ((reassert || displayedStep < 0) && targetStep >= 0) displayedStep = targetStep
         sendCurrentStepIfNeeded(true)
         startAnimationIfNeeded()
     }
@@ -744,7 +773,7 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
     }
 
     private fun canSendCompass(): Boolean {
-        if (!running) return false
+        if (!running || handler.hasCallbacks(resumeAfterRoute)) return false
         val now: Long = SystemClock.elapsedRealtime()
         if (startedAt > 0L && now - startedAt < CompassMonitor.STARTUP_NAV_GRACE_MS) return false
         return compassDirectionNeeded()
@@ -792,6 +821,7 @@ class CompassMonitor(context: Context) : LocationListener, SensorEventListener {
         private const val MIN_DISTANCE_M: Float = 0f
         private const val ANIMATION_STEP_MS: Long = 120L
         private const val WATCHDOG_MS: Long = 1000L
+        private const val ROUTE_RELEASE_MS: Long = 200L
         private const val REREGISTER_MS: Long = 15000L
         private const val STARTUP_NAV_GRACE_MS: Long = 3000L
         private const val STALE_LOCATION_MS: Long = 2500L

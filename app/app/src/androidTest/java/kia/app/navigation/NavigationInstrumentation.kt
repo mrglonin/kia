@@ -27,6 +27,7 @@ import kia.app.media.domain.MediaFeature
 import kia.app.media.domain.RadioStationStore
 import kia.app.navigation.capture.YnkHookReceiver
 import kia.app.navigation.capture.YnkHookState
+import kia.app.navigation.compass.CompassMonitor
 import kia.app.navigation.domain.NavigationFeature
 import kia.app.navigation.domain.NavigationOutputMode
 import kia.app.protocol.adapter.AdapterGateway
@@ -46,6 +47,7 @@ class NavigationInstrumentation : Instrumentation() {
     private var gray416 = false
     private var offline417 = false
     private var tbt424 = false
+    private var compass432 = false
     private var media428 = false
     private var redPowerSeconds = 0
     @Volatile private var redPowerDemo: RedPowerLiveDemo? = null
@@ -62,6 +64,7 @@ class NavigationInstrumentation : Instrumentation() {
         super.onCreate(arguments)
         liveSeconds = arguments?.getString("liveSeconds")?.toIntOrNull()?.coerceIn(0, 180) ?: 0
         redPowerSeconds = arguments?.getString("redPowerSeconds")?.toIntOrNull()?.coerceIn(0, 180) ?: 0
+        compass432 = arguments?.getString("compass432") == "true"
         media428 = redPowerSeconds > 0 || (liveSeconds == 0 && arguments?.getString("media428") == "true")
         offline417 = liveSeconds == 0 && arguments?.getString("offline417") == "true"
         tbt424 = liveSeconds == 0 && arguments?.getString("tbt424") == "true"
@@ -75,7 +78,7 @@ class NavigationInstrumentation : Instrumentation() {
         val result = Bundle()
         try {
             check(Build.MODEL.contains("sdk_gphone") || Build.HARDWARE in setOf("ranchu", "goldfish"))
-            if (media428) {
+            if (media428 || compass432) {
                 // Android 15 replays boot broadcasts when an app leaves the stopped state.
                 // Keep the real session poller from racing the scripted player input.
                 waitForIdleSync()
@@ -159,6 +162,8 @@ class NavigationInstrumentation : Instrumentation() {
                 result.putString("routesWithTurnDistanceTime", segments.count {
                     it.containsAll(listOf(0x45, 0x47, 0x49))
                 }.toString())
+            } else if (compass432) {
+                scriptedCompass(result)
             } else if (tbt424) {
                 scriptedTbt()
             } else if (offline417) {
@@ -916,6 +921,71 @@ class NavigationInstrumentation : Instrumentation() {
     }
 
     /** Same receiver and adapter writer as real guidance. Only the USB endpoint is simulated. */
+    /** Exercise the real YNK receiver, monitor and USB writer on an emulator without a GPS course. */
+    private fun scriptedCompass(result: Bundle) {
+        val monitor = CompassMonitor(targetContext)
+        fun compass(frame: List<Int>) = frame[4] == 0x45 && frame[5] == 8
+        fun checkReturn(start: Int, name: String) {
+            val packets = frames.drop(start)
+            val off = packets.indexOfFirst { it[4] == 0x48 && it[5] == 0 }
+            val next = packets.indexOfFirst(::compass)
+            expect("$name OFF followed by compass", off >= 0 && next > off)
+            expect("$name no stale visual or ON", packets.none { isVisual(it) || it[4] == 0x48 && it[5] == 1 })
+        }
+        try {
+            onMain {
+                route("active")
+                turn()
+                monitor.start()
+                event("SpeedLimit", """"value":5""")
+                val sign = frames.lastOrNull { it[4] == 0x44 }
+                result.putString("limit5", sign?.joinToString(" ") { "%02X".format(it) })
+                expect("single byte speed limit 5", sign == listOf(187, 65, 161, 7, 68, 5, 237))
+            }
+            SystemClock.sleep(3200) // Let the monitor finish its startup grace inside active guidance.
+            var start = 0
+            onMain {
+                expect("active guidance suppresses compass", frames.none(::compass))
+                event("Position", """"lat":51.1263,"lon":71.4109,"heading":90,"speed":5,"accuracy":5""")
+                event("Position", """"lat":51.1263,"lon":71.4109,"heading":0,"speed":0,"accuracy":5""")
+                start = frames.size
+                route("off")
+            }
+            SystemClock.sleep(480)
+            checkReturn(start, "cancel at standstill")
+            val east = frames.drop(start).firstOrNull(::compass)
+            result.putString("firstCompass", east?.joinToString(" ") { "%02X".format(it) })
+            expect("stationary sample does not replace east with north", east?.get(8) == 36)
+            onMain {
+                route("ready")
+                start = frames.size
+                route("off")
+            }
+            SystemClock.sleep(420)
+            checkReturn(start, "short preview")
+            onMain {
+                nav.setOutputMode(NavigationOutputMode.TBT)
+                route("active")
+                turn()
+                route("off")
+                route("active")
+                turn()
+                start = frames.size
+            }
+            SystemClock.sleep(500)
+            onMain {
+                expect("new TBT trip keeps display", nav.active() && frames.drop(start).none(::compass))
+                route("rerouting")
+                start = frames.size
+                route("off")
+            }
+            SystemClock.sleep(650)
+            checkReturn(start, "cancel TBT reroute")
+        } finally {
+            onMain { monitor.stop() }
+        }
+    }
+
     private fun scriptedTbt() = onMain {
         AppSettings.setNavFinishCompassAuto(targetContext, false)
         AppSettings.setYnkTbtGuide(targetContext, true)
